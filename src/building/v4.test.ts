@@ -14,6 +14,8 @@ import { resolveFinish } from '../materials/finish';
 import { holeAt, wallCells, zoneRects } from './wall4';
 import { linAt } from '../site/prims';
 import { searchLibrary } from '../site/library';
+import { quantities } from './quantities';
+import { MATERIALS } from './materials';
 import type { BldSection, BuildingData, Opening } from './types';
 
 let n = 0;
@@ -53,6 +55,19 @@ describe('material catalogue', () => {
     expect(searchMats('פרקט אלון').some((m) => m.id.startsWith('oak'))).toBe(true);
     expect(searchMats('טפט').length).toBeGreaterThanOrEqual(20);
     expect(matchesQuery('קרמיקה לבנה', 'קרמיקה')).toBe(true);
+  });
+});
+
+describe('tables', () => {
+  it('name the 4.0 floor material of a room, and keep the 3.0 names', () => {
+    const d = house();
+    const q0 = quantities(d, buildModel(d));
+    expect(q0.rooms[0].floor).toBe('פרקט');
+    const d2: BuildingData = { ...d, rooms: [{ ...d.rooms[0], floor: richFloor('tile-hex') }] };
+    const q = quantities(d2, buildModel(d2));
+    expect(q.rooms[0].floor).toBe(mat('tile-hex').label);
+    expect(q.floors[0].label).toBe(mat('tile-hex').label);
+    for (const m of MATERIALS) expect(mat(m.id).label).toBe(m.label);
   });
 });
 
