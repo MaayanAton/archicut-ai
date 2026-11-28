@@ -355,8 +355,20 @@ export function matchesQuery(text: string, q: string): boolean {
   return words.every((w) => wordVariants(w).some((v) => t.includes(v)));
 }
 
+/** Orders search results so that names that match come first: the exact name, then names that start with the query,
+ * then names that contain it, then items found only by keyword or category. The library order is kept in each group. */
+export function rankByLabel<T>(list: T[], q: string, label: (x: T) => string): T[] {
+  const nq = normHe(q).replace(/\s+/g, ' ').trim();
+  if (!nq) return list;
+  const score = (x: T) => {
+    const l = normHe(label(x)).replace(/\s+/g, ' ').trim();
+    return l === nq ? 0 : l.startsWith(nq) ? 1 : matchesQuery(label(x), q) ? 2 : 3;
+  };
+  return list.map((x, i) => ({ x, i, s: score(x) })).sort((a, b) => a.s - b.s || a.i - b.i).map((e) => e.x);
+}
+
 export function searchMats(q: string, use?: MatUse): MatDef[] {
-  return CATALOG.filter((m) => (!use || m.use.includes(use)) && matchesQuery(`${m.label} ${m.kw} ${MAT_CATS.find((c) => c.id === m.cat)?.label ?? ''}`, q));
+  return rankByLabel(CATALOG.filter((m) => (!use || m.use.includes(use)) && matchesQuery(`${m.label} ${m.kw} ${MAT_CATS.find((c) => c.id === m.cat)?.label ?? ''}`, q)), q, (m) => m.label);
 }
 
 // ---------------------------------------------------------------- colour palettes

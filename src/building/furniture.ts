@@ -4,7 +4,7 @@
 // with the FRONT at -d/2 and the back at +d/2, z up from the item's bottom. Sizes are common catalogue sizes,
 // offered as editable defaults.
 
-import { matchesQuery } from '../materials/catalog';
+import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { FURNITURE4 } from './furniture4';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
@@ -212,7 +212,7 @@ export const isKnownFurniture = (kind: string) => BY_KIND.has(kind);
 /** Search by Hebrew label, keyword or category, with common synonyms (כורסה / כורסא, ארון / ארונות...). */
 export function searchFurniture(q: string): FurnItem[] {
   if (!q.trim()) return FURNITURE;
-  return FURNITURE.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q));
+  return rankByLabel(FURNITURE.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q)), q, (f) => f.label);
 }
 
 /** Resolves a part colour to a hex colour for an item. */

@@ -13,6 +13,7 @@ import { repeatMM } from '../materials/texture';
 import { resolveFinish } from '../materials/finish';
 import { holeAt, wallCells, zoneRects } from './wall4';
 import { linAt } from '../site/prims';
+import { searchLibrary } from '../site/library';
 import type { BldSection, BuildingData, Opening } from './types';
 
 let n = 0;
@@ -75,6 +76,13 @@ describe('element library', () => {
   it('searches with synonyms: "כורסא" finds armchairs', () => {
     expect(searchFurniture('כורסא').some((f) => f.kind.startsWith('armchair'))).toBe(true);
     expect(searchFurniture('אגרטל').length).toBeGreaterThan(0);
+  });
+  it('lists the items whose name matches first (an exact name before keyword matches)', () => {
+    expect(searchMats('שיש')[0].label).toBe('שיש');
+    expect(searchMats('שיש').slice(0, 3).every((m) => m.label.startsWith('שיש'))).toBe(true);
+    expect(searchFurniture('כורסא')[0].label).toBe('כורסה');
+    expect(searchLibrary('שער')[0].label).toBe('שער');
+    expect(searchLibrary('שער').slice(0, 6).every((l) => l.label.startsWith('שער'))).toBe(true);
   });
 });
 

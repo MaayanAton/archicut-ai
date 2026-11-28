@@ -4,7 +4,7 @@
 
 import type { MaterialId, SiteElement, SiteGeom, SiteLayer } from './types';
 import { LIBRARY4 } from './library4';
-import { matchesQuery } from '../materials/catalog';
+import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
 
 export type CategoryId = 'site' | 'surface' | 'plants' | 'furniture' | 'built' | 'play' | 'leisure' | 'annot';
@@ -196,5 +196,5 @@ export function makeElement(kind: string, geom: SiteGeom, id: string, overrides:
 
 /** 4.0: Hebrew search over the library (spelling variants and synonyms, like the building library). */
 export function searchLibrary(q: string): LibItem[] {
-  return LIBRARY.filter((l) => matchesQuery(`${l.label} ${l.desc} ${l.kw ?? ''} ${l.sub ?? ''} ${CATEGORIES.find((c) => c.id === l.category)?.label ?? ''}`, q));
+  return rankByLabel(LIBRARY.filter((l) => matchesQuery(`${l.label} ${l.desc} ${l.kw ?? ''} ${l.sub ?? ''} ${CATEGORIES.find((c) => c.id === l.category)?.label ?? ''}`, q)), q, (l) => l.label);
 }
