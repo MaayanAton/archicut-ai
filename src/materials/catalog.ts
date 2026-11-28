@@ -177,7 +177,7 @@ export const CATALOG: MatDef[] = [
   M('stone-natural', 'אבן טבעית', 'stone', '#c3b49a', 'flagstone', 1200, 1200, ['floor', 'wall', 'outdoor'], { grout: '#8f846f', groutW: 12, rough: 0.85, kw: 'אבן טבעית פלגסטון' }),
   M('concrete-polished', 'בטון מוחלק', 'floor', '#b3b1ac', 'concrete', 3000, 3000, ['floor', 'wall'], { rough: 0.3, kw: 'בטון מוחלק מלוטש' }),
   M('concrete-deco', 'בטון דקורטיבי', 'floor', '#b8a993', 'concrete-deco', 600, 600, ['floor', 'outdoor'], { grout: '#8d7f6a', rough: 0.6, kw: 'בטון מוטבע דקורטיבי' }),
-  M('terrazzo-chips', 'טרצו', 'floor', '#e2ddd3', 'terrazzo', 600, 600, ['floor', 'wall', 'object'], { color2: '#8a7c68', grout: '#cbc4b6', groutW: 1, rough: 0.3, kw: 'טרצו טראצו שבבים' }),
+  M('terrazzo-chips', 'טראצו בהיר (אריח גדול)', 'floor', '#e2ddd3', 'terrazzo', 600, 600, ['floor', 'wall', 'object'], { color2: '#8a7c68', grout: '#cbc4b6', groutW: 1, rough: 0.3, kw: 'טרצו טראצו שבבים' }),
   M('vinyl', 'ויניל', 'floor', '#b7a78f', 'plank', 1220, 180, ['floor'], { layout: 'staggered', grout: '#8f816c', groutW: 1, rough: 0.55, kw: 'ויניל spc פרקט' }),
   M('carpet', 'שטיח מקיר לקיר', 'floor', '#8d8a86', 'carpet', 200, 200, ['floor'], { rough: 1, kw: 'שטיח מקיר לקיר מוקט' }),
   M('rubber-floor', 'רצפת גומי', 'floor', '#3f4347', 'rubber', 500, 500, ['floor', 'outdoor'], { color2: '#9aa0a6', rough: 0.9, kw: 'גומי רצפה' }),
