@@ -284,6 +284,12 @@ describe('lock, hide, layers and compatibility', () => {
     expect(plain.floorZones).toBeUndefined();
     expect(plain.walls[0].left).toEqual({ material: 'paint', color: '#ffffff' });
   });
+  it('keeps a 3.0 floor without a pattern (tile size 0) exactly as it was', () => {
+    const d = house();
+    d.rooms[0] = { ...d.rooms[0], floor: { material: 'concrete', color: '#b9b8b3', tileW: 0, tileH: 0, angle: 0 } };
+    const { data } = migrateBuilding(JSON.parse(JSON.stringify(d)), id);
+    expect(data.rooms[0].floor).toEqual({ material: 'concrete', color: '#b9b8b3', tileW: 0, tileH: 0, angle: 0 });
+  });
   it('repairs bad colours and sizes from a broken file instead of passing them to the drawing', () => {
     const d = house();
     d.rooms[0] = { ...d.rooms[0], floor: { material: 'no-such', color: 'not a colour', tileW: -5, tileH: 0, angle: 0, v: 4, grout: 'x' } };
@@ -292,7 +298,7 @@ describe('lock, hide, layers and compatibility', () => {
     const f = data.rooms[0].floor;
     expect(/^#[0-9a-f]{6}$/i.test(f.color)).toBe(true);
     expect(f.tileW).toBeUndefined();
-    expect(f.tileH).toBeUndefined();
+    expect(f.tileH).toBe(0); // 0 = no pattern, kept as in 3.0
     expect(f.grout).toBeUndefined();
     expect(resolveFinish(f).def.id).toBe(mat('no-such').id);
     expect(data.furniture[0].color).toBe('#999999');

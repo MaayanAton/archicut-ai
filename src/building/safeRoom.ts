@@ -30,7 +30,8 @@ export function addSafeRoom(d: BuildingData, level: Level, o: SafeRoomOpts, newI
   const furn = o.furnish ? [
     newFurniture(newId(), level.id, 'safe-vent', v2(o.x + o.w - 400, o.y + o.d - 127), 0, base.phase),
     newFurniture(newId(), level.id, 'safe-sign', v2(o.x + 12, o.y + o.d / 2), 90, base.phase, { elev: 1500 }),
-    newFurniture(newId(), level.id, 'bed-single', v2(o.x + 500, o.y + o.d / 2 + 200), 90, base.phase),
+    // The bed's head is against the west wall (rotated 90°, its 2.00 m length runs along x).
+    newFurniture(newId(), level.id, 'bed-single', v2(o.x + 1005, o.y + o.d / 2 + 200), 90, base.phase),
   ] : [];
   return {
     data: { ...d, walls: [...d.walls, ...walls], openings: [...d.openings, ...openings], rooms: [...d.rooms, room], furniture: [...d.furniture, ...furn] },

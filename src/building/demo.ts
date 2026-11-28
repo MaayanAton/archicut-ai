@@ -18,7 +18,7 @@ export const DEMO_RENOVATION_NAME = 'הדגמה: שיפוץ דירה קיימת'
 type Id = () => string;
 
 /** Small builder that keeps ids and the current level. */
-class B {
+export class B {
   d: BuildingData;
   L: string;
   id: Id;
@@ -35,9 +35,8 @@ class B {
     this.d.walls.push(w);
     return w;
   }
-  /** An opening centred at the world point p on the nearest wall of the level; doors swing towards `toward`. */
-  open(p: Vec2, kind: OpeningKind, o: { w?: number; h?: number; sill?: number; toward?: Vec2; hinge?: 'start' | 'end'; phase?: Phase; level?: string } = {}): Opening {
-    const lv = o.level ?? this.L;
+  /** The wall of the level nearest to the world point p (within 0.20 m of its centre line) and the position along it. */
+  at(p: Vec2, lv = this.L): { w: Wall; s: number } {
     let best: { w: Wall; s: number; dist: number } | null = null;
     for (const w of this.d.walls.filter((x) => x.levelId === lv)) {
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -48,10 +47,18 @@ class B {
       if (!best || dd < best.dist) best = { w, s, dist: dd };
     }
     if (!best || best.dist > 200) throw new Error(`demo: no wall at ${p.x},${p.y}`);
-    const w = best.w;
-    let side: 'L' | 'R' = 'L';
-    if (o.toward) { const nx = -(w.b.y - w.a.y), ny = w.b.x - w.a.x; side = (o.toward.x - w.a.x) * nx + (o.toward.y - w.a.y) * ny >= 0 ? 'L' : 'R'; }
-    const op = newOpening(this.id(), w.id, kind, Math.round(best.s), { width: o.w, height: o.h, sill: o.sill, side, hinge: o.hinge, phase: o.phase ?? w.phase });
+    return { w: best.w, s: best.s };
+  }
+  /** Side of the wall that the point `toward` is on ('L' = left of a→b). */
+  sideOf(w: Wall, toward: Vec2 | undefined): 'L' | 'R' {
+    if (!toward) return 'L';
+    const nx = -(w.b.y - w.a.y), ny = w.b.x - w.a.x;
+    return (toward.x - w.a.x) * nx + (toward.y - w.a.y) * ny >= 0 ? 'L' : 'R';
+  }
+  /** An opening centred at the world point p on the nearest wall of the level; doors swing towards `toward`. */
+  open(p: Vec2, kind: OpeningKind, o: { w?: number; h?: number; sill?: number; toward?: Vec2; hinge?: 'start' | 'end'; phase?: Phase; level?: string } = {}): Opening {
+    const { w, s } = this.at(p, o.level ?? this.L);
+    const op = newOpening(this.id(), w.id, kind, Math.round(s), { width: o.w, height: o.h, sill: o.sill, side: this.sideOf(w, o.toward), hinge: o.hinge, phase: o.phase ?? w.phase });
     this.d.openings.push(op);
     return op;
   }
