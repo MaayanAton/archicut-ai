@@ -5,7 +5,7 @@ import type { BuildingData } from './types';
 import type { BuildingModel } from './model';
 import { openingDef } from './openings';
 import { furn } from './furniture';
-import { material } from './materials';
+import { mat } from '../materials/catalog';
 import { WALL_KIND_LABELS } from './types';
 
 export interface RoomRow { id: string; level: string; name: string; area: number; perimeter: number; floor: string; closed: boolean }
@@ -25,7 +25,7 @@ export function quantities(d: BuildingData, m: BuildingModel) {
   const floorMap = new Map<string, FloorRow>();
   for (const lm of m.levels) {
     for (const r of lm.rooms) {
-      const fl = material(r.room.floor.material).label;
+      const fl = mat(r.room.floor.material).label; // 4.0: the shared catalog (it holds the 3.0 materials too)
       rooms.push({ id: r.room.id, level: lm.level.name, name: r.room.name, area: r.area, perimeter: r.perimeter, floor: fl, closed: !!r.net });
       if (r.net) {
         const k = r.room.floor.material;

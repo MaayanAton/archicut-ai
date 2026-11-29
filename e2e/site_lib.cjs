@@ -15,6 +15,8 @@ async function viewOf(page, testId) {
 
 /** Clicks the plan canvas at a world point (mm). */
 async function clickWorld(page, x, y, testId = 'site-plan') {
+  // let the layout settle first: picking a tool shows its hint bar a frame later, which resizes the plan
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const v = await viewOf(page, testId);
   const p = v.toScreen(x, y);
   await page.mouse.click(p.x, p.y);

@@ -4,6 +4,8 @@ import { emptySite } from '../site/migrate';
 import { DEMO_PARK_NAME, demoParkData } from '../site/demo';
 import { emptyBuilding } from '../building/migrate';
 import { DEMO_APARTMENT_NAME, DEMO_HOUSE_NAME, DEMO_RENOVATION_NAME, demoApartment, demoHouse, demoRenovation } from '../building/demo';
+import { DEMO4_APARTMENT_NAME, DEMO4_HOUSE_NAME, DEMO4_SHOWROOM_NAME, demoLuxuryHouse, demoModernApartment, demoShowroom } from '../building/demo4';
+import { DEMO4_PARK_NAME, demoGrandParkData } from '../site/demo4';
 import type { BuildingData } from '../building/types';
 import type { DrawingData, DrawingElement, PrintSettings, Project, ProjectType, TitleBlock } from './types';
 
@@ -108,7 +110,10 @@ export function demoProjects(): Project[] {
     draw.titleBlock.title = 'תוכנית חדר – הדגמה';
   }
 
-  return [...demoBuildingProjects(), mk(demoParkProject(), 0), mk(proj, 1000), mk(cube, 2000), mk(cyl, 3000), mk(cone, 4000), mk(draw, 5000)];
+  // The 4.0 demos are made last so that they are the newest and come first on the home screen.
+  const b3 = demoBuildingProjects();
+  const v4 = demoV4Projects();
+  return [...v4, ...b3, mk(demoParkProject(), 0), mk(proj, 1000), mk(cube, 2000), mk(cyl, 3000), mk(cone, 4000), mk(draw, 5000)];
 }
 
 /** The site-planning demonstration: "פארק ציבורי לדוגמה", 60 × 40 m, with sample values only. */
@@ -138,4 +143,31 @@ export function demoBuildingProjects(): Project[] {
     p.titleBlock = { ...p.titleBlock, title: p.data.info.projectTitle };
     return { ...p, demo: true, createdAt: now + 30 - i * 10, updatedAt: now + 30 - i * 10 };
   });
+}
+
+/** The four demonstrations of version 4.0 (a modern apartment with a study ממ״ד, a luxury house, an expanded park
+ *  with a monumental gate, a materials showroom). Sample values only, clearly labelled as study demos. */
+export function demoV4Projects(): Project[] {
+  const now = Date.now();
+  const list: [string, (id: () => string) => BuildingData, PrintSettings['paper']][] = [
+    [DEMO4_APARTMENT_NAME, demoModernApartment, 'A3'],
+    [DEMO4_HOUSE_NAME, demoLuxuryHouse, 'A3'],
+    [DEMO4_SHOWROOM_NAME, demoShowroom, 'A3'],
+  ];
+  const out: Project[] = list.map(([name, make, paper], i) => {
+    const p = newProject('building', name);
+    if (p.type !== 'building') return p;
+    p.data = make(uid);
+    p.print = { ...p.print, paper, orientation: 'landscape', scale: 100, blackWhite: false };
+    p.titleBlock = { ...p.titleBlock, title: p.data.info.projectTitle };
+    return { ...p, demo: true, createdAt: now + 90 - i * 10, updatedAt: now + 90 - i * 10 };
+  });
+  const park = newProject('site', `הדגמה 4.0: ${DEMO4_PARK_NAME}`);
+  if (park.type === 'site') {
+    park.data = demoGrandParkData(uid);
+    park.print = { ...park.print, paper: 'A3', orientation: 'landscape', scale: 250, blackWhite: false };
+    park.titleBlock = { ...park.titleBlock, title: `${DEMO4_PARK_NAME} – הדגמה` };
+  }
+  out.splice(2, 0, { ...park, demo: true, createdAt: now + 75, updatedAt: now + 75 });
+  return out;
 }

@@ -4,10 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec2 } from '../geometry/vec';
 import { demoApartment, demoHouse, demoRenovation } from './demo';
+import { demoLuxuryHouse, demoModernApartment, demoShowroom } from './demo4';
 import { buildModel, furnitureOutline, inState, roomInState } from './model';
 import { computeBSection } from './section';
 import { buildBSheet } from './render/sheet';
 import { coexist } from './openings';
+import { furn } from './furniture';
 import type { BuildingData, ViewState } from './types';
 
 const area = (p: Vec2[]) => { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[i], r = p[(i + 1) % p.length]; a += q.x * r.y - r.x * q.y; } return a / 2; };
@@ -30,7 +32,10 @@ function overlap(subject: Vec2[], convex: Vec2[]): number {
 
 let n = 0;
 const id = () => `t${++n}`;
-const DEMOS: [string, () => BuildingData][] = [['apartment', () => demoApartment(id)], ['house', () => demoHouse(id)], ['renovation', () => demoRenovation(id)]];
+const DEMOS: [string, () => BuildingData][] = [
+  ['apartment', () => demoApartment(id)], ['house', () => demoHouse(id)], ['renovation', () => demoRenovation(id)],
+  ['4.0 apartment', () => demoModernApartment(id)], ['4.0 luxury house', () => demoLuxuryHouse(id)], ['4.0 showroom', () => demoShowroom(id)],
+];
 
 describe('building demos', () => {
   for (const [name, make] of DEMOS) {
@@ -45,7 +50,7 @@ describe('building demos', () => {
           const shown = d.rooms.filter((r) => r.levelId === lm.level.id && roomInState(r, st, d.renovation));
           expect(lm.rooms.length).toBe(shown.length);
           for (const f of d.furniture.filter((x) => x.levelId === lm.level.id && inState(x.phase, st, d.renovation))) {
-            if (f.kind === 'rug' || f.kind === 'ceiling-lamp') continue;
+            if (f.kind === 'rug' || f.kind === 'ceiling-lamp' || furn(f.kind).mount === 'ceiling') continue;
             for (const wm of lm.walls) if (coexist(f.phase, wm.w.phase)) expect(overlap(wm.outline, furnitureOutline(f)), `${name} ${f.kind} @${f.p.x},${f.p.y}`).toBeLessThan(100);
           }
         }
