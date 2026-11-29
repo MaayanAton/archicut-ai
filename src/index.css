@@ -382,6 +382,14 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 .face-box { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--surface-2); }
 .face-box h4 { margin: 0; font-size: 13px; }
 .zone-row { border: 1px dashed var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 6px; background: var(--surface); }
+.face-preview { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+.face-preview canvas { max-width: 100%; height: auto; }
+.face-preview .preview-on { color: var(--accent); font-weight: 600; }
+.mat-pending { display: flex; align-items: center; gap: 8px; padding: 6px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-2); }
+.mat-pending img { border-radius: 6px; }
+.mat-item.pending { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.mat-move { display: flex; flex-direction: column; gap: 4px; }
+.room-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .lib-sub { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 6px 2px 2px; grid-column: 1 / -1; }
 .lib-item .fav { position: absolute; top: 2px; inset-inline-start: 4px; font-size: 13px; color: #c78a00; }
 .lib-item { position: relative; }

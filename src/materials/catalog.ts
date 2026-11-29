@@ -37,7 +37,30 @@ export type PatternId =
   | 'wp-damask' | 'wp-luxury' | 'wp-minimal' | 'wp-kids' | 'wp-fabric' | 'wp-3d' | 'wp-ogee' | 'wp-modern'
   | 'brick' | 'slats' | 'panels' | 'plaster-deco' | 'metal' | 'metal-corrugated' | 'glass' | 'glass-deco'
   | 'grass' | 'soil' | 'sand' | 'gravel' | 'pebbles' | 'woodchips' | 'groundcover' | 'flowerbed'
-  | 'pavers' | 'asphalt' | 'paving-geo' | 'paving-green' | 'stepping' | 'leather' | 'water' | 'acoustic' | 'weave';
+  | 'pavers' | 'asphalt' | 'paving-geo' | 'paving-green' | 'stepping' | 'leather' | 'water' | 'acoustic' | 'weave'
+  | 'wp-roses' | 'wp-blossom' | 'wp-ferns' | 'wp-palms' | 'wp-hexlines' | 'wp-chevron' | 'wp-arches' | 'wp-terrazzo'
+  | 'wp-medallion' | 'wp-pinstripe' | 'wp-lattice' | 'wp-lines' | 'wp-clouds' | 'wp-balloons' | 'wp-night' | 'wp-veneer'
+  | 'wp-formwork' | 'wp-ledger' | 'wp-waves' | 'wp-pyramids' | 'wp-fluted';
+
+/** Styles of the wallpapers (a second filter inside the wallpaper category). */
+export type WpStyle = 'floral' | 'plants' | 'geo' | 'modern' | 'classic' | 'luxury' | 'minimal' | 'kids' | 'wood' | 'marble' | 'concrete' | 'stone' | '3d' | 'textile';
+
+export const WP_STYLES: { id: WpStyle; label: string }[] = [
+  { id: 'floral', label: 'פרחוני' },
+  { id: 'plants', label: 'צמחייה' },
+  { id: 'geo', label: 'גאומטרי' },
+  { id: 'modern', label: 'מודרני' },
+  { id: 'classic', label: 'קלאסי' },
+  { id: 'luxury', label: 'יוקרתי' },
+  { id: 'minimal', label: 'מינימליסטי' },
+  { id: 'kids', label: 'חדרי ילדים' },
+  { id: 'wood', label: 'דמוי עץ' },
+  { id: 'marble', label: 'דמוי שיש' },
+  { id: 'concrete', label: 'דמוי בטון' },
+  { id: 'stone', label: 'דמוי אבן ולבנים' },
+  { id: '3d', label: 'תלת־ממדי דקורטיבי' },
+  { id: 'textile', label: 'פסים ובדים' },
+];
 
 /** Laying layout of planks and tiles. */
 export type Layout = 'straight' | 'staggered' | 'herringbone' | 'chevron' | 'basket' | 'grid' | 'offset' | 'stack';
@@ -84,6 +107,8 @@ export interface MatDef {
   legacy?: boolean;
   /** 3.0 pattern kind of a legacy material (used by the 3.0 texture code). */
   legacyPattern?: 'plain' | 'tile' | 'plank' | 'stone' | 'concrete' | 'glass' | 'metal';
+  /** Style of a wallpaper (WP_STYLES). */
+  style?: WpStyle;
 }
 
 type Opt = Partial<Pick<MatDef, 'layout' | 'grout' | 'groutW' | 'rough' | 'metal' | 'opacity' | 'kw' | 'legacy' | 'legacyPattern' | 'color2'>>;
@@ -100,7 +125,8 @@ const OBJ: MatUse[] = ['object'];
 const OUT: MatUse[] = ['outdoor'];
 const wood = (id: string, label: string, color: string, kw: string, o: Opt = {}) => M(id, label, 'wood', color, 'plank', 1200, 180, ['floor', 'wall', 'ceiling', 'object'], { layout: 'straight', grout: '#5a4632', groutW: 1, rough: 0.6, kw: `פרקט עץ ${kw}`, ...o });
 const tile = (id: string, label: string, color: string, w: number, h: number, kw: string, o: Opt = {}) => M(id, label, 'tile', color, 'tile', w, h, FW, { layout: 'grid', grout: '#bdb8ae', groutW: 3, rough: 0.45, kw: `קרמיקה אריח ${kw}`, ...o });
-const wp = (id: string, label: string, pattern: PatternId, color: string, color2: string, w: number, h: number, kw: string) => M(id, label, 'wallpaper', color, pattern, w, h, WALL, { color2, rough: 0.85, kw: `טפט ${kw}` });
+const wp = (id: string, label: string, pattern: PatternId, color: string, color2: string, w: number, h: number, kw: string, style: WpStyle, o: Opt = {}): MatDef =>
+  ({ ...M(id, label, 'wallpaper', color, pattern, w, h, WALL, { color2, rough: 0.85, kw: `טפט ${kw}`, ...o }), style });
 
 export const CATALOG: MatDef[] = [
   // ---------------------------------------------------------------- 3.0 materials (kept as they were)
@@ -188,26 +214,53 @@ export const CATALOG: MatDef[] = [
   M('paint-deco', 'צבע דקורטיבי (אפקט)', 'paint', '#d9cbb5', 'plaster-deco', 1200, 1200, ['wall', 'ceiling'], { color2: '#bfae94', rough: 0.85, kw: 'צבע דקורטיבי אפקט טיח' }),
 
   // ---------------------------------------------------------------- wallpapers
-  wp('wp-plain', 'טפט חלק', 'wp-fabric', '#ece6da', '#e1d9ca', 300, 300, 'חלק'),
-  wp('wp-stripes-h', 'טפט פסים אופקיים', 'stripes-h', '#e9e1d2', '#c9b79a', 530, 400, 'פסים אופקי'),
-  wp('wp-stripes-v', 'טפט פסים אנכיים', 'stripes-v', '#e8ebe6', '#9fb3a5', 530, 530, 'פסים אנכי'),
-  wp('wp-geo', 'טפט גאומטרי', 'wp-geo', '#f1efe9', '#3d4550', 400, 400, 'גאומטרי'),
-  wp('wp-floral', 'טפט פרחוני', 'wp-floral', '#f4ede4', '#c4728a', 530, 530, 'פרחים פרחוני'),
-  wp('wp-leaves', 'טפט צמחייה', 'wp-leaves', '#edf0e8', '#6c8f6a', 530, 530, 'צמחייה עלים בוטני'),
-  wp('wp-tropical', 'טפט טרופי', 'wp-tropical', '#e9efe4', '#2f6f4f', 700, 700, 'טרופי ג׳ונגל מונסטרה'),
-  wp('wp-luxury', 'טפט יוקרתי', 'wp-luxury', '#22303f', '#c9a55a', 530, 530, 'יוקרתי זהב ארט דקו'),
-  wp('wp-minimal', 'טפט מינימליסטי', 'wp-minimal', '#f3f2ee', '#b9b6ae', 300, 300, 'מינימליסטי נקודות'),
-  wp('wp-classic', 'טפט בסגנון קלאסי', 'wp-damask', '#e7dcc6', '#b39a6c', 530, 640, 'קלאסי דמשק'),
-  wp('wp-modern', 'טפט בסגנון מודרני', 'wp-modern', '#e9e7e3', '#4d5b6a', 530, 530, 'מודרני אבסטרקטי'),
-  wp('wp-kids', 'טפט לחדרי ילדים', 'wp-kids', '#f2f6fa', '#f2a33a', 400, 400, 'ילדים כוכבים'),
-  wp('wp-brick', 'טפט דמוי לבנים', 'brick', '#b86d55', '#e5ddd0', 480, 300, 'דמוי לבנים בריקים'),
-  wp('wp-wood', 'טפט דמוי עץ', 'plank', '#b38a62', '#7a5a3b', 1000, 120, 'דמוי עץ'),
-  wp('wp-concrete', 'טפט דמוי בטון', 'concrete', '#b1afa9', '#8f8d88', 1000, 1000, 'דמוי בטון'),
-  wp('wp-marble', 'טפט דמוי שיש', 'marble', '#efede9', '#9b9892', 800, 800, 'דמוי שיש'),
-  wp('wp-fabric', 'טפט דמוי בד', 'wp-fabric', '#d8cfc0', '#c3b8a6', 120, 120, 'דמוי בד פשתן'),
-  wp('wp-3d', 'טפט תלת־ממדי דקורטיבי', 'wp-3d', '#e4e2dd', '#9c9a95', 300, 260, 'תלת ממדי קוביות'),
-  wp('wp-ogee', 'טפט דוגמה חוזרת', 'wp-ogee', '#eef0f2', '#7b93a8', 400, 400, 'דוגמה חוזרת מרוקאי'),
-  wp('wp-dots', 'טפט נקודות בגוון לבחירה', 'wp-minimal', '#f6e8e4', '#d27a68', 160, 160, 'נקודות גוון'),
+  wp('wp-plain', 'טפט חלק', 'wp-fabric', '#ece6da', '#e1d9ca', 300, 300, 'חלק', 'minimal'),
+  wp('wp-stripes-h', 'טפט פסים אופקיים', 'stripes-h', '#e9e1d2', '#c9b79a', 530, 400, 'פסים אופקי', 'textile'),
+  wp('wp-stripes-v', 'טפט פסים אנכיים', 'stripes-v', '#e8ebe6', '#9fb3a5', 530, 530, 'פסים אנכי', 'textile'),
+  wp('wp-geo', 'טפט גאומטרי', 'wp-geo', '#f1efe9', '#3d4550', 400, 400, 'גאומטרי', 'geo'),
+  wp('wp-floral', 'טפט פרחוני', 'wp-floral', '#f4ede4', '#c4728a', 530, 530, 'פרחים פרחוני', 'floral'),
+  wp('wp-leaves', 'טפט צמחייה', 'wp-leaves', '#edf0e8', '#6c8f6a', 530, 530, 'צמחייה עלים בוטני', 'plants'),
+  wp('wp-tropical', 'טפט טרופי', 'wp-tropical', '#e9efe4', '#2f6f4f', 700, 700, 'טרופי ג׳ונגל מונסטרה', 'plants'),
+  wp('wp-luxury', 'טפט יוקרתי', 'wp-luxury', '#22303f', '#c9a55a', 530, 530, 'יוקרתי זהב ארט דקו', 'luxury'),
+  wp('wp-minimal', 'טפט מינימליסטי', 'wp-minimal', '#f3f2ee', '#b9b6ae', 300, 300, 'מינימליסטי נקודות', 'minimal'),
+  wp('wp-classic', 'טפט בסגנון קלאסי', 'wp-damask', '#e7dcc6', '#b39a6c', 530, 640, 'קלאסי דמשק', 'classic'),
+  wp('wp-modern', 'טפט בסגנון מודרני', 'wp-modern', '#e9e7e3', '#4d5b6a', 530, 530, 'מודרני אבסטרקטי', 'modern'),
+  wp('wp-kids', 'טפט לחדרי ילדים', 'wp-kids', '#f2f6fa', '#f2a33a', 400, 400, 'ילדים כוכבים', 'kids'),
+  wp('wp-brick', 'טפט דמוי לבנים', 'brick', '#b86d55', '#e5ddd0', 480, 300, 'דמוי לבנים בריקים', 'stone'),
+  wp('wp-wood', 'טפט דמוי עץ', 'plank', '#b38a62', '#7a5a3b', 1000, 120, 'דמוי עץ', 'wood'),
+  wp('wp-concrete', 'טפט דמוי בטון', 'concrete', '#b1afa9', '#8f8d88', 1000, 1000, 'דמוי בטון', 'concrete'),
+  wp('wp-marble', 'טפט דמוי שיש', 'marble', '#efede9', '#9b9892', 800, 800, 'דמוי שיש', 'marble'),
+  wp('wp-fabric', 'טפט דמוי בד', 'wp-fabric', '#d8cfc0', '#c3b8a6', 120, 120, 'דמוי בד פשתן', 'textile'),
+  wp('wp-3d', 'טפט תלת־ממדי דקורטיבי', 'wp-3d', '#e4e2dd', '#9c9a95', 300, 260, 'תלת ממדי קוביות', '3d'),
+  wp('wp-ogee', 'טפט דוגמה חוזרת', 'wp-ogee', '#eef0f2', '#7b93a8', 400, 400, 'דוגמה חוזרת מרוקאי', 'geo'),
+  wp('wp-dots', 'טפט נקודות בגוון לבחירה', 'wp-minimal', '#f6e8e4', '#d27a68', 160, 160, 'נקודות גוון', 'minimal'),
+  // 4.0 wall design: more wallpapers in every style (all drawn by code, nothing downloaded).
+  wp('wp-roses', 'טפט ורדים קטנים', 'wp-roses', '#f7efe9', '#b5485d', 300, 300, 'ורדים פרחים פרחוני רומנטי', 'floral'),
+  wp('wp-blossom', 'טפט ענפי פריחה', 'wp-blossom', '#f3f1ec', '#d98ca0', 640, 640, 'פריחה ענפים דובדבן סאקורה פרחוני', 'floral'),
+  wp('wp-ferns', 'טפט שרכים', 'wp-ferns', '#eef1ea', '#4f7a55', 530, 530, 'שרך שרכים צמחייה עלים בוטני', 'plants'),
+  wp('wp-palms', 'טפט עלי דקל', 'wp-palms', '#e8eee6', '#3f6b4a', 700, 700, 'דקל עלים צמחייה טרופי', 'plants'),
+  wp('wp-hexlines', 'טפט משושים', 'wp-hexlines', '#f2f0eb', '#8d8272', 300, 173, 'משושים כוורת גאומטרי', 'geo'),
+  wp('wp-chevron', 'טפט זיגזג (שברון)', 'wp-chevron', '#f4f2ee', '#5f6f7f', 300, 300, 'זיגזג שברון גאומטרי', 'geo'),
+  wp('wp-arches', 'טפט קשתות מודרני', 'wp-arches', '#efe7dc', '#c9876a', 530, 530, 'קשתות בוהו מודרני טרקוטה', 'modern'),
+  wp('wp-terrazzo', 'טפט טראצו', 'wp-terrazzo', '#f1eee8', '#c46f55', 530, 530, 'טראצו טרצו נקודות צבעוני מודרני', 'modern'),
+  wp('wp-medallion', 'טפט מדליונים קלאסי', 'wp-medallion', '#ece4d3', '#9a7d55', 530, 640, 'מדליון קלאסי עיטור', 'classic'),
+  wp('wp-pinstripe', 'טפט פסים דקים קלאסי', 'wp-pinstripe', '#e8e0cf', '#8a6f4d', 530, 530, 'פסים דקים קלאסי', 'classic'),
+  wp('wp-lattice', 'טפט סריג זהב', 'wp-lattice', '#1f2a36', '#c8a45a', 400, 400, 'סריג זהב יוקרתי מתומנים', 'luxury'),
+  wp('wp-velvet', 'טפט דמשק קטיפה', 'wp-damask', '#5a2335', '#c79a4f', 530, 640, 'דמשק קטיפה בורדו זהב יוקרתי', 'luxury'),
+  wp('wp-lines', 'טפט קווים דקים', 'wp-lines', '#f5f4f0', '#aaa499', 300, 300, 'קווים רשת דק מינימליסטי', 'minimal'),
+  wp('wp-clouds', 'טפט עננים', 'wp-clouds', '#dcebf7', '#ffffff', 600, 600, 'עננים שמיים ילדים תינוקות', 'kids'),
+  wp('wp-balloons', 'טפט בלונים', 'wp-balloons', '#fbf6ee', '#e86f6f', 600, 600, 'בלונים צבעוני ילדים', 'kids'),
+  wp('wp-night', 'טפט ירח וכוכבים', 'wp-night', '#25324a', '#f2d27a', 500, 500, 'ירח כוכבים לילה ילדים', 'kids'),
+  wp('wp-veneer', 'טפט דמוי עץ פורניר', 'wp-veneer', '#b98c5f', '#8a6240', 600, 600, 'פורניר עץ דמוי עץ', 'wood'),
+  wp('wp-marble-dark', 'טפט דמוי שיש כהה', 'marble', '#2c2b2a', '#d9d6cf', 800, 800, 'שיש כהה שחור נרו', 'marble'),
+  wp('wp-formwork', 'טפט דמוי בטון טפסנות', 'wp-formwork', '#b7b5ae', '#8c8a84', 1200, 600, 'בטון חשוף טפסנות לוחות', 'concrete'),
+  wp('wp-microcement', 'טפט דמוי מיקרוטופינג', 'plaster-deco', '#c9c4bb', '#aea89d', 1000, 1000, 'מיקרוטופינג מיקרו בטון טיח', 'concrete'),
+  wp('wp-stone', 'טפט דמוי אבן ירושלמית', 'stone', '#dccfb4', '#c9b994', 600, 300, 'אבן ירושלמית אבן גזית', 'stone', { layout: 'offset', grout: '#bfb197', groutW: 5 }),
+  wp('wp-fieldstone', 'טפט דמוי אבן פראית', 'flagstone', '#c9bfae', '#9d9282', 800, 800, 'אבן פראית אבן טבעית', 'stone', { grout: '#8f8577', groutW: 6 }),
+  wp('wp-ledger', 'טפט דמוי אבן צפחה', 'wp-ledger', '#6f6a63', '#4d4944', 600, 400, 'צפחה אבן פסים כהה', 'stone'),
+  wp('wp-waves', 'טפט גלים תלת־ממדי', 'wp-waves', '#e7e5e0', '#a8a49c', 400, 200, 'גלים תלת ממדי', '3d'),
+  wp('wp-pyramids', 'טפט פירמידות תלת־ממדי', 'wp-pyramids', '#e2dfd8', '#9e9a92', 300, 300, 'פירמידות יהלומים תלת ממדי', '3d'),
+  wp('wp-fluted', 'טפט צלעות אנכיות תלת־ממדי', 'wp-fluted', '#ece8e1', '#b3ada3', 120, 600, 'צלעות חריצים פלוטד תלת ממדי', '3d'),
 
   // ---------------------------------------------------------------- claddings
   M('wood-slats', 'סרגלי עץ אנכיים', 'cladding', '#a67b52', 'slats', 60, 2400, ['wall', 'ceiling'], { color2: '#2b241e', rough: 0.7, kw: 'סרגלי עץ רפפות אקוסטי' }),
@@ -368,7 +421,7 @@ export function rankByLabel<T>(list: T[], q: string, label: (x: T) => string): T
 }
 
 export function searchMats(q: string, use?: MatUse): MatDef[] {
-  return rankByLabel(CATALOG.filter((m) => (!use || m.use.includes(use)) && matchesQuery(`${m.label} ${m.kw} ${MAT_CATS.find((c) => c.id === m.cat)?.label ?? ''}`, q)), q, (m) => m.label);
+  return rankByLabel(CATALOG.filter((m) => (!use || m.use.includes(use)) && matchesQuery(`${m.label} ${m.kw} ${MAT_CATS.find((c) => c.id === m.cat)?.label ?? ''} ${WP_STYLES.find((x) => x.id === m.style)?.label ?? ''}`, q)), q, (m) => m.label);
 }
 
 // ---------------------------------------------------------------- colour palettes

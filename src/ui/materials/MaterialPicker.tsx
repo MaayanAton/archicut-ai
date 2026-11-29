@@ -4,27 +4,37 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { CATALOG, LAYOUT_LABELS, MAT_CATS, PALETTES, isHex, mat, searchMats, type MatCat, type MatDef, type MatUse } from '../../materials/catalog';
+import { CATALOG, LAYOUT_LABELS, MAT_CATS, PALETTES, WP_STYLES, isHex, mat, searchMats, type MatCat, type MatDef, type MatUse, type WpStyle } from '../../materials/catalog';
 import { GLOSS, layoutsFor, resolveFinish, richFinish, type FinishLike } from '../../materials/finish';
-import { thumbUrl } from '../../materials/texture';
+import { repeatMM, thumbUrl } from '../../materials/texture';
+import { centredShift } from '../../materials/preview';
 import { MField } from '../site/fields';
-import { Seg, toast } from '../common';
+import { Check, Seg, toast } from '../common';
 import { useStore } from '../../document/store';
 
 // ---------------------------------------------------------------- favourites, recents, copied style
 
-const FAV_KEY = 'archicut-fav-materials', REC_KEY = 'archicut-recent-materials';
+const FAV_KEY = 'archicut-fav-materials', REC_KEY = 'archicut-recent-materials', TWO_KEY = 'archicut-mat-two-step';
 const readList = (k: string): string[] => { try { const v = JSON.parse(localStorage.getItem(k) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; } };
 const writeList = (k: string, v: string[]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
 
-interface MatPrefs { fav: string[]; recent: string[]; copied: FinishLike | null; toggleFav(id: string): void; used(id: string): void; copy(f: FinishLike): void }
+const readFlag = (k: string) => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+
+interface MatPrefs {
+  fav: string[]; recent: string[]; copied: FinishLike | null;
+  /** Choose first, apply with a button (off by default: a click applies at once, as before). */
+  twoStep: boolean;
+  toggleFav(id: string): void; used(id: string): void; copy(f: FinishLike): void; setTwoStep(v: boolean): void;
+}
 export const useMatPrefs = create<MatPrefs>((set, get) => ({
   fav: readList(FAV_KEY),
   recent: readList(REC_KEY),
   copied: null,
+  twoStep: readFlag(TWO_KEY),
   toggleFav(id) { const f = get().fav.includes(id) ? get().fav.filter((x) => x !== id) : [id, ...get().fav]; writeList(FAV_KEY, f); set({ fav: f }); },
   used(id) { const r = [id, ...get().recent.filter((x) => x !== id)].slice(0, 12); writeList(REC_KEY, r); set({ recent: r }); },
   copy(f) { set({ copied: structuredClone(f) }); },
+  setTwoStep(v) { try { localStorage.setItem(TWO_KEY, v ? '1' : '0'); } catch { /* private mode */ } set({ twoStep: v }); },
 }));
 
 // ---------------------------------------------------------------- helpers
@@ -70,12 +80,21 @@ interface Props {
   /** Start open (the wall designer opens the face being edited). */
   open?: boolean;
   testId?: string;
+  /** Shows a material before it is applied (hovering the list, or chosen in two-step mode); null ends the preview. */
+  onPreview?: (f: FinishLike | null) => void;
+  /** The wall face area this finish covers (face coordinates, mm): offers moving and centring the pattern. */
+  area?: { x0: number; x1: number; z0: number; z1: number };
 }
 
-export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId }: Props) {
+export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId, onPreview, area }: Props) {
   const [open, setOpen] = useState(open0);
   const [cat, setCat] = useState<'all' | 'fav' | 'recent' | MatCat>('all');
+  const [style, setStyle] = useState<'all' | WpStyle>('all');
   const [q, setQ] = useState('');
+  /** Two-step mode: the material chosen but not applied yet. */
+  const [pending, setPending] = useState<MatDef | null>(null);
+  /** Keep the width : height ratio when one of them changes (null = the default: on for wallpapers and pictures). */
+  const [lock, setLock] = useState<boolean | null>(null);
   const prefs = useMatPrefs();
   const fileRef = useRef<HTMLInputElement>(null);
   const r = resolveFinish(value);
@@ -89,15 +108,32 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
     const base = q.trim() ? searchMats(q).filter(fits) : CATALOG.filter(fits);
     if (cat === 'fav') return prefs.fav.map((id) => CATALOG.find((m) => m.id === id)).filter((m): m is MatDef => !!m && fits(m));
     if (cat === 'recent') return prefs.recent.map((id) => CATALOG.find((m) => m.id === id)).filter((m): m is MatDef => !!m && fits(m));
+    if (cat === 'wallpaper') return base.filter((m) => m.cat === cat && (style === 'all' || m.style === style));
     return cat === 'all' ? base : base.filter((m) => m.cat === cat);
-  }, [q, fits, cat, prefs.fav, prefs.recent]);
+  }, [q, fits, cat, style, prefs.fav, prefs.recent]);
+  const styles = useMemo(() => WP_STYLES.filter((st) => CATALOG.some((m) => m.style === st.id && fits(m))), [fits]);
   const set = (patch: Partial<FinishLike>, record = true) => onChange({ ...(rich ? value : makeFinish(kind, value.material, value.color, value.angle ?? 0)), ...patch, v: 4 }, record);
-  const pick = (m: MatDef) => { prefs.used(m.id); onChange({ ...makeFinish(kind, m.id, undefined, value.angle ?? 0) }); };
+  const finOf = (m: MatDef) => makeFinish(kind, m.id, undefined, value.angle ?? 0);
+  const apply = (m: MatDef) => { prefs.used(m.id); setPending(null); onPreview?.(null); onChange({ ...finOf(m) }); };
+  const cancel = () => { setPending(null); onPreview?.(null); };
+  const pick = (m: MatDef) => { if (!prefs.twoStep) { apply(m); return; } setPending(m); onPreview?.(finOf(m)); };
+  const hover = (m: MatDef | null) => onPreview?.(m ? finOf(m) : pending ? finOf(pending) : null);
   const textured = r.textured && !r.img;
   const layouts = layoutsFor(def);
   const jointed = def.pattern === 'tile' || def.pattern === 'plank' || def.pattern === 'brick' || def.pattern === 'stone' || def.pattern === 'mosaic' || def.pattern === 'hex' || def.pattern === 'pavers';
   const two = def.color2 !== def.color || def.cat === 'wallpaper' || def.pattern === 'marble';
   const chk = () => useStore.getState().checkpoint(projectId);
+  const locked = lock ?? (def.cat === 'wallpaper' || !!r.img);
+  const base = () => (rich ? value : makeFinish(kind, value.material, value.color, value.angle ?? 0));
+  const setW = (v: number) => onChange({ ...withSize(kind, base(), v, locked && tw > 0 ? Math.max(10, Math.round((v * th) / tw)) : th), v: 4 });
+  const setH = (v: number) => onChange({ ...withSize(kind, base(), locked && th > 0 ? Math.max(20, Math.round((v * tw) / th)) : tw, v), v: 4 });
+  const moved = value.ox !== undefined || value.oy !== undefined;
+  const centre = () => {
+    if (!area) return;
+    const rep = r.img ? { w: r.spec.tw, h: r.spec.th } : repeatMM(r.spec);
+    set(centredShift(r.angle, rep.w, rep.h, (area.x0 + area.x1) / 2, (area.z0 + area.z1) / 2));
+  };
+  const unmove = () => { const { ox: _x, oy: _y, ...rest } = value; onChange({ ...rest, v: 4 }); };
 
   const addImage = async (file: File) => {
     try {
@@ -125,7 +161,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
           <b>{r.img ? 'תמונה אישית' : def.label}</b>
           {!rich && <span className="small muted">מראה מגרסה 3.0 – ישתנה רק אם תערכי</span>}
         </div>
-        <button type="button" className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'סגירה' : 'בחירת חומר'}</button>
+        <button type="button" className="btn sm" aria-expanded={open} onClick={() => { if (open) cancel(); setOpen(!open); }}>{open ? 'סגירה' : 'בחירת חומר'}</button>
       </div>
       {open && (
         <div className="mat-body">
@@ -135,15 +171,33 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
               <button key={c.id} type="button" role="tab" aria-selected={cat === c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id as typeof cat)}>{c.label}</button>
             ))}
           </div>
-          <div className="mat-grid">
+          {cat === 'wallpaper' && styles.length > 1 && (
+            <div className="mat-cats" role="tablist" aria-label="סגנון טפט" data-testid="wp-styles">
+              {[{ id: 'all' as const, label: 'כל הסגנונות' }, ...styles].map((st) => (
+                <button key={st.id} type="button" role="tab" aria-selected={style === st.id} className={`chip ${style === st.id ? 'on' : ''}`} onClick={() => setStyle(st.id)}>{st.label}</button>
+              ))}
+            </div>
+          )}
+          <Check checked={prefs.twoStep} onChange={(v) => { prefs.setTwoStep(v); if (!v) cancel(); }}>לבחור קודם ולהחיל בכפתור "החלה"</Check>
+          <div className="mat-grid" onMouseLeave={() => hover(null)}>
             {list.map((m) => (
-              <button key={m.id} type="button" className={`mat-item ${m.id === value.material && !r.img ? 'on' : ''}`} aria-pressed={m.id === value.material && !r.img} title={m.label} onClick={() => pick(m)}>
+              <button key={m.id} type="button" className={`mat-item ${m.id === value.material && !r.img ? 'on' : ''} ${pending?.id === m.id ? 'pending' : ''}`} aria-pressed={m.id === value.material && !r.img} title={m.label} onClick={() => pick(m)}
+                onMouseEnter={onPreview ? () => hover(m) : undefined} onFocus={onPreview ? () => hover(m) : undefined} onBlur={onPreview ? () => hover(null) : undefined}>
                 {defThumb(m) ? <img src={defThumb(m)} width={46} height={46} alt="" /> : <span className="mat-thumb" style={{ width: 46, height: 46, background: m.color }} />}
                 <span>{m.label}</span>
               </button>
             ))}
             {!list.length && <span className="small muted">{cat === 'fav' ? 'עדיין אין מועדפים. סמני ★ ליד חומר שאהבת.' : cat === 'recent' ? 'עדיין לא נבחרו חומרים.' : 'לא נמצא חומר כזה.'}</span>}
           </div>
+          {/* Below the list, so that showing or hiding it does not move the list under the pointer. */}
+          {pending && (
+            <div className="mat-pending" data-testid="mat-pending">
+              {defThumb(pending) ? <img src={defThumb(pending)} width={40} height={40} alt="" /> : <span className="mat-thumb" style={{ width: 40, height: 40, background: pending.color }} />}
+              <span className="mat-current-text"><b>{pending.label}</b><span className="small muted">נבחר – עוד לא הוחל</span></span>
+              <button type="button" className="btn sm primary" onClick={() => apply(pending)}>החלה</button>
+              <button type="button" className="btn sm ghost" onClick={cancel}>ביטול</button>
+            </div>
+          )}
           {onImage && use === 'wall' && (
             <>
               <button type="button" className="btn sm ghost" onClick={() => fileRef.current?.click()}>תמונה מהמכשיר כטפט אישי</button>
@@ -173,9 +227,23 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
         )}
         {(textured || r.img) && (
           <div className="grid3">
-            <MField label={def.pattern === 'plank' ? 'אורך לוח' : 'רוחב אריח / דוגמה'} value={tw} min={20} max={20000} onChange={(v) => onChange({ ...withSize(kind, rich ? value : makeFinish(kind, value.material, value.color, value.angle ?? 0), v, th), v: 4 })} />
-            <MField label={def.pattern === 'plank' ? 'רוחב לוח' : 'גובה אריח / דוגמה'} value={th} min={10} max={20000} onChange={(v) => onChange({ ...withSize(kind, rich ? value : makeFinish(kind, value.material, value.color, value.angle ?? 0), tw, v), v: 4 })} />
+            <MField label={def.pattern === 'plank' ? 'אורך לוח' : 'רוחב אריח / דוגמה'} value={tw} min={20} max={20000} onChange={setW} />
+            <MField label={def.pattern === 'plank' ? 'רוחב לוח' : 'גובה אריח / דוגמה'} value={th} min={10} max={20000} onChange={setH} />
             <MField label="כיוון / סיבוב" kind="deg" value={value.angle ?? 0} allowNegative onChange={(v) => set({ angle: v })} />
+          </div>
+        )}
+        {(textured || r.img) && <Check checked={locked} onChange={setLock}>שמירת פרופורציות (בלי מתיחה של הדוגמה)</Check>}
+        {area && (textured || r.img) && (
+          <div className="mat-move" data-testid="pattern-move">
+            <div className="grid2">
+              <MField label="הזזת הדוגמה – אופקית" value={value.ox ?? 0} allowNegative min={-50000} max={50000} onChange={(v) => set({ ox: v, oy: value.oy ?? 0 })} />
+              <MField label="הזזת הדוגמה – אנכית" value={value.oy ?? 0} allowNegative min={-50000} max={50000} onChange={(v) => set({ ox: value.ox ?? 0, oy: v })} />
+            </div>
+            <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+              <button type="button" className="btn sm ghost" onClick={centre}>מרכוז הדוגמה</button>
+              {moved && <button type="button" className="btn sm ghost" onClick={unmove}>ביטול ההזזה</button>}
+            </div>
+            <span className="small muted">ההזזה נמדדת מהקצה השמאלי של הפן (כשעומדים מולו) ומהרצפה.</span>
           </div>
         )}
         {textured && layouts.length > 0 && (

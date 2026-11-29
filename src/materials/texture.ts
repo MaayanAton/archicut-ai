@@ -466,6 +466,302 @@ function wallpaper(x: Ctx) {
       g.beginPath(); g.arc(W * 0.65, H * 0.62, W * 0.18, 0, Math.PI * 2); g.stroke();
       return;
     }
+    // ---------------------------------------------------------------- 4.0 wall design: more wallpapers
+    case 'wp-roses': {
+      const leaf = css(mix([96, 140, 92], x.c1, 0.15)), dark = css(shade(x.c2, -0.32));
+      const rose = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R * 2, (ox, oy) => {
+        const X = cx + ox, Y = cy + oy;
+        g.fillStyle = leaf;
+        for (const sg of [-1, 1]) { g.beginPath(); g.ellipse(X + sg * R * 1.05, Y + R * 0.55, R * 0.7, R * 0.28, sg * 0.5, 0, Math.PI * 2); g.fill(); }
+        g.fillStyle = c2; g.beginPath(); g.arc(X, Y, R, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = dark; g.lineWidth = Math.max(1, R * 0.12);
+        g.beginPath(); for (let t = 0; t <= 4 * Math.PI; t += 0.25) { const rr = R * 0.85 * (t / (4 * Math.PI)); g.lineTo(X + Math.cos(t) * rr, Y + Math.sin(t) * rr); } g.stroke();
+      });
+      rose(W * 0.25, H * 0.25, W * 0.075); rose(W * 0.75, H * 0.75, W * 0.075);
+      g.fillStyle = css(shade(x.c2, 0.45));
+      for (const [px, py] of [[0.75, 0.25], [0.25, 0.75]]) { g.beginPath(); g.arc(px * W, py * H, W * 0.016, 0, Math.PI * 2); g.fill(); }
+      return;
+    }
+    case 'wp-blossom': {
+      const r = rng(29);
+      const wood = css(mix([92, 70, 58], x.c1, 0.15)), petal = css(shade(x.c2, 0.25)), heart = css(shade(x.c2, -0.3));
+      const branches = [0, 1, 2].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.3 + r() * 0.1), ang: -0.7 + r() * 0.6 }));
+      for (const b of branches) {
+        wrap(x, b.cx, b.cy, b.len * 1.2, (ox, oy) => {
+          g.save(); g.translate(b.cx + ox, b.cy + oy); g.rotate(b.ang);
+          g.strokeStyle = wood; g.lineCap = 'round'; g.lineWidth = lw * 2.4;
+          g.beginPath(); g.moveTo(-b.len, 0); g.quadraticCurveTo(0, -b.len * 0.25, b.len, 0); g.stroke();
+          for (let j = 0; j < 7; j++) {
+            const u = 0.08 + j * 0.13, bx = b.len * (2 * u - 1), by = 2 * u * (1 - u) * (-b.len * 0.25);
+            const sg = j % 2 ? 1 : -1, fx = bx + b.len * 0.07, fy = by + sg * b.len * 0.12, R = b.len * 0.055;
+            g.lineWidth = lw; g.beginPath(); g.moveTo(bx, by); g.lineTo(fx, fy); g.stroke();
+            g.fillStyle = petal;
+            for (let a = 0; a < 5; a++) { const t = (a * 2 * Math.PI) / 5 + j; g.beginPath(); g.arc(fx + Math.cos(t) * R * 0.6, fy + Math.sin(t) * R * 0.6, R * 0.5, 0, Math.PI * 2); g.fill(); }
+            g.fillStyle = heart; g.beginPath(); g.arc(fx, fy, R * 0.25, 0, Math.PI * 2); g.fill();
+          }
+          g.restore();
+        });
+      }
+      return;
+    }
+    case 'wp-ferns': {
+      const r = rng(41);
+      const fronds = [0, 1, 2, 3, 4].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.16 + r() * 0.06), ang: r() * Math.PI * 2, k: (r() - 0.5) * 0.3 }));
+      for (const f of fronds) {
+        wrap(x, f.cx, f.cy, f.len * 1.3, (ox, oy) => {
+          g.save(); g.translate(f.cx + ox, f.cy + oy); g.rotate(f.ang);
+          g.strokeStyle = css(shade(x.c2, -0.15)); g.lineWidth = lw * 1.2;
+          g.beginPath(); g.moveTo(-f.len, 0); g.quadraticCurveTo(0, f.k * f.len, f.len, 0); g.stroke();
+          g.fillStyle = c2;
+          for (let i = 0; i <= 14; i++) {
+            const t = i / 14, px = -f.len + 2 * f.len * t, py = 2 * t * (1 - t) * f.k * f.len * 0.5, size = f.len * 0.2 * (1 - t * 0.75);
+            for (const sg of [-1, 1]) { g.beginPath(); g.ellipse(px + size * 0.25, py + sg * size * 0.55, size * 0.55, size * 0.17, sg * 0.9, 0, Math.PI * 2); g.fill(); }
+          }
+          g.restore();
+        });
+      }
+      return;
+    }
+    case 'wp-palms': {
+      const r = rng(53);
+      const fans = [0, 1, 2].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.2 + r() * 0.06), ang: r() * Math.PI * 2 }));
+      for (const f of fans) {
+        wrap(x, f.cx, f.cy, f.len * 1.6, (ox, oy) => {
+          g.save(); g.translate(f.cx + ox, f.cy + oy); g.rotate(f.ang);
+          g.strokeStyle = css(shade(x.c2, -0.2)); g.lineWidth = lw * 1.4;
+          g.beginPath(); g.moveTo(0, 0); g.lineTo(0, f.len * 0.6); g.stroke();
+          for (let i = 0; i < 11; i++) {
+            const t = -Math.PI * 0.85 + (i * Math.PI * 0.7) / 10;
+            g.fillStyle = css(shade(x.c2, ((i % 3) - 1) * 0.12));
+            g.save(); g.rotate(t + Math.PI / 2);
+            g.beginPath(); g.ellipse(0, -f.len * 0.5, f.len * 0.07, f.len * 0.5, 0, 0, Math.PI * 2); g.fill();
+            g.restore();
+          }
+          g.restore();
+        });
+      }
+      return;
+    }
+    case 'wp-hexlines': {
+      // Flat-topped hexagons: one repeat is 3 r wide and one row (√3 r) high.
+      const rx = W / 3, hy = H / 2;
+      const hex = (cx: number, cy: number, k2: number) => {
+        g.beginPath();
+        g.moveTo(cx - rx * k2, cy); g.lineTo(cx - (rx / 2) * k2, cy - hy * k2); g.lineTo(cx + (rx / 2) * k2, cy - hy * k2);
+        g.lineTo(cx + rx * k2, cy); g.lineTo(cx + (rx / 2) * k2, cy + hy * k2); g.lineTo(cx - (rx / 2) * k2, cy + hy * k2); g.closePath();
+      };
+      for (let c = -1; c <= 3; c++) for (let j = -1; j <= 2; j++) {
+        const cx = c * 1.5 * rx, cy = j * H + (c % 2 ? hy : 0);
+        g.strokeStyle = c2; g.lineWidth = lw * 2.4; hex(cx, cy, 1); g.stroke();
+        g.strokeStyle = css(x.c2, 0.45); g.lineWidth = lw * 1.4; hex(cx, cy, 0.62); g.stroke();
+      }
+      return;
+    }
+    case 'wp-chevron': {
+      const amp = H * 0.22, th = H * 0.17;
+      for (const [i, y0] of [-0.5, 0, 0.5, 1].map((v, k2) => [k2, v * H] as const)) {
+        g.fillStyle = i % 2 ? css(shade(x.c2, 0.45)) : c2;
+        g.beginPath();
+        g.moveTo(0, y0); g.lineTo(W / 2, y0 + amp); g.lineTo(W, y0);
+        g.lineTo(W, y0 + th); g.lineTo(W / 2, y0 + amp + th); g.lineTo(0, y0 + th); g.closePath(); g.fill();
+      }
+      return;
+    }
+    case 'wp-arches': {
+      const R = W * 0.2;
+      const cols = [x.c2, shade(x.c2, 0.4), mix(x.c2, [222, 186, 120], 0.55)];
+      const arch = (cx: number, cy: number) => wrap(x, cx, cy, R * 1.1, (ox, oy) => {
+        cols.forEach((col, i) => {
+          g.strokeStyle = css(col); g.lineWidth = R * 0.24; g.lineCap = 'butt';
+          g.beginPath(); g.arc(cx + ox, cy + oy, R * (1 - i * 0.3), Math.PI, 2 * Math.PI); g.stroke();
+        });
+      });
+      arch(W * 0.25, H * 0.42); arch(W * 0.75, H * 0.92);
+      return;
+    }
+    case 'wp-terrazzo': {
+      const r = rng(67);
+      const cols = [x.c2, shade(x.c2, 0.45), [126, 132, 138], mix([222, 176, 70], x.c1, 0.2), shade(x.c1, -0.25)] as [number, number, number][];
+      const chips = Array.from({ length: 70 }, (_, i) => ({ cx: r() * W, cy: r() * H, R: W * (0.008 + r() * 0.03), col: css(cols[i % cols.length]), n: 5 + Math.floor(r() * 3), rot: r() * 6, jit: [r(), r(), r(), r(), r(), r(), r(), r()] }));
+      for (const ch of chips) {
+        wrap(x, ch.cx, ch.cy, ch.R * 1.4, (ox, oy) => {
+          g.fillStyle = ch.col; g.beginPath();
+          for (let a = 0; a < ch.n; a++) { const t = ch.rot + (a * 2 * Math.PI) / ch.n, rr = ch.R * (0.6 + ch.jit[a] * 0.6); g.lineTo(ch.cx + ox + Math.cos(t) * rr, ch.cy + oy + Math.sin(t) * rr); }
+          g.closePath(); g.fill();
+        });
+      }
+      return;
+    }
+    case 'wp-medallion': {
+      g.strokeStyle = css(x.c2, 0.55); g.lineWidth = lw;
+      for (const [a, b, c, d2] of [[0, 0, W, H], [W, 0, 0, H]]) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d2); g.stroke(); }
+      const med = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R * 1.3, (ox, oy) => {
+        const X = cx + ox, Y = cy + oy;
+        g.fillStyle = css(x.c1); g.beginPath(); g.ellipse(X, Y, R, R * 1.3, 0, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = c2; g.lineWidth = lw * 1.6; g.beginPath(); g.ellipse(X, Y, R, R * 1.3, 0, 0, Math.PI * 2); g.stroke();
+        g.lineWidth = lw * 0.8; g.beginPath(); g.ellipse(X, Y, R * 0.8, R * 1.08, 0, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = c2;
+        for (let a = 0; a < 4; a++) { const t = (a * Math.PI) / 2; g.beginPath(); g.ellipse(X + Math.cos(t) * R * 0.32, Y + Math.sin(t) * R * 0.42, R * 0.2, R * 0.12, t, 0, Math.PI * 2); g.fill(); }
+        g.beginPath(); g.arc(X, Y, R * 0.12, 0, Math.PI * 2); g.fill();
+      });
+      med(W / 2, H / 2, W * 0.16); med(0, 0, W * 0.16);
+      return;
+    }
+    case 'wp-pinstripe': {
+      g.fillStyle = c2;
+      const pw = Math.max(1, W * 0.006);
+      for (const x0 of [0, W / 2, W]) for (const dx of [-W * 0.012, W * 0.012]) g.fillRect(x0 + dx - pw / 2, 0, pw, H);
+      g.fillStyle = css(x.c2, 0.7);
+      const dm = (cx: number, cy: number, R: number) => { g.beginPath(); g.moveTo(cx, cy - R); g.lineTo(cx + R * 0.6, cy); g.lineTo(cx, cy + R); g.lineTo(cx - R * 0.6, cy); g.closePath(); g.fill(); };
+      for (const [px, py] of [[0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) dm(px * W, py * H, W * 0.025);
+      return;
+    }
+    case 'wp-lattice': {
+      // Octagons touching at their sides, with small squares between them.
+      const a = W / (1 + Math.SQRT2) / 2, ay = (a * H) / W;
+      const oct = (cx: number, cy: number, k2: number) => {
+        const hx = (W / 2) * k2, hy = (H / 2) * k2, qx = a * k2, qy = ay * k2;
+        g.beginPath();
+        g.moveTo(cx - qx, cy - hy); g.lineTo(cx + qx, cy - hy); g.lineTo(cx + hx, cy - qy); g.lineTo(cx + hx, cy + qy);
+        g.lineTo(cx + qx, cy + hy); g.lineTo(cx - qx, cy + hy); g.lineTo(cx - hx, cy + qy); g.lineTo(cx - hx, cy - qy); g.closePath();
+      };
+      g.strokeStyle = c2; g.lineWidth = lw * 1.6; oct(W / 2, H / 2, 1); g.stroke();
+      g.lineWidth = lw * 0.7; oct(W / 2, H / 2, 0.82); g.stroke();
+      g.fillStyle = css(x.c2, 0.85);
+      for (const [px, py] of [[0, 0], [W, 0], [0, H], [W, H]]) { g.beginPath(); g.moveTo(px, py - ay * 0.5); g.lineTo(px + a * 0.5, py); g.lineTo(px, py + ay * 0.5); g.lineTo(px - a * 0.5, py); g.closePath(); g.fill(); }
+      return;
+    }
+    case 'wp-lines': {
+      g.fillStyle = c2;
+      const t1 = Math.max(1, W * 0.018);
+      g.fillRect(0, 0, t1, H); g.fillRect(W - t1, 0, t1, H); g.fillRect(0, 0, W, t1); g.fillRect(0, H - t1, W, t1);
+      g.fillStyle = css(x.c2, 0.45);
+      g.fillRect(W / 2 - t1 / 4, 0, t1 / 2, H); g.fillRect(0, H / 2 - t1 / 4, W, t1 / 2);
+      return;
+    }
+    case 'wp-clouds': {
+      const r = rng(71);
+      const clouds = [0, 1, 2].map(() => ({ cx: r() * W, cy: r() * H, R: W * (0.06 + r() * 0.03) }));
+      const shadow = css(shade(x.c1, -0.07));
+      for (const c of clouds) {
+        wrap(x, c.cx, c.cy, c.R * 2.6, (ox, oy) => {
+          const X = c.cx + ox, Y = c.cy + oy;
+          const parts: [number, number, number][] = [[-1.4, 0.25, 0.65], [-0.6, -0.25, 0.9], [0.4, -0.35, 1], [1.3, 0.15, 0.7], [0, 0.35, 0.8]];
+          g.fillStyle = shadow; for (const [dx, dy, k2] of parts) { g.beginPath(); g.arc(X + dx * c.R, Y + dy * c.R + c.R * 0.12, k2 * c.R, 0, Math.PI * 2); g.fill(); }
+          g.fillStyle = c2; for (const [dx, dy, k2] of parts) { g.beginPath(); g.arc(X + dx * c.R, Y + dy * c.R, k2 * c.R, 0, Math.PI * 2); g.fill(); }
+        });
+      }
+      return;
+    }
+    case 'wp-balloons': {
+      const r = rng(83);
+      const cols = [x.c2, [94, 154, 214], [244, 196, 80], [120, 190, 140]] as [number, number, number][];
+      const bs = [0, 1, 2, 3, 4].map((i) => ({ cx: r() * W, cy: r() * H, R: W * (0.045 + r() * 0.015), col: cols[i % cols.length], sw: (r() - 0.5) * 0.6 }));
+      for (const b of bs) {
+        wrap(x, b.cx, b.cy, b.R * 4, (ox, oy) => {
+          const X = b.cx + ox, Y = b.cy + oy;
+          g.strokeStyle = css(shade(x.c1, -0.45)); g.lineWidth = lw * 0.8;
+          g.beginPath(); g.moveTo(X, Y + b.R * 1.2); g.bezierCurveTo(X + b.R * b.sw, Y + b.R * 2, X - b.R * b.sw, Y + b.R * 2.6, X, Y + b.R * 3.4); g.stroke();
+          g.fillStyle = css(b.col); g.beginPath(); g.ellipse(X, Y, b.R, b.R * 1.2, 0, 0, Math.PI * 2); g.fill();
+          g.beginPath(); g.moveTo(X - b.R * 0.18, Y + b.R * 1.35); g.lineTo(X + b.R * 0.18, Y + b.R * 1.35); g.lineTo(X, Y + b.R * 1.15); g.closePath(); g.fill();
+          g.fillStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.ellipse(X - b.R * 0.35, Y - b.R * 0.45, b.R * 0.18, b.R * 0.3, -0.5, 0, Math.PI * 2); g.fill();
+        });
+      }
+      return;
+    }
+    case 'wp-night': {
+      const r = rng(97);
+      const dots = Array.from({ length: 40 }, () => [r() * W, r() * H, Math.max(0.6, W * 0.003 * (0.5 + r()))]);
+      g.fillStyle = css(x.c2, 0.6); for (const [px, py, rr] of dots) { g.beginPath(); g.arc(px, py, rr, 0, Math.PI * 2); g.fill(); }
+      const star = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R, (ox, oy) => {
+        g.fillStyle = c2; g.beginPath();
+        for (let a = 0; a < 10; a++) { const rr = a % 2 ? R * 0.42 : R, t = -Math.PI / 2 + (a * Math.PI) / 5; g.lineTo(cx + ox + rr * Math.cos(t), cy + oy + rr * Math.sin(t)); }
+        g.closePath(); g.fill();
+      });
+      for (let i = 0; i < 7; i++) star(r() * W, r() * H, W * (0.018 + r() * 0.015));
+      const mx = W * 0.3, my = H * 0.35, mr = W * 0.09;
+      wrap(x, mx, my, mr * 1.2, (ox, oy) => {
+        g.fillStyle = c2; g.beginPath(); g.arc(mx + ox, my + oy, mr, 0, Math.PI * 2); g.fill();
+        g.fillStyle = css(x.c1); g.beginPath(); g.arc(mx + ox + mr * 0.45, my + oy - mr * 0.2, mr * 0.85, 0, Math.PI * 2); g.fill();
+      });
+      return;
+    }
+    case 'wp-veneer': {
+      // Continuous grain (no joints): soft vertical bands and wavy lines that repeat exactly.
+      const r = rng(101);
+      for (let i = 0; i < W; i++) { g.fillStyle = css(shade(x.c1, Math.sin((i / W) * Math.PI * 2 * 3 + 1.3) * 0.05 + Math.sin((i / W) * Math.PI * 2 * 7) * 0.03)); g.fillRect(i, 0, 1, H); }
+      const lines = Array.from({ length: 26 }, () => ({ t: r() * W, A: W * (0.01 + r() * 0.03), k: 1 + Math.floor(r() * 2), ph: r() * 6, a: 0.25 + r() * 0.4, w: 0.6 + r() * 1.4 }));
+      for (const l of lines) for (const ox of [-W, 0, W]) {
+        g.strokeStyle = css(x.c2, l.a); g.lineWidth = l.w;
+        g.beginPath();
+        for (let j = 0; j <= 40; j++) { const y = (j / 40) * H; const px = l.t + ox + l.A * Math.sin((y / H) * Math.PI * 2 * l.k + l.ph); if (j) g.lineTo(px, y); else g.moveTo(px, y); }
+        g.stroke();
+      }
+      return;
+    }
+    case 'wp-formwork': {
+      blobs(x, 30, W * 0.04, W * 0.18, 0.12); speckle(x, 600, 1.2, 0.12);
+      g.fillStyle = css(x.c2, 0.75);
+      const t1 = Math.max(1, W / 400);
+      g.fillRect(0, 0, t1, H); g.fillRect(0, 0, W, t1);
+      for (const px of [1 / 6, 1 / 2, 5 / 6]) for (const py of [1 / 4, 3 / 4]) {
+        const cx = px * W, cy = py * H, R = Math.max(1.5, W * 0.011);
+        g.fillStyle = css(shade(x.c1, 0.12)); g.beginPath(); g.arc(cx, cy, R * 1.6, 0, Math.PI * 2); g.fill();
+        g.fillStyle = css(shade(x.c2, -0.35)); g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+      }
+      return;
+    }
+    case 'wp-ledger': {
+      // Thin strips of stone in rows; pieces of random length (the last piece of a row wraps to its start).
+      const r = rng(113);
+      const rows: number[] = [];
+      let tot = 0;
+      while (tot < 1) { const h = 0.08 + r() * 0.08; rows.push(Math.min(h, 1 - tot)); tot += h; }
+      const gap = Math.max(1, W / 220);
+      g.fillStyle = c2; g.fillRect(0, 0, W, H);
+      let y = 0;
+      for (const rh of rows) {
+        const hpx = rh * H;
+        const cuts: number[] = [];
+        let c = r() * W * 0.3;
+        while (c < W) { cuts.push(c); c += W * (0.18 + r() * 0.3); }
+        for (let i = 0; i < cuts.length; i++) {
+          const a = cuts[i], b = i + 1 < cuts.length ? cuts[i + 1] : cuts[0] + W;
+          g.fillStyle = css(shade(x.c1, (r() - 0.5) * 0.25));
+          for (const ox of [0, -W]) g.fillRect(a + ox + gap / 2, y + gap / 2, b - a - gap, hpx - gap);
+        }
+        y += hpx;
+      }
+      return;
+    }
+    case 'wp-waves': {
+      // Embossed waves: two ridges per repeat that wave once across it, shaded as if lit from above.
+      const img = g.getImageData(0, 0, W, H);
+      const lo = shade(x.c2, -0.05), hi = shade(x.c1, 0.35);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const ph = (j / H) * 2 - 0.18 * Math.sin((i / W) * Math.PI * 2);
+        const t = (Math.cos(ph * Math.PI * 2) + 1) / 2;
+        const c = mix(lo, hi, t), o = (j * W + i) * 4;
+        img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      return;
+    }
+    case 'wp-pyramids': {
+      const tri = (pts: number[][], col: [number, number, number]) => { g.fillStyle = css(col); g.beginPath(); pts.forEach(([a, b]) => g.lineTo(a, b)); g.closePath(); g.fill(); };
+      const cx = W / 2, cy = H / 2;
+      tri([[0, 0], [W, 0], [cx, cy]], shade(x.c1, 0.22));
+      tri([[W, 0], [W, H], [cx, cy]], x.c1);
+      tri([[0, H], [W, H], [cx, cy]], shade(x.c2, 0.12));
+      tri([[0, 0], [0, H], [cx, cy]], mix(x.c1, x.c2, 0.4));
+      g.strokeStyle = css(shade(x.c2, -0.2), 0.5); g.lineWidth = Math.max(0.6, lw * 0.6);
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(W, H); g.moveTo(W, 0); g.lineTo(0, H); g.stroke();
+      return;
+    }
+    case 'wp-fluted': {
+      for (let i = 0; i < W; i++) { const t = (Math.cos((i / W) * Math.PI * 2) + 1) / 2; g.fillStyle = css(mix(x.c2, shade(x.c1, 0.3), t)); g.fillRect(i, 0, 1, H); }
+      return;
+    }
   }
 }
 

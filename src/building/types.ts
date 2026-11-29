@@ -80,6 +80,9 @@ export interface Finish {
   opacity?: number;
   /** Custom local image (id in BuildingData.images), used as the texture. */
   img?: string;
+  /** 4.0: moves the pattern on a wall face, mm: from the face's left edge (as seen in front of it) and from the floor. */
+  ox?: number;
+  oy?: number;
 }
 
 /** Extra fields shared by every element in 4.0 (all optional, so 3.0 data stays valid). */

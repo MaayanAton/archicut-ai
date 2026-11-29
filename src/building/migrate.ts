@@ -43,7 +43,7 @@ export function cleanFinish<T extends { material: string; color: string }>(f: un
   if (!isObj(f) || !isStr(f.material) || !isStr(f.color)) return fallback;
   const out: Record<string, unknown> = { ...f };
   if (!HEX.test(f.color)) out.color = fallback.color;
-  for (const k of ['tw', 'th', 'tileW', 'tileH', 'angle', 'groutW', 'rough', 'metal', 'opacity']) if (k in out && !isNum(out[k])) delete out[k];
+  for (const k of ['tw', 'th', 'tileW', 'tileH', 'angle', 'groutW', 'rough', 'metal', 'opacity', 'ox', 'oy']) if (k in out && !isNum(out[k])) delete out[k];
   // A size of 0 means "no pattern" (3.0 floors of concrete keep tileW: 0); only negative sizes are dropped.
   for (const k of ['tw', 'th', 'tileW', 'tileH']) if (k in out && (out[k] as number) < 0) delete out[k];
   for (const k of ['color2', 'grout', 'img', 'layout']) if (k in out && !isStr(out[k])) delete out[k];

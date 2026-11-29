@@ -18,7 +18,7 @@ import {
   RenovationPanel, SettingsPanel, SiteLinkPanel, WallToolPanel, WarningsPanel, createRectHouse,
 } from './Panels';
 import { FurnitureLibrary, OpeningPresets } from './Library4';
-import { LayersPanel } from './Design4';
+import { HouseWallsPanel, LayersPanel } from './Design4';
 import { SafeRoomDialog } from './SafeRoom';
 import { TablesTab } from './TablesTab';
 import { Building3D } from './Building3D';
@@ -182,6 +182,7 @@ export function BuildingView({ project }: { project: BProject }) {
               <LevelsPanel project={project} setData={setData} />
               <RenovationPanel project={project} setData={setData} />
               <BackgroundPanel project={project} setData={setData} />
+              <HouseWallsPanel project={project} model={model} levelId={levelId} setData={setData} adv={ui.advanced} />
               <div className="panel-section">
                 <h3>{Icons.house} תבניות לימודיות (4.0)</h3>
                 <button className="btn sm" onClick={() => setSafe(true)}>ממ״ד לימודי (להמחשה בלבד)</button>

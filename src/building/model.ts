@@ -5,8 +5,8 @@ import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
 import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall } from './types';
-import { isRich, richFinish, type FinishLike } from '../materials/finish';
-import { faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
+import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
+import { faceFrame, faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
@@ -415,7 +415,9 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         const prims: BPrim[] = [];
         const side = { n, L: w.left.color, R: w.right.color };
         // 4.0: textured faces (finishes edited in 4.0). 3.0 finishes keep their plain colours.
-        const sideTex = isRich(w.left) || isRich(w.right) ? { n, ...(isRich(w.left) ? { L: w.left } : {}), ...(isRich(w.right) ? { R: w.right } : {}) } : undefined;
+        // A pattern moved by the user starts at the face's left edge (see patternAnchor); others keep the world anchor.
+        const anchor = <F extends FinishLike>(f: F, side: 'L' | 'R'): F => (f.ox === undefined && f.oy === undefined ? f : { ...f, ...patternAnchor(f, faceFrame(outline, w, side).a0, z) });
+        const sideTex = isRich(w.left) || isRich(w.right) ? { n, ...(isRich(w.left) ? { L: anchor(w.left, 'L') } : {}), ...(isRich(w.right) ? { R: anchor(w.right, 'R') } : {}) } : undefined;
         const holes: HoleSpan[] = solidOps.map((om) => ({ s0: om.s0, s1: om.s1, o: om.o }));
         for (const c of wallCells(h, holes, w.thickness)) {
           let poly = clipRange(outline, w, c.s0, c.s1);
@@ -431,7 +433,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
           const k = zones.filter((q, j) => j < zi && q.side === zn.side).length;
           const a0 = w.thickness / 2, a1 = w.thickness / 2 + 4 + 2 * k;
           const tr: [number, number] = zn.side === 'L' ? [a0, a1] : [-a1, -a0];
-          const fin: FinishLike = { ...zn.finish, v: 4 };
+          const fin: FinishLike = anchor({ ...zn.finish, v: 4 }, zn.side);
           for (const c of zoneRects(zn, face, h, holes, w.thickness)) {
             const sa = c.s0!, sb = c.s1!;
             prims.push({ t: 'prism', poly: rectPoly(w.a, u, n, sa, sb, tr[0], tr[1]), z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: zn.finish.color, role: 'finish', tex: fin });

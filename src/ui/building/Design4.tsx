@@ -1,7 +1,7 @@
 // 4.0 design panels of the building editor: wall faces and zones, room floor / ceiling / walls, furniture parts and
 // lights, the properties every element shares (lock, hide, layer) and the layers list.
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { create } from 'zustand';
 import type { Project } from '../../document/types';
 import { Check, Seg, confirmDialog, toast } from '../common';
@@ -16,7 +16,9 @@ import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { wallLength } from '../../building/openings';
 import { furn } from '../../building/furniture';
-import { ZONE_PRESETS, applyRoomFinish, faceRoomName, pasteWallStyle, wallStyle, type WallStyle } from '../../building/design';
+import { ZONE_PRESETS, applyHouseFinish, applyRoomFinish, faceRoomName, faceRooms, houseFaces, pasteWallStyle, roomZones, wallStyle, type HouseScope, type WallStyle } from '../../building/design';
+import { FacePreview } from './FacePreview';
+import { faceArea, faceGeom, zoneArea } from './faceGeom';
 import { findEl } from '../../building/edit';
 import type { SetB } from './PlanEditor';
 
@@ -46,6 +48,9 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
   const L = wallLength(w);
   const clip = useWallClip();
   const [faceOpen, setFaceOpen] = useState<'L' | 'R' | null>(null);
+  /** A material shown on the face preview before it is applied. */
+  const [pv, setPv] = useState<{ wid: string; side: 'L' | 'R'; zoneId: string | null; f: FinishLike } | null>(null);
+  const fgs = useMemo(() => ({ L: faceGeom(d, model, w, 'L'), R: faceGeom(d, model, w, 'R') }), [d, model, w]);
   const updW = (fn: (x: Wall) => Wall, record = true) => setData((dd) => ({ ...dd, walls: dd.walls.map((x) => (x.id === w.id ? fn(x) : x)) }), record);
   const setFace = (side: 'L' | 'R', f: FinishLike, record = true) => updW((x) => ({ ...x, [side === 'L' ? 'left' : 'right']: f as Finish }), record);
   const zones = w.zones ?? [];
@@ -59,10 +64,25 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
     const fin = side === 'L' ? w.left : w.right;
     const room = faceRoomName(model, w, side);
     const zs = zones.filter((z) => z.side === side);
+    const fg = fgs[side];
+    const other = side === 'L' ? 'R' : 'L';
+    const rooms = faceRooms(model, w, side);
+    const shown = pv && pv.wid === w.id && pv.side === side ? { zoneId: pv.zoneId, f: pv.f } : null;
+    const preview = (zoneId: string | null) => (f: FinishLike | null) => setPv(f ? { wid: w.id, side, zoneId, f } : null);
     return (
       <div className="face-box" key={side} data-testid={`face-${side}`}>
         <h4>{side === 'L' ? 'פן שמאל' : 'פן ימין'} · {room ? `פונה אל: ${room}` : 'פונה החוצה / ללא חדר'}</h4>
-        <MaterialPicker label="גימור כל הפן" value={fin} use="wall" projectId={project.id} adv={adv} open={faceOpen === side} onChange={(f, r) => setFace(side, f, r)} onImage={addImage(setData)} testId={`picker-face-${side}`} />
+        <FacePreview fg={fg} base={fin} zones={zs} images={d.images} preview={shown} testId={`wall-face-preview-${side}`} />
+        <MaterialPicker label="גימור כל הפן" value={fin} use="wall" projectId={project.id} adv={adv} open={faceOpen === side} onChange={(f, r) => setFace(side, f, r)} onImage={addImage(setData)} testId={`picker-face-${side}`} onPreview={preview(null)} area={faceArea(fg)} />
+        <button type="button" className="btn sm ghost" onClick={() => { setFace(other, structuredClone(fin)); toast(`אותו גימור הוחל גם על ${other === 'L' ? 'פן שמאל' : 'פן ימין'}. אפשר לבטל עם "בטל".`); }}>החלה גם על {other === 'L' ? 'פן שמאל' : 'פן ימין'}</button>
+        {rooms.length > 1 && (
+          <div className="room-chips" data-testid={`room-chips-${side}`}>
+            <span className="small muted">הפן פונה לכמה חדרים. עיצוב נפרד לחדר:</span>
+            {rooms.map((r) => (
+              <button key={r.room.id} type="button" className="chip" onClick={() => { setZones([...zones, ...roomZones(side, r.parts, structuredClone(fin), r.room.name)]); toast(`נוסף אזור לחלק של הפן ב"${r.room.name}". בחרי לו חומר ברשימה שמתחת.`); }}>{r.room.name}</button>
+            ))}
+          </div>
+        )}
         {zs.map((z) => (
           <div className="zone-row" key={z.id} data-testid="zone-row">
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -76,7 +96,7 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
               <MField label="עד מרחק (ריק = עד הסוף)" value={z.s1} min={1} max={L} placeholder="עד הסוף" onChange={(v) => setZones(zones.map((x) => (x.id === z.id ? { ...x, s1: v } : x)))} />
             </div>
             {(z.s0 !== null || z.s1 !== null) && <button type="button" className="btn sm ghost" onClick={() => setZones(zones.map((x) => (x.id === z.id ? { ...x, s0: null, s1: null } : x)))}>לכל אורך הפן</button>}
-            <MaterialPicker label="חומר האזור" value={z.finish} use="wall" projectId={project.id} adv={adv} onChange={(f, r) => setZones(zones.map((x) => (x.id === z.id ? { ...x, finish: f as Finish } : x)), r)} onImage={addImage(setData)} />
+            <MaterialPicker label="חומר האזור" value={z.finish} use="wall" projectId={project.id} adv={adv} onChange={(f, r) => setZones(zones.map((x) => (x.id === z.id ? { ...x, finish: f as Finish } : x)), r)} onImage={addImage(setData)} onPreview={preview(z.id)} area={zoneArea(fg, z)} />
           </div>
         ))}
         <label className="field"><span>הוספת עיצוב חלקי לפן</span>
@@ -109,6 +129,50 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
         }}>הדבקת עיצוב</button>
         <button type="button" className="btn sm ghost" onClick={() => updW((x) => ({ ...x, left: x.right, right: x.left, zones: x.zones?.map((z) => ({ ...z, side: z.side === 'L' ? 'R' : 'L' })) }))}>החלפת עיצוב בין הפנים</button>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- the whole house
+
+/** The choices of the whole-house panel, kept for the session (the panel hides while something is selected). */
+const useHouseDesign = create<{ f: FinishLike; walls: HouseScope['walls']; where: 'house' | 'level' }>(() => ({ f: richFinish('paint-satin', '#efe9dd'), walls: 'all', where: 'house' }));
+
+/** One finish for the walls of the whole house (or one level), applied only after the user confirms. */
+export function HouseWallsPanel({ project, model, levelId, setData, adv }: { project: BProject; model: BuildingModel; levelId: string; setData: SetB; adv: boolean }) {
+  const d = project.data;
+  const { f, walls, where } = useHouseDesign();
+  const setF = (x: FinishLike) => useHouseDesign.setState({ f: x });
+  const setWalls = (x: HouseScope['walls']) => useHouseDesign.setState({ walls: x });
+  const setWhere = (x: 'house' | 'level') => useHouseDesign.setState({ where: x });
+  if (!d.rooms.length) return null;
+  const multi = d.levels.length > 1;
+  const scope: HouseScope = { walls, levelId: multi && where === 'level' ? levelId : null };
+  const run = async () => {
+    const plan = houseFaces(d, model, scope);
+    if (!plan.faces.length) { toast(plan.locked ? 'כל הקירות המתאימים נעולים, ולכן לא שונה דבר.' : 'לא נמצאו קירות שפונים לחדרים.'); return; }
+    const text = `${plan.faces.length} פנים של קירות שפונים אל ${plan.rooms} חדרים${scope.levelId ? ' בקומה הנוכחית' : ''} יקבלו את החומר "${mat(f.material).label}". `
+      + 'רק הצד שפונה לחדרים משתנה: הצד החיצוני של קירות החוץ נשאר כמו שהוא, וחיפויים ואזורים שכבר יש בקירות נשארים מעליו. '
+      + (plan.locked === 1 ? 'קיר נעול אחד לא ישתנה. ' : plan.locked ? `${plan.locked} קירות נעולים לא ישתנו. ` : '') + 'אפשר לבטל עם "בטל".';
+    if (!(await confirmDialog('עיצוב קירות בכל הבית', text, 'החלה על כל הקירות'))) return;
+    let res = { faces: 0, walls: 0 };
+    setData((dd) => { const r = applyHouseFinish(dd, model, f as Finish, scope); res = r; return r.data; });
+    toast(`העיצוב הוחל על ${res.faces} פנים ב-${res.walls} קירות.`);
+  };
+  return (
+    <div className="panel-section" data-testid="house-walls">
+      <h3>{Icons.wall} עיצוב קירות בכל הבית (4.0)</h3>
+      <span className="small muted">חומר אחד לכל הקירות מבפנים, למשל צבע לכל הבית. "רק קירות פנימיים": קירות שיש חדר משני צדיהם, ומחיצות. לפני השינוי מופיע אישור עם מספר הקירות.</span>
+      <MaterialPicker label="חומר לקירות הבית" value={f} use="wall" projectId={project.id} adv={adv} onChange={(x) => setF(x)} testId="picker-house" />
+      <div className="field"><span>אילו קירות</span>
+        <Seg value={walls} options={[{ v: 'all', label: 'כל הקירות מבפנים' }, { v: 'interior', label: 'רק קירות פנימיים' }]} onChange={setWalls} ariaLabel="אילו קירות" />
+      </div>
+      {multi && (
+        <div className="field"><span>היכן</span>
+          <Seg value={where} options={[{ v: 'house', label: 'כל הקומות' }, { v: 'level', label: 'הקומה הנוכחית' }]} onChange={setWhere} ariaLabel="היכן" />
+        </div>
+      )}
+      <button type="button" className="btn sm" onClick={() => void run()}>החלה על קירות הבית…</button>
     </div>
   );
 }

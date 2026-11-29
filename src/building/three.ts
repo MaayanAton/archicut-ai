@@ -93,6 +93,8 @@ const finishKey = (f: FinishLike) => [f.material, f.color, f.color2, f.tw ?? f.t
 function uvOf(f: FinishLike, a: number, b: number): [number, number] {
   const rep = finishRepeat(f);
   const ang = ((f.angle ?? 0) * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+  // 4.0: a moved pattern (wall faces) carries its start point in ox / oy (see patternAnchor).
+  a -= f.ox ?? 0; b -= f.oy ?? 0;
   return [(a * ca + b * sa) / rep.w, (-a * sa + b * ca) / rep.h];
 }
 

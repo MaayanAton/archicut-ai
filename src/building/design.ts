@@ -1,13 +1,18 @@
 // 4.0: interior design operations on walls and rooms: which room a wall face looks at, applying a finish to all the
-// faces of a room (only the part of each face inside the room), copying the design of a wall, and wall presets.
+// faces of a room (only the part of each face inside the room) or of the whole house, copying the design of a wall,
+// and wall presets.
 
 import type { Vec2 } from '../geometry/vec';
 import { add, mul, norm, perpL, segmentInsideIntervals, sub } from '../site/poly';
 import type { BuildingData, Finish, Room, Wall, WallZone } from './types';
 import type { BuildingModel } from './model';
 import { wallLength } from './openings';
+import { faceRange } from './wall4';
 
 export type Side = 'L' | 'R';
+
+let zn = 0;
+const zid = () => `z${Date.now().toString(36)}${(zn++).toString(36)}`;
 
 /** Parts of a wall face (along the wall, mm from its start) that lie inside a room. */
 export function faceInRoom(w: Wall, side: Side, net: Vec2[]): [number, number][] {
@@ -32,6 +37,25 @@ export function faceRoomName(m: BuildingModel, w: Wall, side: Side): string | nu
   return found.length ? found.sort((a, b) => b.len - a.len).map((f) => f.name).join(', ') : null;
 }
 
+/** The rooms a wall face looks at, with the parts of the face inside each one (longest first). */
+export function faceRooms(m: BuildingModel, w: Wall, side: Side): { room: Room; parts: [number, number][]; len: number }[] {
+  const lm = m.levels.find((l) => l.level.id === w.levelId);
+  if (!lm) return [];
+  const out: { room: Room; parts: [number, number][]; len: number }[] = [];
+  for (const r of lm.rooms) {
+    if (!r.net) continue;
+    const parts = faceInRoom(w, side, r.net);
+    const len = parts.reduce((s, [a, b]) => s + b - a, 0);
+    if (len > 0) out.push({ room: r.room, parts, len });
+  }
+  return out.sort((a, b) => b.len - a.len);
+}
+
+/** Full-height zones over the parts of a face inside a room (a room's own finish on a face shared with other rooms). */
+export function roomZones(side: Side, parts: [number, number][], finish: Finish, name: string): WallZone[] {
+  return parts.map(([s0, s1]) => ({ id: zid(), side, s0: Math.round(s0), s1: Math.round(s1), z0: 0, z1: null, finish: structuredClone(finish), name }));
+}
+
 /** The faces of the walls around a room: wall, side and the part of the face inside the room. */
 export function roomFaces(d: BuildingData, m: BuildingModel, room: Room): { w: Wall; side: Side; parts: [number, number][]; full: boolean }[] {
   const rm = m.levels.flatMap((l) => l.rooms).find((x) => x.room.id === room.id);
@@ -49,8 +73,6 @@ export function roomFaces(d: BuildingData, m: BuildingModel, room: Room): { w: W
   return out;
 }
 
-let zn = 0;
-const zid = () => `z${Date.now().toString(36)}${(zn++).toString(36)}`;
 
 /**
  * Applies a finish to the faces of a room's walls. 'face': the whole face (or, for a wall shared with other rooms,
@@ -75,6 +97,79 @@ export function applyRoomFinish(d: BuildingData, m: BuildingModel, room: Room, f
     return nw;
   });
   return { data: { ...d, walls }, faces: faces.length };
+}
+
+/**
+ * Which walls a house-wide finish goes to: every face that looks into a room, or only interior walls (walls marked as
+ * interior walls or partitions, and any wall with rooms on both sides, whatever its type).
+ */
+export interface HouseScope { walls: 'all' | 'interior'; levelId: string | null }
+
+export interface HouseFace { w: Wall; side: Side; full: boolean; rooms: { room: Room; parts: [number, number][] }[] }
+
+const wallLocked = (d: BuildingData, w: Wall) => !!w.locked || (!!w.layer && !!d.layers?.some((l) => l.id === w.layer && l.locked));
+
+/** Joins parts of a face; a short gap (where another wall meets this face, between two rooms) counts as covered. */
+function mergeParts(parts: [number, number][], gap = 700): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...parts].sort((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + gap) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * The wall faces a house-wide finish would change: faces (or the parts of faces) that look into a room. Walls to be
+ * demolished and outer faces are never touched; locked walls are counted and left as they are.
+ */
+export function houseFaces(d: BuildingData, m: BuildingModel, scope: HouseScope): { faces: HouseFace[]; locked: number; rooms: number } {
+  const faces: HouseFace[] = [];
+  const rooms = new Set<string>();
+  let locked = 0;
+  for (const w of d.walls) {
+    if ((scope.levelId && w.levelId !== scope.levelId) || w.phase === 'demolish') continue;
+    const lm = m.levels.find((l) => l.level.id === w.levelId);
+    if (!lm) continue;
+    const wm = lm.walls.find((x) => x.w.id === w.id);
+    const fs: HouseFace[] = [];
+    for (const side of ['L', 'R'] as const) {
+      const per = lm.rooms.filter((r) => r.net).map((r) => ({ room: r.room, parts: faceInRoom(w, side, r.net!) })).filter((x) => x.parts.length);
+      if (!per.length) continue;
+      // The whole face looks into rooms when the parts inside rooms join up and reach both of its ends (an end may
+      // run into a wall that meets it, up to 400 mm).
+      const [f0, f1] = wm ? faceRange(wm.outline, w, side) : [0, wallLength(w)];
+      const all = mergeParts(per.flatMap((x) => x.parts));
+      fs.push({ w, side, full: all.length === 1 && all[0][0] - f0 <= 400 && f1 - all[0][1] <= 400, rooms: per });
+    }
+    if (!fs.length || (scope.walls === 'interior' && w.kind === 'exterior' && fs.length < 2)) continue;
+    if (wallLocked(d, w)) { locked++; continue; }
+    for (const f of fs) { faces.push(f); for (const r of f.rooms) rooms.add(r.room.id); }
+  }
+  return { faces, locked, rooms: rooms.size };
+}
+
+/**
+ * Applies a finish to the walls of the whole house (or one level), after the user confirmed it: a face that looks into
+ * rooms along its whole length gets the finish as its face finish; a face only partly inside rooms gets zones over
+ * those parts. Zones already on the faces (tiles up to 1.20 m...) stay on top.
+ */
+export function applyHouseFinish(d: BuildingData, m: BuildingModel, finish: Finish, scope: HouseScope): { data: BuildingData; faces: number; walls: number; locked: number; rooms: number } {
+  const plan = houseFaces(d, m, scope);
+  if (!plan.faces.length) return { data: d, faces: 0, walls: 0, locked: plan.locked, rooms: 0 };
+  const byWall = new Map<string, HouseFace[]>();
+  for (const f of plan.faces) { if (!byWall.has(f.w.id)) byWall.set(f.w.id, []); byWall.get(f.w.id)!.push(f); }
+  const walls = d.walls.map((w) => {
+    const fs = byWall.get(w.id);
+    if (!fs) return w;
+    let nw: Wall = { ...w };
+    for (const f of fs) {
+      if (f.full) { nw = { ...nw, [f.side === 'L' ? 'left' : 'right']: structuredClone(finish) }; continue; }
+      nw = { ...nw, zones: [...(nw.zones ?? []), ...f.rooms.flatMap((r) => roomZones(f.side, r.parts, finish, r.room.name))] };
+    }
+    return nw;
+  });
+  return { data: { ...d, walls }, faces: plan.faces.length, walls: byWall.size, locked: plan.locked, rooms: plan.rooms };
 }
 
 /** The design of a wall (both faces and their zones), to paste on another wall. */

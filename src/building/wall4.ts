@@ -117,6 +117,19 @@ export function faceRange(outline: { x: number; y: number }[], w: Wall, side: 'L
   return lo <= hi ? [lo, hi] : [0, L];
 }
 
+/**
+ * A wall face as seen standing in front of it: its length, x of a point along the wall (from the face's left edge as
+ * the viewer sees it) and a0, the coordinate of that edge in the 3D texture mapping (along the face, from the world
+ * origin). The left face is seen with the wall's end on the left, the right face with its start on the left.
+ */
+export function faceFrame(outline: { x: number; y: number }[], w: Wall, side: 'L' | 'R'): { len: number; a0: number; xOf: (s: number) => number; sOf: (x: number) => number } {
+  const [f0, f1] = faceRange(outline, w, side);
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const au = (w.a.x * (w.b.x - w.a.x) + w.a.y * (w.b.y - w.a.y)) / L;
+  if (side === 'R') return { len: f1 - f0, a0: au + f0, xOf: (s) => s - f0, sOf: (x) => x + f0 };
+  return { len: f1 - f0, a0: -(au + f1), xOf: (s) => f1 - s, sOf: (x) => f1 - x };
+}
+
 /** Rectangles (s0, s1, z0, z1) of a zone on a face, minus the holes of the openings that pass through that face. */
 export function zoneRects(z: WallZone, face: [number, number], h: number, holes: HoleSpan[], t: number): Cell[] {
   const s0 = Math.max(face[0], z.s0 ?? -Infinity), s1 = Math.min(face[1], z.s1 ?? Infinity);

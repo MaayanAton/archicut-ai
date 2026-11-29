@@ -22,6 +22,19 @@ export interface FinishLike {
   metal?: number;
   opacity?: number;
   img?: string;
+  /** Pattern shift on a wall face, mm (from the face's left edge and from the floor). */
+  ox?: number;
+  oy?: number;
+}
+
+/**
+ * Where the pattern of a wall finish starts, in the coordinates of the 3D texture mapping (along the wall, projected
+ * from the world origin, and up from 0). Finishes never moved keep the world anchor (their look does not change);
+ * a moved one is anchored at the face's left edge (a0) and the level floor (z0), plus its shift.
+ */
+export function patternAnchor(f: FinishLike, a0: number, z0: number): { ox: number; oy: number } {
+  if (f.ox === undefined && f.oy === undefined) return { ox: 0, oy: 0 };
+  return { ox: a0 + (f.ox ?? 0), oy: z0 + (f.oy ?? 0) };
 }
 
 /** A finish edited in 4.0 (its texture is drawn). Finishes from 3.0 keep their 3.0 look until edited. */
