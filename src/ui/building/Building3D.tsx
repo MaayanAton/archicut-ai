@@ -17,7 +17,7 @@ import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../mater
 import type { BuildingData } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
-import type { SetB } from './PlanEditor';
+import { hintBelow, type SetB } from './PlanEditor';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -114,16 +114,25 @@ export function Building3D({ project, model, setData, levelId, compact = false }
 
     const ray = new THREE.Raycaster();
     const ndc = (ev: PointerEvent) => { const r = renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
-    const pick = (ev: PointerEvent): string | null => {
+    /** 5.0: every element under the pointer, nearest first (one entry per element), with the first hit's point. */
+    const pickAll = (ev: PointerEvent): { ids: string[]; hits: THREE.Intersection[] } => {
       ray.setFromCamera(ndc(ev), s.camera);
-      const hit = ray.intersectObjects(content.children, true).find((h) => h.object.userData.id && findEl(dataRef.current, h.object.userData.id));
-      return hit ? (hit.object.userData.id as string) : null;
+      const ids: string[] = [], hits: THREE.Intersection[] = [];
+      for (const h of ray.intersectObjects(content.children, true)) {
+        const id = h.object.userData.id as string | undefined;
+        if (!id || ids.includes(id) || !findEl(dataRef.current, id)) continue;
+        ids.push(id); hits.push(h);
+      }
+      return { ids, hits };
     };
-    let down: { x: number; y: number; id: string | null; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
+    /** A second click at the same spot selects the next element under it (the floor under a rug, a wall behind a lamp). */
+    let lastClick: { x: number; y: number } | null = null;
+    let down: { x: number; y: number; id: string | null; ids: string[]; hits: THREE.Intersection[]; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
-      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
-      const id = pick(ev);
-      down = { x: ev.clientX, y: ev.clientY, id, drag: null };
+      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
+      const { ids, hits } = pickAll(ev);
+      const id = ids[0] ?? null;
+      down = { x: ev.clientX, y: ev.clientY, id, ids, hits, drag: null };
       const selNow = useBldUi.getState().sel;
       const dd = dataRef.current;
       const movable = selNow.filter((x) => DRAGGABLE.has(findEl(dd, x)?.type ?? ''));
@@ -164,8 +173,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
       s.controls.enabled = !walkRef.current.on;
       if (!wasDrag && click && !walkRef.current.on) {
-        const id = down.id;
+        let id = down.id;
         const ui = useBldUi.getState();
+        const again = !!lastClick && Math.hypot(ev.clientX - lastClick.x, ev.clientY - lastClick.y) < 6;
+        if (!ev.shiftKey && again && ui.sel.length === 1 && down.ids.length > 1) {
+          const i = down.ids.indexOf(ui.sel[0]);
+          if (i >= 0) id = down.ids[(i + 1) % down.ids.length];
+        } else if (!ev.shiftKey && down.ids.length > 1) hintBelow(dataRef.current, down.ids);
+        lastClick = { x: ev.clientX, y: ev.clientY };
         if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
         else ui.select(id ? [id] : []);
       }

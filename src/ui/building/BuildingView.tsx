@@ -18,7 +18,7 @@ import {
   RenovationPanel, SettingsPanel, SiteLinkPanel, WallToolPanel, WarningsPanel, createRectHouse,
 } from './Panels';
 import { FurnitureLibrary, OpeningPresets } from './Library4';
-import { HouseWallsPanel, LayersPanel } from './Design4';
+import { FloorsPanel, HouseWallsPanel, LayersPanel } from './Design4';
 import { SafeRoomDialog } from './SafeRoom';
 import { TablesTab } from './TablesTab';
 import { Building3D } from './Building3D';
@@ -179,6 +179,7 @@ export function BuildingView({ project }: { project: BProject }) {
                   <button className="btn sm ghost" onClick={() => setTab('tables')}>{Icons.table} כל הטבלאות וההסברים</button>
                 </div>
               )}
+              <FloorsPanel project={project} model={model} levelId={levelId} />
               <LevelsPanel project={project} setData={setData} />
               <RenovationPanel project={project} setData={setData} />
               <BackgroundPanel project={project} setData={setData} />
@@ -197,7 +198,12 @@ export function BuildingView({ project }: { project: BProject }) {
       )}
       {tab === '3d' && (
         <>
-          {ui.sel.length ? <PropertiesPanel project={project} model={model} setData={setData} /> : <div className="notice info">{Icons.info}<span>המודל נבנה אוטומטית מהתוכנית: אותם קירות, פתחים, רצפות, מדרגות, גגות וריהוט. לחיצה על אלמנט בוחרת אותו לעריכה; גרירת רהיט נבחר מזיזה אותו גם בתוכנית.</span></div>}
+          {ui.sel.length ? <PropertiesPanel project={project} model={model} setData={setData} /> : (
+            <>
+              <div className="notice info">{Icons.info}<span>המודל נבנה אוטומטית מהתוכנית. לחיצה על רצפה פותחת את הריצוף של החדר; לחיצה על קיר פותחת את עיצוב הצד של הקיר שלחצת עליו; לחיצה נוספת באותה נקודה בוחרת את מה שמתחת. גרירת רהיט נבחר מזיזה אותו גם בתוכנית.</span></div>
+              <FloorsPanel project={project} model={model} levelId={levelId} />
+            </>
+          )}
           <LevelsPanel project={project} setData={setData} />
           {d.renovation && <RenovationPanel project={project} setData={setData} />}
         </>

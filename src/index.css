@@ -399,3 +399,24 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 @media (max-width: 520px) { .mat-grid { grid-template-columns: repeat(3, 1fr); } }
 .lib-star { position: absolute; top: 2px; inset-inline-end: 2px; width: 26px; height: 26px; border: 0; background: transparent; color: #c78a00; font-size: 15px; cursor: pointer; border-radius: 6px; }
 .lib-star:hover { background: var(--surface-2); }
+/* 5.0: flooring list, wall surfaces, roofs, quick choices with previews */
+.floor-list { display: flex; flex-direction: column; gap: 4px; }
+.floor-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; text-align: start; color: var(--ink); font: inherit; }
+.floor-row:hover, .floor-row.on { border-color: var(--accent); background: var(--accent-2); }
+.floor-row-text { display: flex; flex-direction: column; min-width: 0; }
+.floor-row-text b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-floor { display: flex; flex-direction: column; gap: 6px; }
+.surf-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 2px solid var(--accent); border-radius: 8px; background: var(--accent-2); }
+.surf-head b { font-size: 14px; }
+.quick-cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.pick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pick-card { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; font-size: 11.5px; line-height: 1.2; color: var(--ink-2); text-align: center; font-family: inherit; }
+.pick-card:hover { border-color: var(--accent); }
+.pick-card.on, .pick-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-2); color: var(--accent); font-weight: 600; }
+.pick-card svg, .pick-card img { display: block; }
+details.adv-box { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: var(--surface-2); }
+details.adv-box > summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0; }
+details.adv-box[open] > summary { margin-bottom: 6px; }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatch-card { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: var(--surface); cursor: pointer; font-size: 11px; font-family: inherit; color: var(--ink-2); min-width: 58px; }
+.swatch-card.on { border-color: var(--accent); background: var(--accent-2); color: var(--accent); font-weight: 600; }

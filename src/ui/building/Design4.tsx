@@ -21,6 +21,7 @@ import { FacePreview } from './FacePreview';
 import { faceArea, faceGeom, zoneArea } from './faceGeom';
 import { findEl } from '../../building/edit';
 import type { SetB } from './PlanEditor';
+import { useBldUi } from './bldUi';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -181,6 +182,47 @@ export function HouseWallsPanel({ project, model, levelId, setData, adv }: { pro
 
 const DEFAULT_CEILING: CeilingDesign = { finish: richFinish('paint', '#f7f6f2'), drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#7a5238' };
 
+/** 5.0: the flooring of a room, first in the room's properties (open, so a click on a floor shows the materials). */
+export function RoomFloor({ r, project, setData, adv }: { r: Room; project: BProject; setData: SetB; adv: boolean }) {
+  const upd = (patch: Partial<Room>, record = true) => setData((dd) => ({ ...dd, rooms: dd.rooms.map((x) => (x.id === r.id ? { ...x, ...patch } : x)) }), record);
+  return (
+    <div className="room-floor" data-testid="room-floor">
+      <h3 style={{ marginTop: 6 }}>{Icons.grid} ריצוף החדר</h3>
+      <MaterialPicker key={r.id} label="חומר הרצפה" kind="floor" value={r.floor} use="floor" projectId={project.id} adv={adv} open onChange={(f, rec) => upd({ floor: f as FloorFinish }, rec)} testId="picker-floor" />
+      <span className="small muted">לכל חדר ריצוף משלו: חומר, צבע, גודל אריח או לוח, כיוון הנחה ופריסה. החומר אינו משנה את שטח החדר. לאזור אחר בתוך החדר: כלי "אזור רצפה".</span>
+    </div>
+  );
+}
+
+/** 5.0: the flooring of every room of the level, with a preview; a click selects the room to change its floor. */
+export function FloorsPanel({ project, model, levelId }: { project: BProject; model: BuildingModel; levelId: string }) {
+  const lm = model.levels.find((l) => l.level.id === levelId);
+  const zones = (project.data.floorZones ?? []).filter((z) => z.levelId === levelId);
+  if (!lm || (!lm.rooms.length && !zones.length)) return null;
+  return (
+    <div className="panel-section" data-testid="floors-panel">
+      <h3>{Icons.grid} ריצוף החדרים</h3>
+      <span className="small muted">לחיצה על חדר (או ישירות על רצפת החדר בתוכנית או בתלת־ממד) פותחת את בחירת הריצוף שלו.</span>
+      <div className="floor-list">
+        {lm.rooms.map((rm) => (
+          <button key={rm.room.id} type="button" className="floor-row" onClick={() => useBldUiSel([rm.room.id])} aria-label={`ריצוף ${rm.room.name}`}>
+            <FinishThumb f={rm.room.floor} size={30} />
+            <span className="floor-row-text"><b>{rm.room.name}</b><span className="small muted">{mat(rm.room.floor.material).label}{rm.net ? '' : ' · החדר אינו סגור'}</span></span>
+          </button>
+        ))}
+        {zones.map((z) => (
+          <button key={z.id} type="button" className="floor-row" onClick={() => useBldUiSel([z.id])} aria-label={`ריצוף ${z.name}`}>
+            <FinishThumb f={z.floor} size={30} />
+            <span className="floor-row-text"><b>{z.name}</b><span className="small muted">אזור רצפה · {mat(z.floor.material).label}</span></span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const useBldUiSel = (ids: string[]) => useBldUi.getState().select(ids);
+
 export function RoomDesign({ r, project, model, setData, adv }: { r: Room; project: BProject; model: BuildingModel; setData: SetB; adv: boolean }) {
   const upd = (patch: Partial<Room>, record = true) => setData((dd) => ({ ...dd, rooms: dd.rooms.map((x) => (x.id === r.id ? { ...x, ...patch } : x)) }), record);
   const [wallF, setWallF] = useState<FinishLike>(richFinish('paint-satin', '#e9e3d6'));
@@ -195,9 +237,6 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
   };
   return (
     <>
-      <h3 style={{ marginTop: 6 }}>רצפה (4.0)</h3>
-      <MaterialPicker label="חומר הרצפה" kind="floor" value={r.floor} use="floor" projectId={project.id} adv={adv} onChange={(f, rec) => upd({ floor: f as FloorFinish }, rec)} testId="picker-floor" />
-      <span className="small muted">החומר אינו משנה את שטח החדר. לאזור רצפה אחר בתוך החדר: כלי "אזור רצפה" בסרגל הכלים.</span>
       <h3 style={{ marginTop: 6 }}>תקרה (להמחשה)</h3>
       <Check checked={!!c} onChange={(v) => upd({ ceiling: v ? DEFAULT_CEILING : undefined })}>עיצוב תקרה לחדר</Check>
       {c && (

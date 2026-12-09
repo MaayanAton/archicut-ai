@@ -8,6 +8,7 @@ import type { BuildingModel } from './model';
 import { columnOutline, furnitureOutline, shownEl } from './model';
 import { stairGeom } from './stairs';
 import { fitOpening, wallLength } from './openings';
+import { furn } from './furniture';
 
 export type ElType = 'wall' | 'opening' | 'room' | 'furniture' | 'stair' | 'column' | 'beam' | 'slab' | 'roof' | 'annotation' | 'floorZone';
 
@@ -186,34 +187,68 @@ export function setPhase(d: BuildingData, ids: string[], phase: Phase): Building
 
 /** Topmost element under p on a level. tol is in world mm. */
 export function hitTest(d: BuildingData, m: BuildingModel, levelId: string, p: Vec2, tol: number, opts: { roofs?: boolean } = {}): string | null {
+  return hitTestAll(d, m, levelId, p, tol, opts)[0] ?? null;
+}
+
+/**
+ * 5.0: is a furniture item hung high above the floor (a ceiling lamp, a pendant, upper cabinets, a hood)? In the plan
+ * such items lie over the floor, so a click on the floor must not pick them unless it is near their centre.
+ */
+export function isOverhead(f: Furniture): boolean {
+  const it = furn(f.kind);
+  return it.mount === 'ceiling' || !!it.above || f.elev >= 1700;
+}
+
+/**
+ * 5.0: every element under p, topmost first (a second click at the same point selects the next one). Overhead items
+ * (ceiling lamps, upper cabinets) come first only when the click is near their centre; otherwise they come after the
+ * room, so a click on a room's floor selects the room and its flooring.
+ */
+export function hitTestAll(d: BuildingData, m: BuildingModel, levelId: string, p: Vec2, tol: number, opts: { roofs?: boolean } = {}): string[] {
   const lm = m.levels.find((l) => l.level.id === levelId);
-  if (!lm) return null;
+  if (!lm) return [];
+  const out: string[] = [];
+  const push = (id: string) => { if (!out.includes(id)) out.push(id); };
   const vis = <T extends { levelId: string; hidden?: boolean; layer?: string }>(x: T) => x.levelId === levelId && shownEl(d, x);
   for (const a of d.annotations.filter(vis)) {
-    if (a.type === 'text' && dist(a.p, p) < Math.max(tol * 2, a.size * 60)) return a.id;
+    if (a.type === 'text' && dist(a.p, p) < Math.max(tol * 2, a.size * 60)) push(a.id);
     if (a.type === 'dim' && closestOnSegment(p, a.a, a.b).d < tol + Math.abs(a.offset)) {
       const n = norm(v2(-(a.b.y - a.a.y), a.b.x - a.a.x));
       const off = v2(n.x * a.offset, n.y * a.offset);
-      if (closestOnSegment(p, add(a.a, off), add(a.b, off)).d < tol) return a.id;
+      if (closestOnSegment(p, add(a.a, off), add(a.b, off)).d < tol) push(a.id);
     }
   }
   for (const wm of lm.walls) for (const om of wm.openings) {
     const c = add(wm.w.a, v2(om.u.x * om.o.pos, om.u.y * om.o.pos));
     const q = sub(p, c);
-    if (Math.abs(dot(q, om.u)) <= om.o.width / 2 && Math.abs(dot(q, om.n)) <= wm.w.thickness / 2 + tol) return om.o.id;
+    if (Math.abs(dot(q, om.u)) <= om.o.width / 2 && Math.abs(dot(q, om.n)) <= wm.w.thickness / 2 + tol) push(om.o.id);
   }
-  const furnHere = d.furniture.filter(vis).sort((a, b) => a.w * a.d - b.w * b.d);
-  for (const f of furnHere) if (pointInPoly(p, furnitureOutline(f))) return f.id;
-  for (const c of d.columns.filter(vis)) if (c.round ? dist(p, c.p) <= c.w / 2 + tol : pointInPoly(p, columnOutline(c))) return c.id;
-  for (const s of d.stairs.filter(vis)) { const g = stairGeom(s); if (g.outline.length && pointInPoly(p, g.outline)) return s.id; }
-  for (const wm of lm.walls) if (pointInPoly(p, wm.outline) || closestOnSegment(p, wm.w.a, wm.w.b).d < Math.max(tol, wm.w.thickness / 2)) return wm.w.id;
-  for (const b of d.beams.filter(vis)) if (closestOnSegment(p, b.a, b.b).d < b.w / 2 + tol) return b.id;
-  if (opts.roofs) for (const r of d.roofs.filter(vis)) if (r.pts.length >= 3 && pointInPoly(p, r.pts)) return r.id;
-  for (const z of (d.floorZones ?? []).filter(vis)) if (z.pts.length >= 3 && pointInPoly(p, z.pts)) return z.id;
-  for (const r of lm.rooms) if (r.net && pointInPoly(p, r.net)) return r.room.id;
-  for (const s of d.slabs.filter(vis)) if (s.pts.length >= 3 && pointInPoly(p, s.pts)) return s.id;
-  if (!opts.roofs) for (const r of d.roofs.filter(vis)) if (r.pts.length >= 3 && pointInPoly(p, r.pts)) return r.id;
-  return null;
+  const furnHere = d.furniture.filter(vis).filter((f) => pointInPoly(p, furnitureOutline(f))).sort((a, b) => a.w * a.d - b.w * b.d);
+  const later: string[] = [];
+  for (const f of furnHere) {
+    if (!isOverhead(f)) { push(f.id); continue; }
+    // Near the centre of the symbol (a lamp is picked by clicking on it), else after the floor.
+    if (dist(p, f.p) <= Math.max(tol * 1.5, Math.min(f.w, f.d) * 0.3, 120)) push(f.id); else later.push(f.id);
+  }
+  for (const c of d.columns.filter(vis)) if (c.round ? dist(p, c.p) <= c.w / 2 + tol : pointInPoly(p, columnOutline(c))) push(c.id);
+  for (const s of d.stairs.filter(vis)) { const g = stairGeom(s); if (g.outline.length && pointInPoly(p, g.outline)) push(s.id); }
+  for (const wm of lm.walls) if (pointInPoly(p, wm.outline) || closestOnSegment(p, wm.w.a, wm.w.b).d < Math.max(tol, wm.w.thickness / 2)) push(wm.w.id);
+  for (const b of d.beams.filter(vis)) if (closestOnSegment(p, b.a, b.b).d < b.w / 2 + tol) push(b.id);
+  if (opts.roofs) for (const r of d.roofs.filter(vis)) if (r.pts.length >= 3 && pointInPoly(p, r.pts)) push(r.id);
+  for (const z of (d.floorZones ?? []).filter(vis)) if (z.pts.length >= 3 && pointInPoly(p, z.pts)) push(z.id);
+  for (const r of lm.rooms) if (r.net && pointInPoly(p, r.net)) push(r.room.id);
+  for (const id of later) push(id);
+  for (const s of d.slabs.filter(vis)) if (s.pts.length >= 3 && pointInPoly(p, s.pts)) push(s.id);
+  if (!opts.roofs) for (const r of d.roofs.filter(vis)) if (r.pts.length >= 3 && pointInPoly(p, r.pts)) push(r.id);
+  return out;
+}
+
+/** 5.0: the room (or floor zone, which lies on top of it) under a point of a level, for "select the floor below". */
+export function floorAt(d: BuildingData, m: BuildingModel, levelId: string, p: Vec2): string | null {
+  const z = (d.floorZones ?? []).find((x) => x.levelId === levelId && shownEl(d, x) && x.pts.length >= 3 && pointInPoly(p, x.pts));
+  if (z) return z.id;
+  const lm = m.levels.find((l) => l.level.id === levelId);
+  return lm?.rooms.find((r) => r.net && pointInPoly(p, r.net))?.room.id ?? null;
 }
 
 export type SnapKind = 'end' | 'mid' | 'line' | 'grid' | 'ortho' | null;
