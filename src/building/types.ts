@@ -362,6 +362,8 @@ export interface Furniture extends ElExtra {
   light?: LightState;
   /** 5.0: options of the library item (curtain folds and sheerness, sink bowls, tap style...). */
   opt?: Record<string, number | string>;
+  /** 5.0: the full finish of each slot (gloss, size, direction), used when its material is the slot's material. */
+  fins?: (Finish | null)[];
 }
 
 export interface Column extends ElExtra {

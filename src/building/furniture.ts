@@ -17,7 +17,7 @@ export type Part =
   /** 4.0: a box whose bottom and top change linearly along local x (za at x0 → zb at x1): arches, vaults, slopes. */
   | { t: 'slice'; x0: number; x1: number; y0: number; y1: number; b0: number; b1: number; t0: number; t1: number; c: PartColor }
   /** 4.0: a prism over any polygon (local x, y pairs): wedges of spiral stairs, rounded shapes. */
-  | { t: 'poly'; pts: [number, number][]; z0: number; z1: number; c: PartColor; holes?: [number, number][][] };
+  | { t: 'poly'; pts: [number, number][]; z0: number; z1: number; c: PartColor; holes?: [number, number][][]; /** 5.0: not drawn in plan (lower bands of a curtain: the plan shows the top one). */ hidePlan?: true; /** 5.0: faces left open where bands of one sheet meet (no seams in 3D). */ open?: 'top' | 'bottom' | 'both' };
 
 /** Highest point of a part. */
 export const partTop = (p: Part) => (p.t === 'slice' ? Math.max(p.t0, p.t1) : p.z1);
@@ -91,12 +91,22 @@ export interface FurnItem {
   opts?: FurnOpt[];
   /** Item is new in 5.0. */
   v5?: boolean;
+  /** 5.0: items of one family (taps, curtains) can be switched from the properties, with preview pictures. */
+  family?: string;
+  /** 5.0: switching within the family keeps the item's size (curtains fit their window) instead of the new defaults. */
+  keepSize?: boolean;
+  /** 5.0: finishes offered as swatches for slot 1 (tap finishes). */
+  finishes?: string[];
+  /** 5.0: the slot whose fabric becomes see-through with the 'opacity' option (0..100). */
+  sheerSlot?: number;
+  /** 5.0: kept for existing projects but not offered in the library (replaced by a family). */
+  hidden?: boolean;
 }
 
 export type FurnOptValues = Record<string, number | string>;
 
 /** 5.0: an option of a library item, stored in Furniture.opt[key]. */
-export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string }
+export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0, y0, x1, y1, z0, z1, c });
 const cyl = (cx: number, cy: number, r: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'cyl', cx, cy, r, z0, z1, c });
@@ -217,6 +227,19 @@ const BASE_FURNITURE: FurnItem[] = [
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
 export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4];
+/** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
+export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
+
+/**
+ * 5.0: materials a newly placed item starts with. Wood planks (a floor look) become continuous furniture wood and
+ * tiled marble or granite become seamless slabs; items already in a project keep the materials they have.
+ */
+const MATS5: Record<string, string> = {
+  'oak-natural': 'fw-oak', 'oak-light': 'fw-oak-light', 'oak-dark': 'fw-oak-dark', 'oak-white': 'fw-ash', walnut: 'fw-walnut', maple: 'fw-maple', teak: 'fw-teak',
+  pine: 'fw-natural', 'wood-gray': 'fw-gray', 'wood-black': 'fw-black', 'wood-honey': 'fw-teak', 'wood-red': 'fw-cherry', wood: 'fw-oak', 'wood-rustic': 'fw-oak', 'wood-aged': 'fw-gray',
+  quartz: 'sl-quartz-white', 'marble-white': 'sl-carrara', 'marble-black': 'sl-nero', marble: 'sl-carrara', granite: 'sl-granite-gray',
+};
+export const defaultMats = (it: FurnItem): (string | null)[] | undefined => it.mats?.map((m) => (m && MATS5[m]) || m);
 
 const BY_KIND = new Map(FURNITURE.map((f) => [f.kind, f]));
 const UNKNOWN: FurnItem = { kind: 'unknown', label: 'פריט לא מוכר', cat: 'other', keywords: '', w: 500, d: 500, h: 500, elev: 0, color: '#999999', color2: '#777777', material: 'paint', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)] };
@@ -226,8 +249,8 @@ export const isKnownFurniture = (kind: string) => BY_KIND.has(kind);
 /** Search by Hebrew label or keyword (any word of the query). */
 /** Search by Hebrew label, keyword or category, with common synonyms (כורסה / כורסא, ארון / ארונות...). */
 export function searchFurniture(q: string): FurnItem[] {
-  if (!q.trim()) return FURNITURE;
-  return rankByLabel(FURNITURE.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q)), q, (f) => f.label);
+  if (!q.trim()) return LIBRARY;
+  return rankByLabel(LIBRARY.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q)), q, (f) => f.label);
 }
 
 /** Resolves a part colour to a hex colour for an item. */

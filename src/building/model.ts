@@ -7,6 +7,10 @@ import { flat, linAlong, type Lin } from '../site/prims';
 import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall, WallZone } from './types';
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
+import { mat } from '../materials/catalog';
+
+/** Textures with a direction (wood grain, stone slabs), turned to follow the long side of furniture parts. */
+const DIRECTIONAL = /^(woodgrain|slab-)/;
 import { faceFrame, faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
@@ -21,7 +25,7 @@ export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture'
  * a wall, by the direction of their normal). Without them a piece keeps its plain 3.0 colour.
  */
 export type BPrim =
-  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike } }
+  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain). */ open?: 'top' | 'bottom' | 'both' }
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
@@ -288,16 +292,29 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const lampOn = !!item.light && (f.light?.on ?? true);
   const lampColor = lampOn ? lightColor(f.light?.temp) : '#d9d5cc';
   // 4.0: materials of the parts by slot (1, 2, 3). Without mats the item keeps its plain 3.0 colours.
+  // 5.0: the slot's full finish (gloss, size) when it was edited, and a see-through fabric when the item has one.
   const texOf = (c: Part['c'], color: string): FinishLike | undefined => {
-    if (typeof c !== 'number' || !f.mats) return undefined;
-    const m = f.mats[c - 1];
-    return m ? richFinish(m, color) : undefined;
+    if (typeof c !== 'number') return undefined;
+    const m = f.mats?.[c - 1];
+    const fin = f.fins?.[c - 1];
+    let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
+    const op = f.opt?.opacity;
+    if (item.sheerSlot === c && typeof op === 'number' && op < 100) t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, op / 100)) };
+    return t;
+  };
+  /** 5.0: wood grain and stone slabs run along the long side of each part (and turn with the item). */
+  const grainOf = (p: Part, tex: FinishLike | undefined): { grain: number } | {} => {
+    if (!tex || !DIRECTIONAL.test(mat(tex.material).pattern)) return {};
+    let w = 0, d = 0;
+    if (p.t === 'box' || p.t === 'slice') { w = p.x1 - p.x0; d = p.y1 - p.y0; }
+    else if (p.t === 'poly') { const xs = p.pts.map((q) => q[0]), ys = p.pts.map((q) => q[1]); w = Math.max(...xs) - Math.min(...xs); d = Math.max(...ys) - Math.min(...ys); }
+    return { grain: f.rot + (w >= d ? 0 : 90) };
   };
   for (const p of itemParts(f)) {
     const color = p.c === 'lamp' ? lampColor : partColor(p.c, f.color, f.color2, f.color3);
     const role: BRole = p.c === 'glass' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : 'furniture';
     const tex = texOf(p.c, color);
-    const X = tex ? { tex } : {};
+    const X = tex ? { tex, ...grainOf(p, tex) } : {};
     if (p.t === 'box') {
       if (p.x1 - p.x0 < 0.5 || p.y1 - p.y0 < 0.5 || p.z1 - p.z0 < 0.5) continue;
       out.push({ t: 'prism', poly: [T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
@@ -310,7 +327,7 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
       out.push({ t: 'prism', poly: [T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], z0: lin(p.b0, p.b1), z1: lin(p.t0, p.t1), color, role, ...X });
     } else if (p.pts.length >= 3 && p.z1 - p.z0 > 0.5) {
       const holes = p.holes?.filter((h) => h.length >= 3).map((h) => h.map(([x, y]) => T(x, y)));
-      out.push({ t: 'prism', poly: p.pts.map(([x, y]) => T(x, y)), ...(holes?.length ? { holes } : {}), z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
+      out.push({ t: 'prism', poly: p.pts.map(([x, y]) => T(x, y)), ...(holes?.length ? { holes } : {}), ...(p.open ? { open: p.open } : {}), z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
     }
   }
   return out;

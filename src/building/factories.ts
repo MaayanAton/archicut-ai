@@ -4,7 +4,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingData, Column, Beam, FloorFinish, FloorZone, Furniture, Level, Opening, OpeningKind, Phase, Roof, Room, Slab, SlabKind, Stair, Wall, WallKind, WallZone, Finish } from './types';
 import { openingDef, type OpeningPreset } from './openings';
 import { richFinish } from '../materials/finish';
-import { furn } from './furniture';
+import { defaultMats, furn } from './furniture';
 import { material } from './materials';
 import { sortedLevels } from './model';
 
@@ -44,7 +44,7 @@ export function newFurniture(id: string, levelId: string, kind: string, p: Vec2,
   // 4.0 items come with their third colour, the materials of their parts and, for lights, a light that is on.
   const extra: Partial<Furniture> = {
     ...(f.color3 ? { color3: f.color3 } : {}),
-    ...(f.mats ? { mats: f.mats.slice() } : {}),
+    ...(f.mats ? { mats: defaultMats(f) } : {}),
     ...(f.light ? { light: { on: true, dim: 1, temp: 'warm' } } : {}),
   };
   return { id, levelId, kind, name: '', p, rot, w: f.w, d: f.d, h: f.h, elev: f.elev, color: f.color, color2: f.color2, material: f.material, phase, ...extra, ...o };

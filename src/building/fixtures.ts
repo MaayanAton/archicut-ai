@@ -101,7 +101,7 @@ export const TAP_STYLES: { id: TapStyle; label: string }[] = [
 ];
 
 /** A round tube bent in the y-z plane (an arc of centre (cy, cz) from angle a0 to a1), as short boxes. */
-function tubeArc(cy: number, cz: number, R: number, a0: number, a1: number, t: number, c: PartColor, n = 12): Part[] {
+function tubeArc(cy: number, cz: number, R: number, a0: number, a1: number, t: number, c: PartColor, n = 18): Part[] {
   const out: Part[] = [];
   for (let i = 0; i < n; i++) {
     const p = (k: number) => { const a = a0 + ((a1 - a0) * k) / n; return [cy + R * Math.cos(a), cz + R * Math.sin(a)]; };

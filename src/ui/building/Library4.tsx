@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import { create } from 'zustand';
-import { FURNITURE, FURN_CATEGORIES, ROOM_TAGS, searchFurniture, type FurnItem, type RoomTag } from '../../building/furniture';
+import { FURNITURE, FURN_CATEGORIES, LIBRARY, ROOM_TAGS, searchFurniture, type FurnItem, type RoomTag } from '../../building/furniture';
 import { OPENING_PRESETS, openingDef } from '../../building/openings';
 import { FurnPreview } from './Panels';
 import { MField } from '../site/fields';
@@ -49,7 +49,7 @@ export function FurnitureLibrary() {
   const found = q.trim() ? byRoom(searchFurniture(q)) : null;
   const special = view === 'fav' ? prefs.fav : view === 'recent' ? prefs.recent : null;
   const specialList = special ? special.map((k) => FURNITURE.find((f) => f.kind === k)).filter((f): f is FurnItem => !!f) : null;
-  const count = useMemo(() => FURNITURE.length, []);
+  const count = useMemo(() => LIBRARY.length, []);
   return (
     <div className="panel-section">
       <h3>ספריית אלמנטים ({count})</h3>
@@ -64,7 +64,7 @@ export function FurnitureLibrary() {
       {found ? (found.length ? grid(found) : <span className="small muted">לא נמצא פריט כזה. נסי מילה אחרת (למשל "כורסה" או "כורסא").</span>)
         : specialList ? (specialList.length ? grid(specialList) : <span className="small muted">{view === 'fav' ? 'סמני ☆ ליד פריט כדי להוסיף אותו למועדפים.' : 'עדיין לא נבחרו פריטים.'}</span>)
           : FURN_CATEGORIES.map((c) => {
-            const list = byRoom(FURNITURE.filter((f) => f.cat === c.id));
+            const list = byRoom(LIBRARY.filter((f) => f.cat === c.id));
             if (!list.length) return null;
             return (
               <div key={c.id} className="lib-cat">

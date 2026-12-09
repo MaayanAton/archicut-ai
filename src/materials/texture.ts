@@ -327,6 +327,155 @@ function flagstone(x: Ctx) {
   g.putImageData(img, 0, 0);
 }
 
+// ---------------------------------------------------------------- 5.0: seamless per-pixel textures
+
+/** Patterns drawn pixel by pixel as one seamless piece (furniture wood, worktop slabs, sheer fabric). */
+export const SEAMLESS5 = new Set<PatternId>(['woodgrain', 'slab-marble', 'slab-marble-bold', 'slab-granite', 'slab-quartz', 'slab-concrete', 'slab-dekton', 'sheer']);
+
+/** Periodic value noise in 0..1: P × Q cells over the canvas, wrapping at its edges (so the repeat is seamless). */
+function pnoise(u: number, v: number, P: number, Q: number, seed: number): number {
+  const x = u * P, y = v * Q, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const h = (i: number, j: number) => hash2((((i % P) + P) % P) + seed * 1013, (((j % Q) + Q) % Q) + seed * 7919);
+  const a = h(ix, iy), b = h(ix + 1, iy), c = h(ix, iy + 1), d = h(ix + 1, iy + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+/** Fractal periodic noise (octaves of pnoise), 0..1. */
+function fbm(u: number, v: number, P: number, Q: number, oct: number, seed: number): number {
+  let s = 0, n = 0, a = 1;
+  for (let o = 0; o < oct; o++) { s += a * pnoise(u, v, P << o, Q << o, seed + o * 31); n += a; a *= 0.5; }
+  return s / n;
+}
+/** Noise cells across and down for grains of about mm millimetres (never finer than 1.5 px, to avoid flicker). */
+function cells(x: Ctx, mm: number): [number, number] {
+  const rep = repeatMM(x.s);
+  return [Math.max(4, Math.round(Math.min(rep.w / mm, x.W / 1.5))), Math.max(4, Math.round(Math.min(rep.h / mm, x.H / 1.5)))];
+}
+const smooth = (e0: number, e1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+
+/** Fills the canvas pixel by pixel: fn(u, v) gives the colour at (u, v) in 0..1 (u across, v down). */
+function perPixel(x: Ctx, fn: (u: number, v: number, px: number, py: number) => [number, number, number]) {
+  const { g, W, H } = x;
+  const img = g.createImageData(W, H);
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const c = fn(px / W, py / H, px, py);
+    const o = (py * W + px) * 4;
+    img.data[o] = clamp(c[0]); img.data[o + 1] = clamp(c[1]); img.data[o + 2] = clamp(c[2]); img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+/**
+ * Continuous wood (furniture boards, veneer): growth rings along the length of the repeat (u) with soft waves,
+ * a cathedral figure where the rings bend, fine fibres and pores; no joints between boards.
+ */
+function woodgrain(x: Ctx) {
+  const { s } = x;
+  const N = Math.max(6, Math.round(s.th / 24)); // rings across the repeat (whole number: seamless)
+  const late = x.c2, early = x.c1;
+  const seed = 11 + (Math.round(s.tw) % 13);
+  perPixel(x, (u, v) => {
+    const warp = (fbm(u, v, 2, 3, 3, seed) - 0.5) * 2.2 + (fbm(u, v, 1, 2, 2, seed + 5) - 0.5) * 3.5;
+    const ring = v * N + warp + 0.35 * Math.sin(2 * Math.PI * (u * 2 + v));
+    const f = ring - Math.floor(ring);
+    const band = Math.pow(f, 2.6) * 0.85 + smooth(0.9, 1, f) * 0.15; // earlywood → latewood, then a sharp edge
+    const fibre = (pnoise(u, v, 6, Math.max(64, N * 16), seed + 9) - 0.5) * 0.1;
+    const pore = pnoise(u, v, 24, Math.max(128, N * 40), seed + 3) > 0.82 ? -0.07 : 0;
+    const tone = (fbm(u, v, 1, 2, 2, seed + 21) - 0.5) * 0.14;
+    return shade(mix(early, late, band * 0.5), tone + fibre + pore);
+  });
+}
+
+/** Stone slab with veins (marble, marble-look quartz and porcelain): seamless, no tiles. bold = few strong veins. */
+function slabMarble(x: Ctx, bold: boolean) {
+  const seed = bold ? 41 : 17;
+  const vein = x.c2;
+  const cloud = mix(x.c1, x.c2, 0.12);
+  const [fineP, fineQ] = cells(x, 6);
+  // Turbulence: octaves of |noise| (sharp creases) bend straight sine veins into natural ones. Whole wave numbers
+  // keep the repeat seamless.
+  const turb = (u: number, v: number, P: number, Q: number, oct: number, sd: number) => { let s = 0, n = 0, a = 1; for (let o = 0; o < oct; o++) { s += a * Math.abs(pnoise(u, v, P << o, Q << o, sd + o * 17) * 2 - 1); n += a; a *= 0.5; } return s / n; };
+  perPixel(x, (u, v) => {
+    const t1 = turb(u, v, 2, 2, 6, seed), t2 = turb(u, v, 3, 2, 5, seed + 7), t3 = turb(u, v, 4, 3, 4, seed + 11);
+    const a = Math.abs(Math.sin(Math.PI * (u * 2 + v) + t1 * (bold ? 5.5 : 4.2)));
+    const b = Math.abs(Math.sin(Math.PI * (u * 3 - v * 2) + t2 * 5));
+    const c3 = Math.abs(Math.sin(Math.PI * (u * 5 + v * 3) + t3 * 6));
+    const main = Math.pow(1 - a, bold ? 7 : 16);
+    const halo = Math.pow(1 - a, bold ? 2.2 : 3) * (bold ? 0.22 : 0.12);
+    const second = Math.pow(1 - b, bold ? 26 : 34) * (bold ? 0.45 : 0.6);
+    const hair = Math.pow(1 - c3, 70) * 0.3;
+    const clouds = smooth(0.45, 0.85, fbm(u, v, 2, 2, 4, seed + 13)) * (bold ? 0.2 : 0.35);
+    let c = mix(x.c1, cloud, clouds);
+    c = mix(c, vein, Math.min(1, halo + main * (bold ? 0.95 : 0.8) + second + hair));
+    return shade(c, (pnoise(u, v, fineP, fineQ, seed + 2) - 0.5) * 0.025);
+  });
+}
+
+/** Granite slab: interlocking crystals of the base colour, dark grains and light grains. */
+function slabGranite(x: Ctx) {
+  const seed = 23;
+  const dark = x.c2, light = shade(x.c1, 0.45), mid = mix(x.c1, x.c2, 0.35);
+  const [P, Q] = cells(x, 9), [P2, Q2] = cells(x, 6), [P3, Q3] = cells(x, 16);
+  perPixel(x, (u, v) => {
+    const n1 = pnoise(u, v, P, Q, seed), n2 = pnoise(u, v, P2, Q2, seed + 1), n3 = pnoise(u, v, P3, Q3, seed + 2);
+    let c = shade(x.c1, (fbm(u, v, 3, 2, 3, seed + 4) - 0.5) * 0.1);
+    if (n3 > 0.6) c = mix(c, mid, 0.55);
+    if (n1 > 0.74) c = mix(c, dark, 0.92);
+    else if (n2 > 0.8) c = mix(c, light, 0.8);
+    return shade(c, (pnoise(u, v, P2 * 2, Q2 * 2, seed + 5) - 0.5) * 0.06);
+  });
+}
+
+/** Engineered quartz: a very fine, even grain with a few flecks. */
+function slabQuartz(x: Ctx) {
+  const seed = 31;
+  const [P, Q] = cells(x, 2.5);
+  perPixel(x, (u, v) => {
+    let c = shade(x.c1, (fbm(u, v, 2, 1, 3, seed) - 0.5) * 0.05 + (pnoise(u, v, P, Q, seed + 1) - 0.5) * 0.07);
+    const f = pnoise(u, v, P >> 1, Q >> 1, seed + 2);
+    if (f > 0.83) c = mix(c, x.c2, 0.8);
+    else if (f < 0.12) c = shade(c, 0.12);
+    return c;
+  });
+}
+
+/** Polished concrete / micro-cement worktop: soft clouds, trowel marks and a few pores, no joints. */
+function slabConcrete(x: Ctx) {
+  const seed = 47;
+  const [P, Q] = cells(x, 4);
+  perPixel(x, (u, v) => {
+    const cl = fbm(u, v, 3, 2, 5, seed);
+    const trowel = Math.pow(Math.abs(Math.sin(Math.PI * (u * 6 + v * 3) + fbm(u, v, 2, 2, 2, seed + 3) * 6)), 0.5) * 0.04;
+    let c = shade(mix(x.c1, x.c2, smooth(0.35, 0.75, cl) * 0.55), (cl - 0.5) * 0.08 - trowel);
+    if (pnoise(u, v, P, Q, seed + 5) > 0.9) c = shade(c, -0.25);
+    return shade(c, (pnoise(u, v, P, Q, seed + 7) - 0.5) * 0.04);
+  });
+}
+
+/** Ultra-compact surface (Dekton-like): an even mineral look with long soft streaks and fine grains. */
+function slabDekton(x: Ctx) {
+  const seed = 53;
+  const [P, Q] = cells(x, 3);
+  perPixel(x, (u, v) => {
+    const streak = fbm(u, v, 2, 5, 5, seed);
+    const cl = fbm(u, v, 2, 2, 4, seed + 1);
+    let c = mix(x.c1, x.c2, smooth(0.42, 0.8, streak) * 0.32 + smooth(0.5, 0.9, cl) * 0.22);
+    c = shade(c, (pnoise(u, v, P, Q, seed + 2) - 0.5) * 0.06);
+    if (pnoise(u, v, P >> 1, Q >> 1, seed + 3) > 0.88) c = mix(c, shade(x.c1, 0.3), 0.45);
+    return c;
+  });
+}
+
+/** Sheer curtain fabric (chiffon, voile): fine threads, slightly denser bands along the length. */
+function sheer(x: Ctx) {
+  const seed = 61;
+  perPixel(x, (u, v, px, py) => {
+    const warp = (px % 2 === 0 ? 0.04 : -0.02) + (py % 2 === 0 ? 0.03 : -0.01);
+    const band = (fbm(u, v, 6, 1, 3, seed) - 0.5) * 0.12;
+    return shade(x.c1, warp + band);
+  });
+}
+
 function wallpaper(x: Ctx) {
   const { g, W, H, s } = x;
   const c2 = css(x.c2);
@@ -858,7 +1007,8 @@ function outdoor(x: Ctx) {
 /** Draws one repeat of a texture on a canvas (its size is chosen here from the repeat size). */
 export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512): void {
   const rep = repeatMM(s);
-  const k = Math.min(maxPx / rep.w, maxPx / rep.h, 4);
+  // 5.0 seamless textures use the pixel budget of a square on their (long) repeat, so the short side keeps its detail.
+  const k = SEAMLESS5.has(s.pattern) ? Math.min(maxPx / Math.sqrt(rep.w * rep.h), 2048 / Math.max(rep.w, rep.h), 4) : Math.min(maxPx / rep.w, maxPx / rep.h, 4);
   const W = Math.max(8, Math.round(rep.w * k)), H = Math.max(8, Math.round(rep.h * k));
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
@@ -922,6 +1072,14 @@ export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512):
     case 'metal': for (let i = 0; i < H; i += 1) { g.fillStyle = css(shade(x.c1, (hash2(i, 1) - 0.5) * 0.08), 0.8); g.fillRect(0, i, W, 1); } return;
     case 'metal-corrugated': for (let i = 0; i < W; i++) { const t = Math.sin((i / W) * Math.PI * 4); g.fillStyle = css(shade(x.c1, t * 0.15)); g.fillRect(i, 0, 1, H); } return;
     case 'glass-deco': speckle(x, 1500, 1, 0.08); g.fillStyle = css(shade(x.c1, 0.4), 0.7); g.fillRect(0, 0, W, Math.max(1, W / 100)); g.fillRect(0, 0, Math.max(1, W / 100), H); return;
+    case 'woodgrain': woodgrain(x); return;
+    case 'slab-marble': slabMarble(x, false); return;
+    case 'slab-marble-bold': slabMarble(x, true); return;
+    case 'slab-granite': slabGranite(x); return;
+    case 'slab-quartz': slabQuartz(x); return;
+    case 'slab-concrete': slabConcrete(x); return;
+    case 'slab-dekton': slabDekton(x); return;
+    case 'sheer': sheer(x); return;
     case 'water': case 'grass': case 'soil': case 'sand': case 'asphalt': case 'gravel': case 'pebbles': case 'woodchips': case 'groundcover': case 'flowerbed': case 'pavers': case 'paving-geo': case 'paving-green': case 'stepping': outdoor(x); return;
     default: wallpaper(x);
   }

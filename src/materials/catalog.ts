@@ -45,7 +45,9 @@ export type PatternId =
   | 'pavers' | 'asphalt' | 'paving-geo' | 'paving-green' | 'stepping' | 'leather' | 'water' | 'acoustic' | 'weave'
   | 'wp-roses' | 'wp-blossom' | 'wp-ferns' | 'wp-palms' | 'wp-hexlines' | 'wp-chevron' | 'wp-arches' | 'wp-terrazzo'
   | 'wp-medallion' | 'wp-pinstripe' | 'wp-lattice' | 'wp-lines' | 'wp-clouds' | 'wp-balloons' | 'wp-night' | 'wp-veneer'
-  | 'wp-formwork' | 'wp-ledger' | 'wp-waves' | 'wp-pyramids' | 'wp-fluted';
+  | 'wp-formwork' | 'wp-ledger' | 'wp-waves' | 'wp-pyramids' | 'wp-fluted'
+  /** 5.0: seamless furniture wood and worktop slabs (no joints, large repeat), sheer fabric. */
+  | 'woodgrain' | 'slab-marble' | 'slab-marble-bold' | 'slab-granite' | 'slab-quartz' | 'slab-concrete' | 'slab-dekton' | 'sheer';
 
 /** Styles of the wallpapers (a second filter inside the wallpaper category). */
 export type WpStyle = 'floral' | 'plants' | 'geo' | 'modern' | 'classic' | 'luxury' | 'minimal' | 'kids' | 'wood' | 'marble' | 'concrete' | 'stone' | '3d' | 'textile';
@@ -132,6 +134,13 @@ const wood = (id: string, label: string, color: string, kw: string, o: Opt = {})
 const tile = (id: string, label: string, color: string, w: number, h: number, kw: string, o: Opt = {}) => M(id, label, 'tile', color, 'tile', w, h, FW, { layout: 'grid', grout: '#bdb8ae', groutW: 3, rough: 0.45, kw: `קרמיקה אריח ${kw}`, ...o });
 const wp = (id: string, label: string, pattern: PatternId, color: string, color2: string, w: number, h: number, kw: string, style: WpStyle, o: Opt = {}): MatDef =>
   ({ ...M(id, label, 'wallpaper', color, pattern, w, h, WALL, { color2, rough: 0.85, kw: `טפט ${kw}`, ...o }), style });
+
+/** 5.0: continuous wood for furniture (cabinets, tables, shelves). Not a floor material (floors use parquet). */
+const fw = (id: string, label: string, color: string, color2: string, kw: string, o: Opt = {}) => M(id, label, 'furnwood', color, 'woodgrain', 2400, 600, ['object', 'wall'], { color2, rough: 0.55, kw: `עץ לריהוט ארון שולחן מדף פורניר ${kw}`, ...o });
+/** 5.0: a seamless worktop slab (3.2 × 1.6 m repeat, the size of a real slab: no visible tiling on a worktop). */
+const slab = (id: string, label: string, pattern: PatternId, color: string, color2: string, rough: number, kw: string, o: Opt = {}) => M(id, label, 'slab', color, pattern, 3200, 1600, ['object', 'wall'], { color2, rough, kw: `משטח עבודה ${kw}`, ...o });
+/** 5.0: curtain fabric; opacity below 1 is see-through (chiffon, voile). */
+const curtain = (id: string, label: string, color: string, opacity: number, pattern: PatternId, kw: string, rough = 0.92) => M(id, label, 'curtain', color, pattern, pattern === 'sheer' ? 200 : 60, pattern === 'sheer' ? 200 : 60, OBJ, { opacity, rough, kw: `וילון בד ${kw}` });
 
 export const CATALOG: MatDef[] = [
   // ---------------------------------------------------------------- 3.0 materials (kept as they were)
@@ -308,6 +317,82 @@ export const CATALOG: MatDef[] = [
   M('formica', 'פורמייקה', 'counter', '#e9e6df', 'plain', 0, 0, OBJ, { rough: 0.5, kw: 'פורמייקה' }),
   M('mdf-matte', 'חזית מט', 'counter', '#d9d6cf', 'plain', 0, 0, OBJ, { rough: 0.8, kw: 'חזית מט אקרילי' }),
   M('lacquer-gloss', 'חזית מבריקה', 'counter', '#f6f6f3', 'plain', 0, 0, OBJ, { rough: 0.12, kw: 'חזית מבריקה פוליאסטר' }),
+
+  // ---------------------------------------------------------------- 5.0: wood for furniture (continuous, no planks)
+  fw('fw-oak-light', 'אלון בהיר לריהוט', '#d9be92', '#b48f62', 'אלון בהיר'),
+  fw('fw-oak', 'אלון טבעי לריהוט', '#c49a68', '#946839', 'אלון טבעי'),
+  fw('fw-oak-dark', 'אלון כהה (מעושן) לריהוט', '#73502f', '#4b311b', 'אלון כהה מעושן'),
+  fw('fw-walnut', 'אגוז לריהוט', '#6c4831', '#3e2616', 'אגוז אמריקאי'),
+  fw('fw-natural', 'עץ טבעי בהיר (אורן)', '#dbb682', '#b68650', 'טבעי אורן'),
+  fw('fw-teak', 'טיק לריהוט', '#a8733f', '#774a24', 'טיק'),
+  fw('fw-cherry', 'דובדבן לריהוט', '#9d5b3b', '#6c3820', 'דובדבן אדמדם'),
+  fw('fw-ash', 'מילה (אש) מולבנת', '#e5dac8', '#c4b195', 'מילה אש מולבן לבן'),
+  fw('fw-maple', 'מייפל לריהוט', '#e7cea3', '#c9a674', 'מייפל'),
+  fw('fw-gray', 'עץ אפור לריהוט', '#9b958b', '#746e66', 'אפור'),
+  fw('fw-black', 'עץ שחור (אלון צבוע שחור)', '#302a26', '#1a1613', 'שחור'),
+  fw('fw-painted-white', 'עץ צבוע לבן', '#f0ede6', '#e2ddd3', 'צבוע לבן לכה', { rough: 0.45 }),
+  fw('fw-painted-cream', 'עץ צבוע שמנת', '#ece3cf', '#ddd2bb', 'צבוע שמנת', { rough: 0.45 }),
+  fw('fw-painted-sage', 'עץ צבוע ירוק מרווה', '#a8b39d', '#98a38d', 'צבוע ירוק מרווה', { rough: 0.45 }),
+  fw('fw-painted-navy', 'עץ צבוע כחול כהה', '#3c4c62', '#33425a', 'צבוע כחול נייבי', { rough: 0.45 }),
+  fw('fw-painted-gray', 'עץ צבוע אפור', '#b9b7b1', '#aaa8a1', 'צבוע אפור', { rough: 0.45 }),
+
+  // ---------------------------------------------------------------- 5.0: marble and worktop slabs (seamless)
+  slab('sl-carrara', 'שיש לבן עם עורקים אפורים (קררה)', 'slab-marble', '#eeede9', '#8b8a85', 0.15, 'שיש לבן קררה עורקים אפורים מבריק'),
+  slab('sl-carrara-honed', 'שיש לבן עם עורקים אפורים – מט', 'slab-marble', '#ebeae6', '#8f8e89', 0.6, 'שיש לבן קררה מט מושחז'),
+  slab('sl-statuario', 'שיש לבן עם עורקים אפורים בולטים', 'slab-marble-bold', '#f3f2ef', '#6e6d69', 0.15, 'שיש לבן סטטוארי עורקים בולטים'),
+  slab('sl-calacatta-gold', 'שיש לבן עם עורקים זהובים (קלקטה)', 'slab-marble-bold', '#f4f1ea', '#b48f52', 0.15, 'שיש לבן זהב קלקטה עורקים זהובים'),
+  slab('sl-gold-fine', 'שיש לבן עם עורקי זהב עדינים', 'slab-marble', '#f2efe8', '#c2a066', 0.15, 'שיש לבן זהב עדין'),
+  slab('sl-nero', 'שיש שחור עם עורקים לבנים', 'slab-marble', '#1f1f21', '#d9d7d2', 0.15, 'שיש שחור נרו מרקינה'),
+  slab('sl-nero-honed', 'שיש שחור – מט', 'slab-marble', '#232325', '#cfcdc8', 0.6, 'שיש שחור מט'),
+  slab('sl-black-gold', 'שיש שחור עם עורקי זהב', 'slab-marble-bold', '#1c1b1b', '#b4924d', 0.15, 'שיש שחור זהב פורטורו'),
+  slab('sl-crema', 'שיש קרם טבעי', 'slab-marble', '#e2d3b6', '#b19773', 0.2, 'שיש קרם בז טבעי קרמה'),
+  slab('sl-emperador', 'שיש חום טבעי', 'slab-marble', '#6b4c37', '#d6c1a3', 0.2, 'שיש חום אמפרדור טבעי'),
+  slab('sl-verde', 'שיש ירוק טבעי', 'slab-marble-bold', '#2f4a3e', '#cdd8cd', 0.2, 'שיש ירוק טבעי'),
+  slab('sl-rosa', 'שיש ורוד טבעי', 'slab-marble', '#e6d2c8', '#b08779', 0.2, 'שיש ורוד טבעי'),
+  slab('sl-quartz-white', 'קוורץ לבן', 'slab-quartz', '#f1f0ec', '#d6d3cc', 0.2, 'קוורץ לבן אבן קיסר'),
+  slab('sl-quartz-white-matte', 'קוורץ לבן – מט', 'slab-quartz', '#efeee9', '#d4d1ca', 0.6, 'קוורץ לבן מט'),
+  slab('sl-quartz-gray', 'קוורץ אפור', 'slab-quartz', '#a8a7a3', '#7a7975', 0.2, 'קוורץ אפור'),
+  slab('sl-quartz-black', 'קוורץ שחור', 'slab-quartz', '#2a2a2c', '#5b5b5e', 0.2, 'קוורץ שחור'),
+  slab('sl-quartz-beige', 'קוורץ בז׳', 'slab-quartz', '#ddd2bf', '#b7a891', 0.2, 'קוורץ בז שמנת'),
+  slab('sl-quartz-marble', 'קוורץ דמוי שיש', 'slab-marble', '#f3f2ee', '#a7a59f', 0.2, 'קוורץ דמוי שיש עורקים'),
+  slab('sl-granite-black', 'גרניט שחור', 'slab-granite', '#202021', '#0f0f10', 0.15, 'גרניט שחור אבסולוט', { color2: '#0f0f10' }),
+  slab('sl-granite-black-matte', 'גרניט שחור – מוברש (מט)', 'slab-granite', '#232324', '#111112', 0.6, 'גרניט שחור מוברש מט'),
+  slab('sl-granite-gray', 'גרניט אפור', 'slab-granite', '#9b9995', '#3a3938', 0.2, 'גרניט אפור'),
+  slab('sl-granite-brown', 'גרניט חום', 'slab-granite', '#5c4638', '#1e1916', 0.2, 'גרניט חום'),
+  slab('sl-granite-white', 'גרניט לבן', 'slab-granite', '#e3e1dc', '#4b4a48', 0.2, 'גרניט לבן'),
+  slab('sl-dekton-concrete', 'דקטון דמוי בטון', 'slab-dekton', '#8e8c87', '#6c6a66', 0.55, 'דקטון אולטרה קומפקטי דמוי בטון'),
+  slab('sl-dekton-black', 'דקטון שחור', 'slab-dekton', '#2c2c2d', '#454547', 0.5, 'דקטון אולטרה קומפקטי שחור'),
+  slab('sl-dekton-white', 'דקטון לבן', 'slab-dekton', '#eae8e3', '#d0cdc7', 0.45, 'דקטון אולטרה קומפקטי לבן'),
+  slab('sl-dekton-stone', 'דקטון דמוי אבן', 'slab-dekton', '#c9bfae', '#a49883', 0.55, 'דקטון אולטרה קומפקטי דמוי אבן'),
+  slab('sl-porcelain-marble', 'פורצלן דמוי שיש (לוח גדול)', 'slab-marble', '#f1f0ec', '#a8a6a0', 0.25, 'פורצלן לוח גדול דמוי שיש משטח'),
+  slab('sl-porcelain-stone', 'פורצלן דמוי אבן (לוח גדול)', 'slab-dekton', '#cdc4b4', '#a59a87', 0.55, 'פורצלן לוח גדול דמוי אבן משטח'),
+  slab('sl-porcelain-cement', 'פורצלן דמוי בטון (לוח גדול)', 'slab-concrete', '#9f9d98', '#83817c', 0.55, 'פורצלן לוח גדול דמוי בטון משטח'),
+  slab('sl-concrete', 'בטון מוחלק (משטח)', 'slab-concrete', '#b1afaa', '#8e8c87', 0.35, 'בטון מוחלק מלוטש משטח מיקרוטופינג'),
+  slab('sl-concrete-dark', 'בטון מוחלק כהה (משטח)', 'slab-concrete', '#6f6e6b', '#545350', 0.35, 'בטון מוחלק כהה אנתרציט משטח'),
+
+  // ---------------------------------------------------------------- 5.0: tap and fitting finishes
+  M('nickel-brushed', 'ניקל מוברש', 'metal', '#bab7af', 'metal', 400, 400, OBJ, { rough: 0.32, metal: 1, kw: 'ניקל מוברש ברז גימור' }),
+  M('black-matte', 'שחור מט', 'metal', '#232325', 'plain', 0, 0, OBJ, { rough: 0.6, metal: 0.55, kw: 'שחור מט ברז גימור' }),
+  M('gold-polished', 'זהב מבריק', 'metal', '#d6b064', 'plain', 0, 0, OBJ, { rough: 0.14, metal: 1, kw: 'זהב מבריק ברז גימור פליז' }),
+  M('gold-brushed', 'זהב מוברש', 'metal', '#c3a062', 'metal', 400, 400, OBJ, { rough: 0.34, metal: 1, kw: 'זהב מוברש ברז גימור' }),
+  M('copper-polished', 'נחושת מבריקה', 'metal', '#c07a4f', 'plain', 0, 0, OBJ, { rough: 0.16, metal: 1, kw: 'נחושת ברז גימור רוז גולד' }),
+  M('gunmetal', 'אפור גרפיט (גאנמטל)', 'metal', '#56595d', 'metal', 400, 400, OBJ, { rough: 0.3, metal: 1, kw: 'גרפיט אפור כהה ברז גימור' }),
+
+  // ---------------------------------------------------------------- 5.0: curtain fabrics
+  curtain('cu-chiffon-white', 'שיפון לבן שקוף', '#f8f6f1', 0.32, 'sheer', 'שיפון לבן שקוף וואל'),
+  curtain('cu-chiffon-ivory', 'שיפון שמנת שקוף', '#f2e9d7', 0.38, 'sheer', 'שיפון שמנת שקוף'),
+  curtain('cu-chiffon-gray', 'שיפון אפור שקוף', '#c9c7c2', 0.42, 'sheer', 'שיפון אפור שקוף'),
+  curtain('cu-chiffon-sand', 'שיפון חול שקוף', '#ddcfb8', 0.4, 'sheer', 'שיפון חול בז שקוף'),
+  curtain('cu-voile', 'וואל לבן חצי שקוף', '#fbfaf7', 0.55, 'sheer', 'וואל חצי שקוף'),
+  curtain('cu-linen-natural', 'פשתן טבעי', '#d7cbb5', 0.85, 'weave', 'פשתן טבעי'),
+  curtain('cu-linen-white', 'פשתן לבן', '#eeeae1', 0.8, 'weave', 'פשתן לבן'),
+  curtain('cu-cotton', 'כותנה', '#e8e1d2', 1, 'weave', 'כותנה'),
+  curtain('cu-velvet-green', 'קטיפה ירוקה', '#3e5b4b', 1, 'weave', 'קטיפה ירוק', 0.65),
+  curtain('cu-velvet-navy', 'קטיפה כחולה', '#2f3d55', 1, 'weave', 'קטיפה כחול', 0.65),
+  curtain('cu-velvet-bordeaux', 'קטיפה בורדו', '#5e2434', 1, 'weave', 'קטיפה בורדו', 0.65),
+  curtain('cu-velvet-gray', 'קטיפה אפורה', '#7d7f82', 1, 'weave', 'קטיפה אפור', 0.65),
+  curtain('cu-blackout-gray', 'בד האפלה אפור', '#6c6f72', 1, 'weave', 'האפלה בלאקאאוט אפור'),
+  curtain('cu-blackout-beige', 'בד האפלה בז׳', '#b8ac97', 1, 'weave', 'האפלה בלאקאאוט בז'),
 
   // ---------------------------------------------------------------- outdoor surfaces
   M('grass-natural', 'דשא טבעי', 'plant', '#83b25e', 'grass', 600, 600, OUT, { rough: 1, kw: 'דשא מדשאה' }),

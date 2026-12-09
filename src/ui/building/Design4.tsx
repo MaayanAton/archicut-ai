@@ -23,6 +23,7 @@ import { findEl } from '../../building/edit';
 import type { SetB } from './PlanEditor';
 import { useBldUi } from './bldUi';
 import { SurfacePanel } from './Surfaces5';
+import { FamilyCards, FinishSwatches, FurnOptions, quickFor } from './Furn5';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -289,10 +290,15 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
   return (
     <>
       {it.note && <div className="note-demo">{it.note}</div>}
+      <FamilyCards f={f} setData={setData} />
+      <FinishSwatches f={f} setData={setData} />
+      <FurnOptions f={f} project={project} setData={setData} />
       <h3 style={{ marginTop: 6 }}>חלקי הפריט</h3>
       {slots.map((name, i) => {
         const m = mats[i] ?? null;
-        const fin: FinishLike = m ? { ...richFinish(m, colors[i]) } : { material: 'paint', color: colors[i] };
+        // 5.0: the slot's full finish (gloss, size, direction) when it was edited for this material.
+        const fi = f.fins?.[i];
+        const fin: FinishLike = m ? (fi && fi.material === m ? { ...fi, color: colors[i], v: 4 } : { ...richFinish(m, colors[i]) }) : { material: 'paint', color: colors[i] };
         return (
           <div key={i} className="zone-row">
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -301,11 +307,16 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
             </div>
             {open === i && (
               <>
-                <MaterialPicker label={`חומר: ${name}`} value={fin} use="object" projectId={project.id} adv={adv} onChange={(nf, rec) => {
+                <MaterialPicker label={`חומר: ${name}`} value={fin} use="object" projectId={project.id} adv={adv} quick={quickFor(it, i, name)} testId={`picker-slot-${i}`} onChange={(nf, rec) => {
                   const nm = [...(f.mats ?? slots.map(() => null))];
                   while (nm.length < slots.length) nm.push(null);
                   nm[i] = nf.material === 'paint' && !m ? null : nf.material;
-                  upd({ mats: nm, ...(i === 0 ? { color: nf.color } : i === 1 ? { color2: nf.color } : { color3: nf.color }) }, rec);
+                  const nfins = [...(f.fins ?? slots.map(() => null))];
+                  while (nfins.length < slots.length) nfins.push(null);
+                  nfins[i] = nm[i] ? ({ ...nf } as Finish) : null;
+                  // A new fabric shows its own see-through (the transparency option starts again from it).
+                  const opt = it.sheerSlot === i + 1 && nf.material !== m && f.opt && 'clear' in f.opt ? (({ clear: _c, ...rest }) => rest)(f.opt) : f.opt;
+                  upd({ mats: nm, fins: nfins, opt, ...(i === 0 ? { color: nf.color } : i === 1 ? { color2: nf.color } : { color3: nf.color }) }, rec);
                 }} />
                 <div className="row" style={{ gap: 4 }}>
                   <input className="input color-input" style={{ width: 54 }} type="color" value={colors[i]} onChange={(e) => setColor(i, e.target.value, false)} aria-label={`צבע: ${name}`} />

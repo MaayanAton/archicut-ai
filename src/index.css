@@ -434,3 +434,16 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .roof-forms { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin-bottom: 8px; }
 .roof-form { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 1px solid var(--line, #d9d6cf); border-radius: 10px; background: var(--card, #fff); font: inherit; font-size: 12px; line-height: 1.2; text-align: center; cursor: pointer; }
 .roof-form.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* 5.0: furniture families (tap and curtain styles), finish swatches and options */
+.fam-box { display: flex; flex-direction: column; gap: 6px; }
+.fam-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.fam-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 3px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; font-size: 11.5px; line-height: 1.2; color: var(--ink-2); text-align: center; }
+.fam-card svg { width: 64px; height: 56px; }
+.fam-card:hover { border-color: var(--accent); }
+.fam-card.on { border-color: var(--accent); background: var(--accent-2); color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.fin-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.fin-sw { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; font-size: 11px; line-height: 1.15; color: var(--ink-2); text-align: center; }
+.fin-sw.on { border-color: var(--accent); background: var(--accent-2); color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.opt-range input[type=range] { width: 100%; }
+.opt-range span b { font-weight: 600; color: var(--ink); }

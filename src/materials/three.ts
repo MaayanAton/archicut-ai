@@ -108,6 +108,8 @@ export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide
     side: clear ? THREE.DoubleSide : side,
   });
   if (r.metal >= 0.5) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 1; } }
+  // 5.0: polished worktop slabs (marble, quartz, granite) show a soft reflection; matte ones stay matte.
+  else if (r.def.cat === 'slab' && r.rough <= 0.3) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 0.35; } }
   matCache.set(key, m);
   return m;
 }

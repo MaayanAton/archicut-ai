@@ -21,6 +21,7 @@ import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, ro
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
 import { SurfacePanel } from './Surfaces5';
+import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
@@ -213,6 +214,8 @@ export function createRectHouse(d: BuildingData, levelId: string, v: { w: number
 
 const prevCache = new Map<string, ReactNode>();
 export function FurnPreview({ item }: { item: FurnItem }) {
+  // 5.0 items (taps, curtains) are shown as a small 3D picture: their top view would not tell them apart.
+  if (item.v5) return <IsoLibraryPicture item={item} />;
   let node = prevCache.get(item.kind);
   if (!node) {
     const f: Furniture = { id: 'p', levelId: 'p', kind: item.kind, name: '', p: v2(0, 0), rot: 0, w: item.w, d: item.d, h: item.h, elev: 0, color: item.color, color2: item.color2, material: item.material, phase: 'new' };

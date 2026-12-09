@@ -142,6 +142,11 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
       if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      if ('fins' in f) {
+        // 5.0: full finishes of the slots (a wrong entry becomes null: the slot keeps its material's defaults).
+        const l = f.fins as unknown;
+        if (Array.isArray(l)) f.fins = l.slice(0, 6).map((x) => (isObj(x) && isStr(x.material) && isStr(x.color) ? cleanFinish(x, { material: x.material, color: '#999999' }) : null)); else delete f.fins;
+      }
       if ('opt' in f) {
         // 5.0: item options (numbers or short texts only).
         const o = f.opt as unknown;

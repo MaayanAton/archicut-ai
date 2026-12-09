@@ -62,7 +62,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
   const bw = ctx.bw;
   const w = 0.13 * ctx.pu;
   const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
-  const parts = itemParts(f).slice().sort((a, b) => partTop(a) - partTop(b));
+  const parts = itemParts(f).filter((p) => !(p.t === 'poly' && p.hidePlan)).sort((a, b) => partTop(a) - partTop(b));
   const stroke = opts.color ?? (bw ? '#222' : '#3d4248');
   const dashS = `${1.2 * ctx.pu} ${0.8 * ctx.pu}`;
   const dash = item.above || opts.dashed ? dashS : undefined;
