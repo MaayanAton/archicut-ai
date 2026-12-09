@@ -39,11 +39,16 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   const earth: SPt[] = [{ s: s0, z: r.ground }, { s: s1, z: r.ground }, { s: s1, z: zDatum }, { s: s0, z: zDatum }];
 
   // Beyond: thin lines, light fill.
+  // 5.0: a curved roof (dome, vault) is made of many small faces; their edges are drawn fine and light, like the
+  // shading lines of a hand-drawn dome, so that the elevation does not turn into a dense net.
+  const roofFaces = new Map<string, number>();
+  for (const c of r.beyond) if (c.role === 'roof') roofFaces.set(c.id, (roofFaces.get(c.id) ?? 0) + 1);
   const beyond = r.beyond.map((c, i) => {
     const isHl = hl.has(c.id);
     const glass = c.role === 'glass' || c.role === 'railing';
+    const curved = c.role === 'roof' && (roofFaces.get(c.id) ?? 0) > 24;
     const fill = bw ? '#ffffff' : glass ? '#dcebf3' : c.type === 'furniture' ? tone(c.color, 0.55) : c.role === 'roof' ? tone(c.color, 0.45) : tone(c.color, 0.35);
-    return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : 0.13)} strokeLinejoin="round" />;
+    return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
   });
 
   // Earth hatch.

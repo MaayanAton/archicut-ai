@@ -7,6 +7,8 @@
 const fs = require('fs');
 const { check, start, done, BASE } = require('./lib.cjs');
 const { viewOf, clickWorld, setField, fieldValue, canvasInk } = require('./site_lib.cjs');
+// 5.0: the 4.0 face designer is in a section that opens on request (a click on a wall surface comes first).
+const openAdv = async (page) => { const a = page.getByTestId('adv-faces'); if (await a.count() && await a.getAttribute('open') === null) { await a.locator('summary').click(); await page.waitForTimeout(250); } };
 
 const P = 'bld-plan';
 const tool = (page, name) => page.locator('.toolbar').getByRole('button', { name, exact: true }).click();
@@ -91,6 +93,7 @@ async function pickMaterial(scope, query, label) {
   // ---- a wall: two faces, wallpaper inside, stone outside, tiles to 1.20 ----
   await clickWorld(page, 1500, 125, P);
   await page.waitForTimeout(300);
+  await openAdv(page);
   check(/עיצוב הקיר/.test(await aside(page).innerText()), 'selecting a wall shows its design');
   const inner = page.locator('[data-testid^="face-"]', { hasText: /פונה אל: .*סלון/ });
   const outer = page.locator('[data-testid^="face-"]', { hasText: 'פונה החוצה' });

@@ -59,7 +59,7 @@ function sheet(s: Sheet): Part[] {
     const p = W / n;
     let A = Math.sqrt(Math.max(0, Lf * Lf - p * p)) / 4;
     // A pleated header holds the folds tight; the hem opens a little and, with natural movement, sways.
-    A = Math.min(A, A0 * 2.2, p * 1.2) * (t === 0 && !many ? 1 - s.header * 0.6 : 1) * (hem ? 1.06 + 0.15 * s.sway : 1);
+    A = Math.min(A, A0 * 2.2) * (t === 0 && !many ? 1 - s.header * 0.6 : 1) * (hem ? 1.06 + 0.15 * s.sway : 1);
     const drift = hem ? s.sway * 0.03 * Math.min(W, 1200) * jit(3, s.seed) : 0;
     const yc = Math.min(s.y, s.wallY - 12 - A * (1 + vary));
     const N = n * s.seg;

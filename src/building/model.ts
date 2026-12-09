@@ -298,8 +298,9 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
     const m = f.mats?.[c - 1];
     const fin = f.fins?.[c - 1];
     let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
-    const op = f.opt?.opacity;
-    if (item.sheerSlot === c && typeof op === 'number' && op < 100) t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, op / 100)) };
+    // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
+    const clear = f.opt?.clear;
+    if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
     return t;
   };
   /** 5.0: wood grain and stone slabs run along the long side of each part (and turn with the item). */

@@ -82,6 +82,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   levelRef.current = levelId;
   const modelRef = useRef(model);
   modelRef.current = model;
+  /** The first content of a new 3D view frames the camera (also after the view is set up again). */
+  const fitted = useRef(false);
   const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0 });
 
   const level = levelOf(d, levelId);
@@ -284,6 +286,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       renderer.dispose();
       el.innerHTML = '';
       st.current = null;
+      fitted.current = false;
     };
   }, [project.id, setData]);
 
@@ -298,7 +301,6 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   }, [quality]);
 
   // ---------- content ----------
-  const fitted = useRef(false);
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
   useEffect(() => {
     const s = st.current;

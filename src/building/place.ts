@@ -27,7 +27,9 @@ export function surfaceTop(f: BuildingData['furniture'][number], p: Vec2): numbe
   if (!parts.length) return f.elev + f.h;
   const a = (-f.rot * Math.PI) / 180, dx = p.x - f.p.x, dy = p.y - f.p.y;
   const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
-  const over = parts.filter((q) => q.t === 'cyl' ? Math.hypot(lx - q.cx, ly - q.cy) <= q.r : q.t === 'poly' ? pointInPoly(v2(lx, ly), q.pts.map(([x, y]) => v2(x, y))) : lx >= q.x0 - 1 && lx <= q.x1 + 1 && ly >= q.y0 - 1 && ly <= q.y1 + 1);
+  // Small parts (a tap, a handle, a lever) are not surfaces: only parts at least 15 cm across both ways count.
+  const big = (q: (typeof parts)[number]) => q.t === 'cyl' ? q.r >= 75 : q.t === 'poly' ? (() => { const xs = q.pts.map((t) => t[0]), ys = q.pts.map((t) => t[1]); return Math.max(...xs) - Math.min(...xs) >= 150 && Math.max(...ys) - Math.min(...ys) >= 150; })() : q.x1 - q.x0 >= 150 && q.y1 - q.y0 >= 150;
+  const over = parts.filter((q) => big(q) && (q.t === 'cyl' ? Math.hypot(lx - q.cx, ly - q.cy) <= q.r : q.t === 'poly' ? pointInPoly(v2(lx, ly), q.pts.map(([x, y]) => v2(x, y))) : lx >= q.x0 - 1 && lx <= q.x1 + 1 && ly >= q.y0 - 1 && ly <= q.y1 + 1));
   const spans = over.map((q) => [partBottom(q), partTop(q)] as [number, number]).sort((x, y) => x[0] - y[0]);
   const merged: [number, number][] = [];
   for (const sp of spans) { const last = merged[merged.length - 1]; if (last && sp[0] <= last[1] + 5) last[1] = Math.max(last[1], sp[1]); else merged.push([...sp]); }
