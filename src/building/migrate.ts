@@ -2,6 +2,7 @@
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
 import { v2, type Vec2 } from '../geometry/vec';
+import { repairSinks } from './place';
 import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo } from './types';
 import { isOpeningKind } from './openings';
 
@@ -125,6 +126,12 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
       if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      if ('opt' in f) {
+        // 5.0: item options (numbers or short texts only).
+        const o = f.opt as unknown;
+        const ok = isObj(o) ? Object.entries(o).filter(([k, v]) => k.length <= 40 && (isNum(v) || (isStr(v) && v.length <= 40))) : [];
+        if (ok.length) f.opt = Object.fromEntries(ok) as Record<string, number | string>; else delete f.opt;
+      }
       return f;
     }),
     columns: keep(raw.columns, (x) => onLevel(x) && isVec(x.p), (x) => ({ w: 300, d: 300, round: false, rot: 0, height: null, color: '#cfcac0', ...(x as object), phase: phase(x.phase) }) as BuildingData['columns'][number]),
@@ -154,5 +161,6 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     if (im.length) data.images = im; else delete data.images;
   }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
+  repairSinks(data);
   return { data, dropped };
 }

@@ -57,6 +57,39 @@ let quality: 'basic' | 'high' = 'high';
 export function setTextureQuality(q: 'basic' | 'high') { quality = q; }
 
 /** Material of a finish for the 3D model. */
+/**
+ * 5.0: a small "studio" around metals (a light ceiling, soft light boxes on the sides, a darker floor), drawn on
+ * canvases. Without it, metallic finishes (chrome, gold, copper, nickel) reflect nothing and look black in 3D.
+ * Only metallic finishes use it, so the look of every other material is unchanged.
+ */
+let studio: THREE.CubeTexture | null | undefined;
+function studioEnv(): THREE.CubeTexture | null {
+  if (studio !== undefined) return studio;
+  if (typeof document === 'undefined') return (studio = null);
+  const face = (kind: 'top' | 'bottom' | 'side', i: number) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const x = c.getContext('2d')!;
+    if (kind === 'top') { x.fillStyle = '#fbfbfa'; x.fillRect(0, 0, 128, 128); }
+    else if (kind === 'bottom') { x.fillStyle = '#6f6a64'; x.fillRect(0, 0, 128, 128); }
+    else {
+      const g = x.createLinearGradient(0, 0, 0, 128);
+      g.addColorStop(0, '#f1f2f3'); g.addColorStop(0.55, '#b9bcbf'); g.addColorStop(1, '#7c7873');
+      x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+      x.fillStyle = 'rgba(255,255,255,0.95)';
+      x.fillRect(18 + (i % 2) * 52, 18, 38, 46); // a soft box: the bright stripe seen on polished taps
+      x.fillStyle = 'rgba(60,62,66,0.55)';
+      x.fillRect(0, 74, 128, 6);
+    }
+    return c;
+  };
+  // Order of a cube texture: +x, -x, +y, -y, +z, -z. Z is up in the building views.
+  const t = new THREE.CubeTexture([face('side', 0), face('side', 1), face('side', 2), face('side', 3), face('top', 0), face('bottom', 0)]);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return (studio = t);
+}
+
 export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide): THREE.Material {
   const r = resolveFinish(f);
   const key = `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}`;
@@ -74,6 +107,7 @@ export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide
     depthWrite: !clear,
     side: clear ? THREE.DoubleSide : side,
   });
+  if (r.metal >= 0.5) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 1; } }
   matCache.set(key, m);
   return m;
 }

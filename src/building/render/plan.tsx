@@ -11,7 +11,7 @@ import { tone, Halo } from '../../site/render/plan';
 import { fmtArea, mToStr } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
-import { furn, partBottom, partColor, partTop } from '../furniture';
+import { furn, itemParts, partBottom, partColor, partTop } from '../furniture';
 import { isRich, resolveFinish } from '../../materials/finish';
 import type { FloorFinish } from '../types';
 import { faceRange } from '../wall4';
@@ -62,7 +62,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
   const bw = ctx.bw;
   const w = 0.13 * ctx.pu;
   const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
-  const parts = item.parts(f.w, f.d, f.h).slice().sort((a, b) => partTop(a) - partTop(b));
+  const parts = itemParts(f).slice().sort((a, b) => partTop(a) - partTop(b));
   const stroke = opts.color ?? (bw ? '#222' : '#3d4248');
   const dashS = `${1.2 * ctx.pu} ${0.8 * ctx.pu}`;
   const dash = item.above || opts.dashed ? dashS : undefined;
@@ -73,7 +73,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
     const pd = above ? dashS : dash;
     const fill = item.above || above ? 'none' : bw ? '#ffffff' : p.c === 'lamp' ? '#fff3c8' : tone(partColor(p.c, f.color, f.color2, f.color3), false, 0.45);
     if (p.t === 'box' || p.t === 'slice') return <path key={i} d={d([T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], ctx)} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
-    if (p.t === 'poly') return <path key={i} d={d(p.pts.map(([x, y]) => T(x, y)), ctx)} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
+    if (p.t === 'poly') return <path key={i} d={[p.pts, ...(p.holes ?? [])].map((ring) => d(ring.map(([x, y]) => T(x, y)), ctx)).join(' ')} fillRule="evenodd" fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
     const c = ctx.T(T(p.cx, p.cy));
     return <circle key={i} cx={c.x} cy={c.y} r={p.r * ctx.k} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
   });

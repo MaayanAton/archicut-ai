@@ -109,7 +109,26 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     scene.add(content);
     const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
     let frame = 0;
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, s.camera); }); };
+    // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
+    // tap flicker and vanish into the worktop when seen from a few metres away).
+    const fitClip = () => {
+      const { c, R } = s.bounds;
+      const reach = R * 2.5 + 12000; // the building and the ground plane around it
+      const cam = s.camera;
+      const dist = cam.position.distanceTo(c);
+      if (cam === persp) {
+        const groundZ = (dataRef.current.groundLevel ?? 0) - 30;
+        const dn = Math.min(Math.max(0, dist - R), Math.abs(cam.position.z - groundZ));
+        const dT = walkRef.current.on ? 0 : cam.position.distanceTo(s.controls.target);
+        persp.near = walkRef.current.on ? 25 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
+        persp.far = Math.max(persp.near * 10, dist + reach);
+        persp.updateProjectionMatrix();
+      } else {
+        ortho.near = dist - reach; ortho.far = dist + reach;
+        ortho.updateProjectionMatrix();
+      }
+    };
+    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; fitClip(); renderer.render(scene, s.camera); }); };
     st.current = s;
 
     const ray = new THREE.Raycaster();

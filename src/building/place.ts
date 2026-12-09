@@ -7,14 +7,35 @@ import { closestOnSegment, dot, norm, pointInPoly, sub } from '../site/poly';
 import type { BuildingData, Level } from './types';
 import type { BuildingModel } from './model';
 import { furnitureOutline, shownEl } from './model';
-import { furn, partTop, type Mount } from './furniture';
+import { furn, itemParts, partBottom, partTop, type Mount } from './furniture';
 
 export interface Placement { p: Vec2; rot: number; elev: number; mount: Mount; on?: string; note?: string }
 
 /** Height of the top of a placed item above its level's floor. */
 export function furnitureTop(f: BuildingData['furniture'][number]): number {
-  const parts = furn(f.kind).parts(f.w, f.d, f.h);
+  const parts = itemParts(f);
   return f.elev + (parts.length ? Math.max(...parts.map(partTop)) : f.h);
+}
+
+/**
+ * 5.0: height of the surface of an item at the point p, where an accessory placed there stands. Under wall cabinets
+ * (a kitchen run) it is the worktop, not the top of the cabinets: the lowest surface between 0.60 and 1.25 m with
+ * at least 0.40 m free above it. Otherwise the top of the item, as in 4.0.
+ */
+export function surfaceTop(f: BuildingData['furniture'][number], p: Vec2): number {
+  const parts = itemParts(f);
+  if (!parts.length) return f.elev + f.h;
+  const a = (-f.rot * Math.PI) / 180, dx = p.x - f.p.x, dy = p.y - f.p.y;
+  const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+  const over = parts.filter((q) => q.t === 'cyl' ? Math.hypot(lx - q.cx, ly - q.cy) <= q.r : q.t === 'poly' ? pointInPoly(v2(lx, ly), q.pts.map(([x, y]) => v2(x, y))) : lx >= q.x0 - 1 && lx <= q.x1 + 1 && ly >= q.y0 - 1 && ly <= q.y1 + 1);
+  const spans = over.map((q) => [partBottom(q), partTop(q)] as [number, number]).sort((x, y) => x[0] - y[0]);
+  const merged: [number, number][] = [];
+  for (const sp of spans) { const last = merged[merged.length - 1]; if (last && sp[0] <= last[1] + 5) last[1] = Math.max(last[1], sp[1]); else merged.push([...sp]); }
+  for (let i = 0; i + 1 < merged.length; i++) {
+    const top = merged[i][1];
+    if (top >= 600 && top <= 1250 && merged[i + 1][0] - top >= 400) return f.elev + top;
+  }
+  return furnitureTop(f);
 }
 
 /** Where an item of this kind goes when the user clicks at p. */
@@ -47,7 +68,7 @@ export function placeItem(d: BuildingData, m: BuildingModel | null, level: Level
       .filter((f) => f.levelId === level.id && f.id !== ignoreId && shownEl(d, f) && (furn(f.kind).mount ?? 'floor') !== 'surface' && (furn(f.kind).mount ?? 'floor') !== 'ceiling' && pointInPoly(p, furnitureOutline(f)))
       .sort((a, b) => a.w * a.d - b.w * b.d)[0];
     if (!under) return { p, rot, elev: 0, mount, note: 'אין מתחת לנקודה שולחן או משטח. הפריט הוצב על הרצפה; אפשר לשנות את הגובה במאפיינים.' };
-    return { p, rot, elev: Math.round(furnitureTop(under)), mount, on: under.id };
+    return { p, rot, elev: Math.round(surfaceTop(under, p)), mount, on: under.id };
   }
   if (mount === 'ceiling') {
     let top = level.ceilingHeight;
@@ -57,4 +78,22 @@ export function placeItem(d: BuildingData, m: BuildingModel | null, level: Level
     return { p, rot, elev: Math.max(0, top - H), mount };
   }
   return { p, rot, elev: it.elev, mount };
+}
+
+/**
+ * 5.0: in 4.0 a sink or a tap placed on a kitchen run with wall cabinets went to the top of the wall cabinets
+ * (it showed in the plan but was hidden inside the cabinets in 3D). Such items are moved down to the worktop.
+ * Only sinks and taps that sit exactly at the top of the item under them are touched. Returns how many moved.
+ */
+export function repairSinks(d: BuildingData): number {
+  let n = 0;
+  for (const f of d.furniture) {
+    const it = furn(f.kind);
+    if (it.mount !== 'surface' || !(it.cutout || /faucet|^tap-/.test(f.kind))) continue;
+    const under = d.furniture.find((u) => u !== f && u.levelId === f.levelId && (furn(u.kind).mount ?? 'floor') !== 'surface' && pointInPoly(f.p, furnitureOutline(u)) && Math.abs(furnitureTop(u) - f.elev) < 1);
+    if (!under) continue;
+    const top = Math.round(surfaceTop(under, f.p));
+    if (top < f.elev - 300) { f.elev = top; n++; }
+  }
+  return n;
 }

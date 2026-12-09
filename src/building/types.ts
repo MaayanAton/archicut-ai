@@ -343,6 +343,8 @@ export interface Furniture extends ElExtra {
   color3?: string;
   mats?: (string | null)[];
   light?: LightState;
+  /** 5.0: options of the library item (curtain folds and sheerness, sink bowls, tap style...). */
+  opt?: Record<string, number | string>;
 }
 
 export interface Column extends ElExtra {
