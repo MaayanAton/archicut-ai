@@ -18,6 +18,8 @@ import type { BuildingData } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
 import { hintBelow, type SetB } from './PlanEditor';
+import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
+import { wallLength } from '../../building/openings';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -34,6 +36,8 @@ interface St {
   /** 4.0: lights of the light fittings (night mode). */
   lamps: THREE.Object3D[];
   selBox: THREE.Box3Helper | null;
+  /** 5.0: highlight of the chosen wall surfaces. */
+  surfMarks: THREE.Group | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
   updateWalk?: () => void;
@@ -76,6 +80,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   dataRef.current = d;
   const levelRef = useRef(levelId);
   levelRef.current = levelId;
+  const modelRef = useRef(model);
+  modelRef.current = model;
   const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0 });
 
   const level = levelOf(d, levelId);
@@ -107,7 +113,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group();
     scene.add(content);
-    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
+    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, surfMarks: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
     let frame = 0;
     // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
     // tap flicker and vanish into the worktop when seen from a few metres away).
@@ -200,8 +206,13 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           if (i >= 0) id = down.ids[(i + 1) % down.ids.length];
         } else if (!ev.shiftKey && down.ids.length > 1) hintBelow(dataRef.current, down.ids);
         lastClick = { x: ev.clientX, y: ev.clientY };
-        if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
-        else ui.select(id ? [id] : []);
+        // 5.0: a wall is chosen with the surface that was clicked (its side from the face hit, the room there).
+        const hit = id ? down.hits[down.ids.indexOf(id)] : undefined;
+        const wl = id ? dataRef.current.walls.find((x) => x.id === id) : undefined;
+        const sref = wl && hit ? surfaceFromHit(modelRef.current, wl, hit) : null;
+        if (ev.shiftKey && id && sref) { const surf = toggleSurf(ui.surf, sref); ui.select([...new Set([...ui.sel.filter((x) => !dataRef.current.walls.some((w) => w.id === x) || surf.some((r) => r.wallId === x)), ...surf.map((r) => r.wallId)])], surf); }
+        else if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
+        else ui.select(id ? [id] : [], sref ? [sref] : []);
       }
       down = null;
     };
@@ -381,6 +392,18 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.render();
   }, [sel, model, optsKey]);
 
+  // 5.0: the chosen wall surfaces, clearly marked: a light orange layer on the face with a bold outline.
+  const surf = useBldUi((s) => s.surf);
+  useEffect(() => {
+    const s = st.current;
+    if (!s) return;
+    if (s.surfMarks) { s.scene.remove(s.surfMarks); s.surfMarks.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); s.surfMarks = null; }
+    if (s.selBox) s.selBox.visible = !surf.length;
+    const g = surfaceMarks(d, model, surf);
+    if (g) { s.surfMarks = g; s.scene.add(g); }
+    s.render();
+  }, [surf, sel, model, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const applyPreset = (v: ViewPreset, which = proj) => {
     const s = st.current;
     if (!s) return;
@@ -485,4 +508,47 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       </div>
     </div>
   );
+}
+
+/** 5.0: the surface of a wall that a 3D hit is on: the side its face looks to, the room at that point along it. */
+function surfaceFromHit(m: BuildingModel, w: BuildingData['walls'][number], hit: THREE.Intersection): SurfRef | null {
+  const L = wallLength(w);
+  if (L < 1) return null;
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;
+  const p = hit.point, fn = hit.face?.normal;
+  const along = (p.x - w.a.x) * ux + (p.y - w.a.y) * uy;
+  const across = (p.x - w.a.x) * nx + (p.y - w.a.y) * ny;
+  const dn = fn ? fn.x * nx + fn.y * ny : 0;
+  const side: 'L' | 'R' = dn > 0.5 ? 'L' : dn < -0.5 ? 'R' : across >= 0 ? 'L' : 'R';
+  const sf = surfaceAt(m, w, side, along);
+  return sf ? { wallId: w.id, side, room: sf.room } : null;
+}
+
+/** Marks of the chosen surfaces: a translucent layer just off each face part, with its outline. */
+function surfaceMarks(d: BuildingData, m: BuildingModel, refs: SurfRef[]): THREE.Group | null {
+  if (!refs.length) return null;
+  const g = new THREE.Group();
+  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const edge = new THREE.LineBasicMaterial({ color: 0xe8590c });
+  for (const r of refs) {
+    const w = d.walls.find((x) => x.id === r.wallId);
+    const wm = m.levels.flatMap((l) => l.walls).find((x) => x.w.id === r.wallId);
+    if (!w || !wm) continue;
+    const sf = findSurface(m, w, r);
+    if (!sf) continue;
+    const z0 = levelOf(d, w.levelId).elevation, z1 = z0 + wm.height;
+    const L = wallLength(w);
+    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+    const off = (r.side === 'L' ? 1 : -1) * (w.thickness / 2 + 12);
+    const nx = -uy * off, ny = ux * off;
+    for (const [s0, s1] of sf.parts) {
+      const P = (s: number, z: number) => new THREE.Vector3(w.a.x + ux * s + nx, w.a.y + uy * s + ny, z);
+      const a = P(s0, z0), b = P(s1, z0), c = P(s1, z1), e = P(s0, z1);
+      const geo = new THREE.BufferGeometry().setFromPoints([a, b, c, a, c, e]);
+      g.add(new THREE.Mesh(geo, fill));
+      g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([a, b, c, e]), edge));
+    }
+  }
+  g.renderOrder = 3;
+  return g;
 }

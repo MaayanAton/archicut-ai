@@ -4,7 +4,8 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
-import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall } from './types';
+import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall, WallZone } from './types';
+import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
 import { faceFrame, faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
@@ -32,7 +33,7 @@ export interface BSolid { id: string; type: SolidType; levelId: string; phase: P
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
 
-export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[] }
+export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[]; /** 5.0: zones as drawn (room zones at their room's current extents). */ zones: WallZone[] }
 
 export interface RoomModel { room: Room; net: Vec2[] | null; area: number; perimeter: number; center: Vec2 }
 
@@ -421,6 +422,8 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     const outlines = wallOutlines(wallsAll);
     // Room faces always use the solid state (existing building or proposal).
     const faces = graphFaces(wallGraph(wallsSolid));
+    // 5.0: room outlines first: room zones of the walls follow them.
+    const nets = new Map(d.rooms.filter((r) => r.levelId === L).map((r) => [r.id, roomNet(r, faces)]));
     const wms: WallModel[] = [];
     for (const w of wallsAll) {
       if (!shownEl(d, w)) continue;
@@ -437,7 +440,8 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       let s = null as number | null;
       for (const om of oms) { const p = clipRange(outline, w, s, om.s0); if (p.length) pieces.push(p); s = om.s1; }
       { const p = clipRange(outline, w, s, null); if (p.length) pieces.push(p); }
-      wms.push({ w, outline, pieces, height: h, length, openings: oms });
+      const zonesNow = effectiveZones(w, nets, outline);
+      wms.push({ w, outline, pieces, height: h, length, openings: oms, zones: zonesNow });
       // Solids: full-height pieces between openings, parts below and above each opening.
       if (solidShow(w.phase)) {
         const solidOps = oms.filter((om) => solidShow(om.o.phase));
@@ -456,7 +460,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
           prims.push({ t: 'prism', poly, z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: w.core, role: 'wall', side, ...(sideTex ? { sideTex } : {}) });
         }
         // 4.0: partial finishes (zones): thin layers on the face, cut around the openings like the wall itself.
-        const zones = w.zones ?? [];
+        const zones = zonesNow;
         zones.forEach((zn, zi) => {
           const face = faceRange(outline, w, zn.side);
           const k = zones.filter((q, j) => j < zi && q.side === zn.side).length;
@@ -476,7 +480,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     // Rooms
     const rms: RoomModel[] = [];
     for (const room of d.rooms.filter((r) => r.levelId === L && roomInState(r, state, ren) && shownEl(d, r))) {
-      const net = roomNet(room, faces);
+      const net = nets.has(room.id) ? nets.get(room.id)! : roomNet(room, faces);
       if (!net) { warnings.push({ id: room.id, msg: `החדר "${room.name}" אינו סגור בקירות. סגרי את הקירות סביבו או שרטטי את גבולו ידנית.` }); rms.push({ room, net: null, area: 0, perimeter: 0, center: room.seed }); continue; }
       const area = polyArea(net);
       const center = labelPoint(net);

@@ -9,11 +9,14 @@ export type MatUse = 'floor' | 'wall' | 'ceiling' | 'object' | 'outdoor';
 
 export type MatCat =
   | 'paint' | 'wood' | 'tile' | 'stone' | 'floor' | 'wallpaper' | 'cladding' | 'ceiling'
-  | 'fabric' | 'metal' | 'glass' | 'counter' | 'outdoor' | 'plant' | 'water';
+  | 'fabric' | 'metal' | 'glass' | 'counter' | 'outdoor' | 'plant' | 'water'
+  /** 5.0 */
+  | 'furnwood' | 'slab' | 'curtain';
 
 export const MAT_CATS: { id: MatCat; label: string }[] = [
   { id: 'paint', label: 'צבע וטיח' },
-  { id: 'wood', label: 'פרקט ועץ' },
+  { id: 'wood', label: 'פרקט ועץ לריצוף' },
+  { id: 'furnwood', label: 'עץ לריהוט' },
   { id: 'tile', label: 'קרמיקה וגרניט פורצלן' },
   { id: 'stone', label: 'שיש ואבן' },
   { id: 'floor', label: 'רצפות נוספות' },
@@ -24,6 +27,8 @@ export const MAT_CATS: { id: MatCat; label: string }[] = [
   { id: 'metal', label: 'מתכות' },
   { id: 'glass', label: 'זכוכית' },
   { id: 'counter', label: 'משטחים וחזיתות' },
+  { id: 'slab', label: 'שיש ומשטחי עבודה' },
+  { id: 'curtain', label: 'בדי וילון' },
   { id: 'outdoor', label: 'משטחי חוץ' },
   { id: 'plant', label: 'צמחייה וקרקע' },
   { id: 'water', label: 'מים' },

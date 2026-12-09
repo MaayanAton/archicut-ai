@@ -20,6 +20,7 @@ import { levelOf, sortedLevels, type BuildingModel } from '../../building/model'
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { SurfacePanel } from './Surfaces5';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
@@ -439,6 +440,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
   const d = project.data;
   const sel = useBldUi((s) => s.sel);
   const adv = useBldUi((s) => s.advanced);
+  const surfN = useBldUi((s) => s.surf.length);
   const els = sel.map((id) => findEl(d, id)).filter((x): x is NonNullable<typeof x> => !!x);
   if (!els.length) return null;
   const pid = project.id;
@@ -456,6 +458,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
     return (
       <div className="panel-section">
         <h3>{els.length} אלמנטים נבחרו</h3>
+        {surfN > 0 && els.every((e) => e.type === 'wall') && <SurfacePanel w={els[0].el as Wall} project={project} model={model} setData={setData} adv={adv} />}
         <ElCommon ids={sel} project={project} setData={setData} />
         <MultiColor els={els.map((e) => e.el as { id: string; color?: string })} setData={setData} projectId={project.id} />
         {d.renovation && <PhaseSelect value={'existing'} onChange={(p) => setData((dd) => setPhase(dd, sel, p))} />}

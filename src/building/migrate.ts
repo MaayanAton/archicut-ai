@@ -3,7 +3,7 @@
 
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
-import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo } from './types';
+import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 
 export const emptyBInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
@@ -85,7 +85,12 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     w.right = cleanFinish(w.right, paint());
     if ('zones' in w) {
       const zs = Array.isArray(w.zones) ? w.zones.filter((z) => isObj(z) && isStr(z.id) && (z.side === 'L' || z.side === 'R') && isNum(z.z0) && isObj(z.finish)) : [];
-      if (zs.length) w.zones = zs.map((z) => ({ ...z, s0: isNum(z.s0) ? z.s0 : null, s1: isNum(z.s1) ? z.s1 : null, z1: isNum(z.z1) ? z.z1 : null, finish: cleanFinish(z.finish, paint()) }));
+      if (zs.length) w.zones = zs.map((z) => {
+        const out: Record<string, unknown> = { ...z, s0: isNum(z.s0) ? z.s0 : null, s1: isNum(z.s1) ? z.s1 : null, z1: isNum(z.z1) ? z.z1 : null, finish: cleanFinish(z.finish, paint()) };
+        // 5.0 room zones: a room id and the flag, or neither.
+        if (!(isStr(z.room) && z.seg === true)) { delete out.room; delete out.seg; }
+        return out as unknown as WallZone;
+      });
       else delete w.zones;
     }
     return w;

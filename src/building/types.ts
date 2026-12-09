@@ -107,6 +107,9 @@ export interface WallZone {
   z1: number | null;
   finish: Finish;
   name?: string;
+  /** 5.0: the zone is a room's part of a shared wall side: its extents follow the room (see surfaces.ts). */
+  room?: string;
+  seg?: true;
 }
 
 export type WallKind = 'exterior' | 'interior' | 'partition';

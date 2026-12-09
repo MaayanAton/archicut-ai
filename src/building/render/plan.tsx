@@ -260,7 +260,7 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
       const fin = side === 'L' ? w.left : w.right;
       const fr = faceRange(wm.outline, w, side);
       if (isRich(fin)) line(side, fr[0], fr[1], tone(fin.color, false, 0.1), `wfl${w.id}${side}`, 0.35);
-      for (const zn of (w.zones ?? []).filter((q) => q.side === side && q.z0 <= 1200 && (q.z1 ?? 1e9) >= 1200)) {
+      for (const zn of (wm.zones ?? w.zones ?? []).filter((q) => q.side === side && q.z0 <= 1200 && (q.z1 ?? 1e9) >= 1200)) {
         line(side, Math.max(fr[0], zn.s0 ?? -1e9), Math.min(fr[1], zn.s1 ?? 1e9), tone(zn.finish.color, false, 0), `wz${zn.id}`, 0.55);
       }
     }

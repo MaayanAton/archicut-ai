@@ -22,8 +22,12 @@ import { faceArea, faceGeom, zoneArea } from './faceGeom';
 import { findEl } from '../../building/edit';
 import type { SetB } from './PlanEditor';
 import { useBldUi } from './bldUi';
+import { SurfacePanel } from './Surfaces5';
 
 type BProject = Extract<Project, { type: 'building' }>;
+
+/** 5.0: the detailed face designer (zones, bands, moving patterns) opens on request and stays open for the session. */
+const useAdvFaces = create<{ open: boolean }>(() => ({ open: false }));
 
 /** The copied wall design (in memory for this session). */
 const useWallClip = create<{ style: WallStyle | null; len: number; inner: 'L' | 'R' | null }>(() => ({ style: null, len: 0, inner: null }));
@@ -55,7 +59,9 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
   const updW = (fn: (x: Wall) => Wall, record = true) => setData((dd) => ({ ...dd, walls: dd.walls.map((x) => (x.id === w.id ? fn(x) : x)) }), record);
   const setFace = (side: 'L' | 'R', f: FinishLike, record = true) => updW((x) => ({ ...x, [side === 'L' ? 'left' : 'right']: f as Finish }), record);
   const zones = w.zones ?? [];
-  const setZones = (zs: WallZone[], record = true) => updW((x) => ({ ...x, zones: zs.length ? zs : undefined }), record);
+  const wmZones = model.levels.flatMap((l) => l.walls).find((x) => x.w.id === w.id)?.zones;
+  // Editing a room zone's extents by hand makes it an ordinary zone (it no longer follows the room).
+  const setZones = (zs: WallZone[], record = true) => updW((x) => ({ ...x, zones: zs.length ? zs.map((z) => { const old = zones.find((o) => o.id === z.id); if (z.seg && old && (old.s0 !== z.s0 || old.s1 !== z.s1)) { const { seg: _s, room: _r, ...rest } = z; return rest; } return z; }) : undefined }), record);
   const addZone = (side: 'L' | 'R', pid: string) => {
     const p = ZONE_PRESETS.find((z) => z.id === pid)!;
     const base = pid === 'dado' || pid === 'wet' ? richFinish('tile-metro') : pid === 'band' ? richFinish('wood-slats') : pid === 'upper' ? richFinish('wp-stripes-v') : richFinish('brick-exposed');
@@ -65,6 +71,7 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
     const fin = side === 'L' ? w.left : w.right;
     const room = faceRoomName(model, w, side);
     const zs = zones.filter((z) => z.side === side);
+    const zsShown = (wmZones ?? zones).filter((z) => z.side === side);
     const fg = fgs[side];
     const other = side === 'L' ? 'R' : 'L';
     const rooms = faceRooms(model, w, side);
@@ -73,7 +80,7 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
     return (
       <div className="face-box" key={side} data-testid={`face-${side}`}>
         <h4>{side === 'L' ? 'פן שמאל' : 'פן ימין'} · {room ? `פונה אל: ${room}` : 'פונה החוצה / ללא חדר'}</h4>
-        <FacePreview fg={fg} base={fin} zones={zs} images={d.images} preview={shown} testId={`wall-face-preview-${side}`} />
+        <FacePreview fg={fg} base={fin} zones={zsShown} images={d.images} preview={shown} testId={`wall-face-preview-${side}`} />
         <MaterialPicker label="גימור כל הפן" value={fin} use="wall" projectId={project.id} adv={adv} open={faceOpen === side} onChange={(f, r) => setFace(side, f, r)} onImage={addImage(setData)} testId={`picker-face-${side}`} onPreview={preview(null)} area={faceArea(fg)} />
         <button type="button" className="btn sm ghost" onClick={() => { setFace(other, structuredClone(fin)); toast(`אותו גימור הוחל גם על ${other === 'L' ? 'פן שמאל' : 'פן ימין'}. אפשר לבטל עם "בטל".`); }}>החלה גם על {other === 'L' ? 'פן שמאל' : 'פן ימין'}</button>
         {rooms.length > 1 && (
@@ -109,16 +116,24 @@ export function WallDesign({ w, project, model, setData, adv }: { w: Wall; proje
       </div>
     );
   };
+  const advOpen = useAdvFaces((s) => s.open);
   return (
     <div className="panel-section" style={{ padding: 0, border: 0 }}>
-      <h3 style={{ marginTop: 6 }}>עיצוב הקיר (4.0)</h3>
-      <span className="small muted">לכל פן חומר משלו. חומרים אינם משנים את מידות הקיר, השטחים או הפתחים; טפט וחיפוי אינם נכנסים לתוך פתחים.</span>
-      <div className="row" style={{ gap: 4 }}>
-        <button type="button" className="btn sm ghost" onClick={() => setFaceOpen(faceOpen === 'L' ? null : 'L')}>חומר לפן שמאל</button>
-        <button type="button" className="btn sm ghost" onClick={() => setFaceOpen(faceOpen === 'R' ? null : 'R')}>חומר לפן ימין</button>
-      </div>
-      {face('L')}
-      {face('R')}
+      <SurfacePanel w={w} project={project} model={model} setData={setData} adv={adv} />
+      <details className="adv-box" open={advOpen} data-testid="adv-faces" onToggle={(e) => useAdvFaces.setState({ open: (e.target as HTMLDetailsElement).open })}>
+        <summary>עיצוב מתקדם של הפנים: אזורים, פסים, חיפוי חלקי והזזת דוגמה</summary>
+        {advOpen && (
+          <>
+            <span className="small muted">לכל פן חומר משלו. חומרים אינם משנים את מידות הקיר, השטחים או הפתחים; טפט וחיפוי אינם נכנסים לתוך פתחים.</span>
+            <div className="row" style={{ gap: 4 }}>
+              <button type="button" className="btn sm ghost" onClick={() => setFaceOpen(faceOpen === 'L' ? null : 'L')}>חומר לפן שמאל</button>
+              <button type="button" className="btn sm ghost" onClick={() => setFaceOpen(faceOpen === 'R' ? null : 'R')}>חומר לפן ימין</button>
+            </div>
+            {face('L')}
+            {face('R')}
+          </>
+        )}
+      </details>
       <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
         <button type="button" className="btn sm" onClick={() => { useWallClip.setState({ style: wallStyle(w), len: L, inner: innerSide(model, w) }); toast('עיצוב הקיר הועתק. בחרי קיר אחר ולחצי "הדבקת עיצוב".'); }}>העתקת עיצוב הקיר</button>
         <button type="button" className="btn sm" disabled={!clip.style} onClick={() => {

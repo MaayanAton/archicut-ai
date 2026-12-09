@@ -15,6 +15,7 @@ import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { renderBuildingPlan, levelBox, furnitureSymbol, SEL } from '../../building/render/plan';
 import { findEl, hitTestAll, moveWallEnd, nearestWall, placeOpening, snapPoint, translateIds, type SnapKind } from '../../building/edit';
+import { findSurface, surfaceFromPoint, toggleSurf } from '../../building/surfaces';
 import { faceAt } from '../../building/geom';
 import { newBeam, newColumn, newFloorZone, newFurniture, newOpening, newRoof, newRoom, newSlab, newStair, newWall, presetOpening, richFloor } from '../../building/factories';
 import { openingDef, openingPreset, fitOpening, wallLength } from '../../building/openings';
@@ -157,9 +158,16 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
         const id = cur ?? hits[0];
         if (cur && again && hits.length > 1) cycle.current = hits;
         else if (!cur && hits.length > 1) hintBelow(d, hits);
-        if (e.shiftKey) { ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]); return true; }
+        // 5.0: a wall is chosen with the surface on the clicked side (and the room there): no left / right guessing.
+        const hitWall = d.walls.find((x) => x.id === id);
+        const sref = hitWall ? surfaceFromPoint(model, hitWall, w) : null;
+        if (e.shiftKey) {
+          if (sref) { const surf = toggleSurf(ui.surf, sref); const sel = [...new Set([...ui.sel.filter((x) => x !== id || surf.some((r) => r.wallId === id)), ...surf.map((r) => r.wallId)])]; ui.select(sel, surf); return true; }
+          ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]); return true;
+        }
         const ids = ui.sel.includes(id) ? ui.sel : [id];
-        if (!ui.sel.includes(id)) ui.select([id]);
+        if (!ui.sel.includes(id)) ui.select([id], sref ? [sref] : []);
+        else if (sref && ids.length === 1) ui.select(ids, [sref]);
         const f = findEl(d, id);
         if (f?.type === 'opening' && ids.length === 1) {
           const o = d.openings.find((x) => x.id === id)!;
@@ -319,6 +327,21 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
     }
     if (d.grid.show && d.grid.size * ctx.k >= 6) nodes.push(<g key="grid">{renderGrid(d.grid.size, ctx, vb)}</g>);
     nodes.push(<g key="plan">{renderBuildingPlan(d, model, levelId, ctx, { selected: selSet, furniture: true, ghost, sections: d.sections, dims: false, warn: warnSet })}</g>);
+    // 5.0: chosen wall surfaces: a bold line along the face, only over the part of the side being designed.
+    for (const r of ui.surf) {
+      const wl = d.walls.find((x) => x.id === r.wallId);
+      if (!wl || wl.levelId !== levelId) continue;
+      const sf = findSurface(model, wl, r);
+      if (!sf) continue;
+      const L = wallLength(wl);
+      if (L < 1) continue;
+      const u = v2((wl.b.x - wl.a.x) / L, (wl.b.y - wl.a.y) / L), n = v2(-u.y, u.x);
+      const off = (r.side === 'L' ? 1 : -1) * (wl.thickness / 2 + 3 / ctx.k);
+      sf.parts.forEach(([s0, s1], i) => {
+        const a = ctx.T(add(wl.a, add(mul(u, s0), mul(n, off)))), b = ctx.T(add(wl.a, add(mul(u, s1), mul(n, off))));
+        nodes.push(<line key={`surf${r.wallId}${r.side}${r.room}${i}`} data-testid="surf-mark" x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={SEL} strokeWidth={6} strokeLinecap="round" strokeOpacity={0.85} />);
+      });
+    }
     // Handles: ends of the selected wall, and its length.
     if (ui.sel.length === 1) {
       const wl = d.walls.find((x) => x.id === ui.sel[0]);

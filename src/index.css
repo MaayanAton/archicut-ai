@@ -420,3 +420,12 @@ details.adv-box[open] > summary { margin-bottom: 6px; }
 .swatch-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch-card { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: var(--surface); cursor: pointer; font-size: 11px; font-family: inherit; color: var(--ink-2); min-width: 58px; }
 .swatch-card.on { border-color: var(--accent); background: var(--accent-2); color: var(--accent); font-weight: 600; }
+
+/* 5.0: wall surfaces */
+.surf-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin: 6px 0 10px; border: 1.5px solid var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.surf-panel h3 { margin: 0; }
+.surf-list { display: flex; flex-direction: column; gap: 4px; }
+.surf-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 1px solid var(--line, #d9d6cf); border-radius: 10px; background: var(--card, #fff); font: inherit; text-align: start; cursor: pointer; }
+.surf-row span:nth-child(2) { flex: 1; }
+.surf-row.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
