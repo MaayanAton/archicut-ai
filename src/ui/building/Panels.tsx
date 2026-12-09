@@ -14,13 +14,14 @@ import { ImageEditDialog } from '../drawing/ImageEditDialog';
 import { MField } from '../site/fields';
 import {
   LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, STAIR_SHAPE_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
-  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Room, type Wall,
+  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
 import { SurfacePanel } from './Surfaces5';
+import { RoofProps5 } from './Roofs5';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
@@ -476,6 +477,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'room': return <RoomProps r={el as Room} project={project} model={model} setData={setData} adv={adv} />;
       case 'furniture': return <FurnProps f={el as Furniture} project={project} setData={setData} adv={adv} />;
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
+      case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
       default: return <OtherProps id={el.id} type={type} project={project} setData={setData} />;
     }
   })();

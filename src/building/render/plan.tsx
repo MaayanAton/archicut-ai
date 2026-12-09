@@ -277,7 +277,8 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
   if (o.roofs !== false) for (const r of lm.roofs) {
     if (!r.g.outline.length) continue;
     nodes.push(<path key={`ro${r.id}`} data-el={r.id} d={d(r.g.outline, ctx)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
-    if (r.g.ridge) nodes.push(<path key={`rr${r.id}`} d={d(r.g.ridge, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
+    if (r.g.lines?.length) r.g.lines.forEach((l, i) => nodes.push(<path key={`rl${r.id}-${i}`} d={d(l, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />));
+    else if (r.g.ridge) nodes.push(<path key={`rr${r.id}`} d={d(r.g.ridge, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
   }
 
   // Room names and areas.

@@ -3,6 +3,8 @@
 
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
+
+const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
 import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 
@@ -123,7 +125,16 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     }),
     slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['slabs'][number]),
     stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => ({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) }) as BuildingData['stairs'][number]),
-    roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['roofs'][number]),
+    roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => {
+      const r = { shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['roofs'][number];
+      // 5.0 roof fields: kept only when valid.
+      if ('form' in r && !ROOF_FORM_IDS.has(r.form as string)) delete r.form;
+      for (const k of ['rise', 'radius'] as const) if (k in r && r[k] !== null && !isNum(r[k])) delete r[k];
+      if ('peaks' in r && !isNum(r.peaks)) delete r.peaks;
+      if ('corners' in r && !(Array.isArray(r.corners) && r.corners.length === 4 && r.corners.every(isNum))) delete r.corners;
+      if ('finish' in r) { if (isObj(r.finish)) r.finish = cleanFinish(r.finish, { material: 'concrete', color: r.color }); else delete r.finish; }
+      return r;
+    }),
     furniture: keep(raw.furniture, (x) => onLevel(x) && isVec(x.p) && typeof x.kind === 'string', (x) => {
       const f = clean4({ name: '', rot: 0, w: 500, d: 500, h: 500, elev: 0, color: '#999999', color2: '#777777', material: 'paint', ...(x as object), phase: phase(x.phase) }) as BuildingData['furniture'][number];
       if ('mats' in f && !(Array.isArray(f.mats) && f.mats.every((m) => m === null || isStr(m)))) delete f.mats;

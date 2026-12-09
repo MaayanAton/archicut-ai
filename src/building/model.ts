@@ -538,7 +538,9 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       const g = roofGeom(r, z);
       rfs.push({ id: r.id, g });
       if (!solidShow(r.phase)) continue;
-      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => ({ t: 'prism' as const, poly: p.poly, z0: p.z0, z1: p.z1, color: p.part === 'gable' ? '#e9e4da' : r.color, role: (p.part === 'gable' ? 'wall' : 'roof') as BRole })) });
+      // 5.0: a roof may have a material (its covering); gables and parapets keep their plain colour.
+      const rtex = !!r.finish;
+      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => ({ t: 'prism' as const, poly: p.poly, z0: p.z0, z1: p.z1, color: p.part === 'gable' ? '#e9e4da' : r.color, role: (p.part === 'gable' ? 'wall' : 'roof') as BRole, ...(rtex && p.part === 'roof' ? { tex: { ...r.finish!, v: 4 as const } } : {}) })) });
     }
 
     const furnShown = d.furniture.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x));

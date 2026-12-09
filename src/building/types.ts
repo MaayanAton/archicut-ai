@@ -314,7 +314,21 @@ export interface Roof extends ElExtra {
   color: string;
   material: string;
   phase: Phase;
+  /** 5.0: the roof's form (shape keeps the nearest 3.0 / 4.0 shape for older versions of the app). */
+  form?: RoofForm;
+  /** 5.0: height of the ridge / apex above the eaves at the wall line, mm (null or absent = from the slope). */
+  rise?: number | null;
+  /** 5.0: radius of a vault or a dome, mm (absent = semicircle / the largest that fits). */
+  radius?: number | null;
+  /** 5.0: number of peaks of a multi-peak roof. */
+  peaks?: number;
+  /** 5.0: heights of the corners of a variable roof above the eaves (along the outline from its first point), mm. */
+  corners?: number[];
+  /** 5.0: the roof's material (absent = plain colour, as before). */
+  finish?: Finish;
 }
+
+export type RoofForm = 'flat' | 'shed' | 'gable' | 'hip' | 'pyramid' | 'spire' | 'cone' | 'dome' | 'vault' | 'multi' | 'butterfly' | 'free';
 
 /** 4.0: state of a light fitting. */
 export interface LightState {
