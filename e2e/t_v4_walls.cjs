@@ -7,6 +7,8 @@
 const fs = require('fs');
 const { check, start, done, BASE } = require('./lib.cjs');
 const { clickWorld, setField, fieldValue, canvasInk } = require('./site_lib.cjs');
+// 5.0: the 4.0 face designer is in a section that opens on request (a click on a wall surface comes first).
+const openAdv = async (page) => { const a = page.getByTestId('adv-faces'); if (await a.count() && await a.getAttribute('open') === null) { await a.locator('summary').click(); await page.waitForTimeout(250); } };
 
 const P = 'bld-plan';
 const tool = (page, name) => page.locator('.toolbar').getByRole('button', { name, exact: true }).click();
@@ -19,6 +21,8 @@ const PIX = (c) => { const o = document.createElement('canvas'); o.width = c.wid
 const canvasHash = (loc) => loc.evaluate((c, src) => { const d = new Function('return ' + src)()(c); let h = 7; for (let i = 0; i < d.length; i += 8) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0; return h; }, PIX.toString());
 /** Number of canvas pixels of one colour (± tol). */
 const countColor = (loc, rgb, tol = 4) => loc.evaluate((c, [r, g, b, t, src]) => { const d = new Function('return ' + src)()(c); let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) <= t && Math.abs(d[i + 1] - g) <= t && Math.abs(d[i + 2] - b) <= t) n++; return n; }, [...rgb, tol, PIX.toString()]);
+// 5.0: the aside also lists the materials of the open surface picker, so a check looks at what the faces have.
+const facesText = async (page) => (await page.locator('[data-testid="face-L"] .mat-current, [data-testid="face-R"] .mat-current, [data-testid^="face-"] .mat-current').allInnerTexts()).join(' ');
 const current = async (scope) => (await scope.locator('.mat-current').first().innerText()).replace(/\s+/g, ' ');
 async function openPicker(scope) { const b = scope.getByRole('button', { name: 'בחירת חומר' }); if (await b.count()) await b.first().click(); }
 async function pickMaterial(scope, query, label) {
@@ -68,6 +72,7 @@ async function pickMaterial(scope, query, label) {
   // ---- the face preview ----
   await clickWorld(page, 2500, 125, P);
   await page.waitForTimeout(300);
+  await openAdv(page);
   const inner = page.locator('[data-testid^="face-"]', { hasText: 'פונה אל:' }).first();
   const outer = page.locator('[data-testid^="face-"]', { hasText: 'פונה החוצה' }).first();
   check(await inner.count() === 1 && await outer.count() === 1, 'the south wall shows its inner and outer faces');
@@ -213,7 +218,7 @@ async function pickMaterial(scope, query, label) {
   await page.getByRole('dialog').getByRole('button', { name: 'ביטול' }).click();
   await clickWorld(page, 5000, 4000, P);
   await page.waitForTimeout(300);
-  check(!/טפט פרחוני/.test(await aside(page).innerText()), 'cancelling the confirmation changes nothing');
+  check(!/טפט פרחוני/.test(await facesText(page)) && (await facesText(page)).length > 0, 'cancelling the confirmation changes nothing');
   await esc(page);
   check(/טפט פרחוני/.test(await current(house)), 'the chosen material is still there after selecting a wall and coming back');
   await house.getByRole('button', { name: 'החלה על קירות הבית…' }).click();
@@ -227,7 +232,7 @@ async function pickMaterial(scope, query, label) {
   await esc(page);
   await clickWorld(page, 125, 4000, P);
   await page.waitForTimeout(300);
-  check(!/טפט פרחוני/.test(await aside(page).innerText()), 'the locked wall was left as it was');
+  check(!/טפט פרחוני/.test(await facesText(page)) && (await facesText(page)).length > 0, 'the locked wall was left as it was');
   await esc(page);
   await clickWorld(page, 2500, 7875, P);
   await page.waitForTimeout(300);
@@ -241,7 +246,7 @@ async function pickMaterial(scope, query, label) {
   await page.waitForTimeout(300);
   await clickWorld(page, 5000, 4000, P);
   await page.waitForTimeout(300);
-  check(!/טפט פרחוני/.test(await aside(page).innerText()), 'one undo takes the whole-house design back');
+  check(!/טפט פרחוני/.test(await facesText(page)) && (await facesText(page)).length > 0, 'one undo takes the whole-house design back');
   await esc(page);
 
   // ---- 3D, refresh ----
@@ -260,6 +265,7 @@ async function pickMaterial(scope, query, label) {
   await page.waitForTimeout(300);
   await clickWorld(page, 2500, 125, P);
   await page.waitForTimeout(300);
+  await openAdv(page);
   const after = page.locator('[data-testid^="face-"]', { hasText: 'פונה אל:' }).first();
   check(/טפט גאומטרי/.test(await current(after)) && await fieldValue(page, 'הזזת הדוגמה – אופקית', after.locator('.mat-picker').first()) === '0.1', 'after a refresh the south wall keeps its wallpaper and its shift');
 

@@ -14,12 +14,15 @@ import { ImageEditDialog } from '../drawing/ImageEditDialog';
 import { MField } from '../site/fields';
 import {
   LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, STAIR_SHAPE_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
-  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Room, type Wall,
+  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
-import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
+import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
-import { ElCommon, FurnDesign, RoomDesign, WallDesign } from './Design4';
+import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { SurfacePanel } from './Surfaces5';
+import { IsoLibraryPicture } from './Iso5';
+import { RoofProps5 } from './Roofs5';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
@@ -211,6 +214,8 @@ export function createRectHouse(d: BuildingData, levelId: string, v: { w: number
 
 const prevCache = new Map<string, ReactNode>();
 export function FurnPreview({ item }: { item: FurnItem }) {
+  // 5.0 items (taps, curtains) are shown as a small 3D picture: their top view would not tell them apart.
+  if (item.v5) return <IsoLibraryPicture item={item} />;
   let node = prevCache.get(item.kind);
   if (!node) {
     const f: Furniture = { id: 'p', levelId: 'p', kind: item.kind, name: '', p: v2(0, 0), rot: 0, w: item.w, d: item.d, h: item.h, elev: 0, color: item.color, color2: item.color2, material: item.material, phase: 'new' };
@@ -439,6 +444,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
   const d = project.data;
   const sel = useBldUi((s) => s.sel);
   const adv = useBldUi((s) => s.advanced);
+  const surfN = useBldUi((s) => s.surf.length);
   const els = sel.map((id) => findEl(d, id)).filter((x): x is NonNullable<typeof x> => !!x);
   if (!els.length) return null;
   const pid = project.id;
@@ -456,6 +462,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
     return (
       <div className="panel-section">
         <h3>{els.length} אלמנטים נבחרו</h3>
+        {surfN > 0 && els.every((e) => e.type === 'wall') && <SurfacePanel w={els[0].el as Wall} project={project} model={model} setData={setData} adv={adv} />}
         <ElCommon ids={sel} project={project} setData={setData} />
         <MultiColor els={els.map((e) => e.el as { id: string; color?: string })} setData={setData} projectId={project.id} />
         {d.renovation && <PhaseSelect value={'existing'} onChange={(p) => setData((dd) => setPhase(dd, sel, p))} />}
@@ -473,6 +480,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'room': return <RoomProps r={el as Room} project={project} model={model} setData={setData} adv={adv} />;
       case 'furniture': return <FurnProps f={el as Furniture} project={project} setData={setData} adv={adv} />;
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
+      case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
       default: return <OtherProps id={el.id} type={type} project={project} setData={setData} />;
     }
   })();
@@ -483,6 +491,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       <ElCommon ids={sel} project={project} setData={setData} />
       {(el as { locked?: boolean }).locked && <span className="small muted">האלמנט נעול: אי אפשר להזיז, לסובב או למחוק אותו עד ששוחררה הנעילה. אפשר לשנות מאפיינים.</span>}
       {body}
+      {(type === 'furniture' || type === 'column' || type === 'stair' || type === 'floorZone') && <FloorBelow d={d} model={model} el={el} type={type} />}
       {d.renovation && phaseOf && <PhaseSelect value={phaseOf} onChange={(p) => setData((dd) => setPhase(dd, sel, p))} />}
       {actions}
       <button className="btn sm ghost" onClick={() => useBldUi.getState().select([])}>סיום עריכה</button>
@@ -490,6 +499,30 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
     </div>
   );
 }
+
+/** 5.0: selects the room (or floor zone) under an item, to change the flooring there. */
+function FloorBelow({ d, model, el, type }: { d: BuildingData; model: BuildingModel; el: { id: string }; type: ElType }) {
+  const at = type === 'floorZone' ? null : (el as unknown as { p?: { x: number; y: number }; levelId: string });
+  let target: string | null = null;
+  if (type === 'floorZone') {
+    const z = (d.floorZones ?? []).find((x) => x.id === el.id);
+    const c = z && z.pts.length ? v2(z.pts.reduce((a, q) => a + q.x, 0) / z.pts.length, z.pts.reduce((a, q) => a + q.y, 0) / z.pts.length) : null;
+    const lm = z && model.levels.find((l) => l.level.id === z.levelId);
+    target = (c && lm?.rooms.find((r) => r.net && pointInPolyS(c, r.net))?.room.id) ?? null;
+  } else if (at?.p) target = floorAt(d, model, at.levelId, v2(at.p.x, at.p.y));
+  if (!target) return null;
+  const label = type === 'floorZone' ? 'בחירת החדר שמסביב (הריצוף של כל החדר)' : 'בחירת רצפת החדר שמתחת (לשינוי הריצוף)';
+  return <button type="button" className="btn sm ghost" data-testid="floor-below" onClick={() => useBldUi.getState().select([target!])}>{Icons.grid} {label}</button>;
+}
+
+const pointInPolyS = (p: { x: number; y: number }, poly: { x: number; y: number }[]) => {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+};
 
 function useUpd<T extends { id: string }>(setData: SetB, key: keyof BuildingData) {
   return (id: string, patch: Partial<T>, record = true) => setData((dd) => ({ ...dd, [key]: (dd[key] as unknown as T[]).map((x) => (x.id === id ? { ...x, ...patch } : x)) }), record);
@@ -618,6 +651,7 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
   return (
     <>
       <label className="field"><span>שם החדר</span><input className="input" value={r.name} onChange={(e) => upd(r.id, { name: e.target.value })} aria-label="שם החדר" /></label>
+      <RoomFloor r={r} project={project} setData={setData} adv={adv} />
       {rm?.net ? <Measures items={[['שטח נטו', fmtArea(rm.area)], ['היקף', fmtM(rm.perimeter)]]} /> : <div className="notice warn">{Icons.warn}<span>החדר אינו סגור בקירות, ולכן אין לו שטח. סגרי את הקירות סביבו.</span></div>}
       <span className="small muted">{AREA_EXPLAIN.net}</span>
       <span className="small muted">{r.mode === 'auto' ? 'החדר מזוהה אוטומטית מהקירות שסביבו ומתעדכן כשהם זזים.' : 'חדר בציור חופשי: גבולו נקבע לפי הנקודות שסומנו.'}</span>

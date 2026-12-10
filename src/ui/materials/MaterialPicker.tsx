@@ -4,7 +4,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { CATALOG, LAYOUT_LABELS, MAT_CATS, PALETTES, WP_STYLES, isHex, mat, searchMats, type MatCat, type MatDef, type MatUse, type WpStyle } from '../../materials/catalog';
+import { CATALOG, LAYOUT_LABELS, MAT_CATS, PALETTES, WP_STYLES, isHex, mat, searchMats, type MatDef, type MatUse, type WpStyle } from '../../materials/catalog';
 import { GLOSS, layoutsFor, resolveFinish, richFinish, type FinishLike } from '../../materials/finish';
 import { repeatMM, thumbUrl } from '../../materials/texture';
 import { centredShift } from '../../materials/preview';
@@ -52,7 +52,9 @@ export function makeFinish(kind: FinishKind, id: string, color?: string, angle =
 }
 
 const sizeOf = (f: FinishLike) => { const d = mat(f.material); return [f.tw ?? f.tileW ?? d.w, f.th ?? f.tileH ?? d.h]; };
-const withSize = (kind: FinishKind, f: FinishLike, w: number, h: number): FinishLike => (kind === 'floor' ? { ...f, tileW: w, tileH: h } : { ...f, tw: w, th: h });
+/** 5.0: a floor keeps its size only in tileW / tileH; a leftover tw / th (from a pasted wall style) would override it. */
+const floorSize = (f: FinishLike & { tileW?: number; tileH?: number }, w?: number, h?: number): FinishLike => { const { tw, th, ...rest } = f; return { ...rest, tileW: w ?? tw ?? f.tileW, tileH: h ?? th ?? f.tileH } as FinishLike; };
+const withSize = (kind: FinishKind, f: FinishLike, w: number, h: number): FinishLike => (kind === 'floor' ? floorSize(f, w, h) : { ...f, tw: w, th: h });
 
 export function FinishThumb({ f, size = 40, title }: { f: FinishLike; size?: number; title?: string }) {
   const url = useMemo(() => thumbUrl(resolveFinish(f).spec, 56), [f]);
@@ -84,11 +86,16 @@ interface Props {
   onPreview?: (f: FinishLike | null) => void;
   /** The wall face area this finish covers (face coordinates, mm): offers moving and centring the pattern. */
   area?: { x0: number; x1: number; z0: number; z1: number };
+  /** 5.0: simple categories shown instead of the catalogue's (e.g. paint, wallpaper, plaster... for a wall surface). */
+  quick?: QuickCat[];
 }
 
-export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId, onPreview, area }: Props) {
+/** 5.0: a simple category of the picker: a name and which materials it shows. */
+export interface QuickCat { id: string; label: string; test: (m: MatDef) => boolean }
+
+export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId, onPreview, area, quick }: Props) {
   const [open, setOpen] = useState(open0);
-  const [cat, setCat] = useState<'all' | 'fav' | 'recent' | MatCat>('all');
+  const [cat, setCat] = useState<string>('all');
   const [style, setStyle] = useState<'all' | WpStyle>('all');
   const [q, setQ] = useState('');
   /** Two-step mode: the material chosen but not applied yet. */
@@ -108,9 +115,11 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
     const base = q.trim() ? searchMats(q).filter(fits) : CATALOG.filter(fits);
     if (cat === 'fav') return prefs.fav.map((id) => CATALOG.find((m) => m.id === id)).filter((m): m is MatDef => !!m && fits(m));
     if (cat === 'recent') return prefs.recent.map((id) => CATALOG.find((m) => m.id === id)).filter((m): m is MatDef => !!m && fits(m));
+    const qc = quick?.find((c) => c.id === cat);
+    if (qc) return base.filter((m) => qc.test(m) && (qc.id !== 'wallpaper' || style === 'all' || m.style === style));
     if (cat === 'wallpaper') return base.filter((m) => m.cat === cat && (style === 'all' || m.style === style));
     return cat === 'all' ? base : base.filter((m) => m.cat === cat);
-  }, [q, fits, cat, style, prefs.fav, prefs.recent]);
+  }, [q, fits, cat, style, prefs.fav, prefs.recent, quick]);
   const styles = useMemo(() => WP_STYLES.filter((st) => CATALOG.some((m) => m.style === st.id && fits(m))), [fits]);
   const set = (patch: Partial<FinishLike>, record = true) => onChange({ ...(rich ? value : makeFinish(kind, value.material, value.color, value.angle ?? 0)), ...patch, v: 4 }, record);
   const finOf = (m: MatDef) => makeFinish(kind, m.id, undefined, value.angle ?? 0);
@@ -147,7 +156,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
       const dataUrl = c.toDataURL('image/jpeg', 0.85);
       const id = `img${Date.now().toString(36)}`;
       onImage?.({ id, name: file.name.slice(0, 60), dataUrl, w: c.width, h: c.height });
-      onChange({ ...makeFinish(kind, 'wp-plain', '#ffffff', 0), img: id, tw: 1000, th: Math.round((1000 * c.height) / c.width) });
+      onChange({ ...withSize(kind, { ...makeFinish(kind, 'wp-plain', '#ffffff', 0), img: id }, 1000, Math.round((1000 * c.height) / c.width)), v: 4 });
       toast('התמונה נשמרה בתוך הפרויקט בלבד (לא הועלתה לשום מקום).');
     } catch { toast('לא ניתן לקרוא את התמונה. נסי קובץ JPG או PNG.'); }
   };
@@ -167,8 +176,8 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
         <div className="mat-body">
           <input className="input" placeholder="חיפוש: פרקט אלון, שיש, טפט פרחוני…" value={q} onChange={(e) => setQ(e.target.value)} aria-label={`חיפוש חומר – ${label}`} />
           <div className="mat-cats" role="tablist" aria-label="קטגוריות חומרים">
-            {[{ id: 'all', label: 'הכול' }, { id: 'fav', label: '★ מועדפים' }, { id: 'recent', label: 'אחרונים' }, ...cats].map((c) => (
-              <button key={c.id} type="button" role="tab" aria-selected={cat === c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id as typeof cat)}>{c.label}</button>
+            {[{ id: 'all', label: 'הכול' }, { id: 'fav', label: '★ מועדפים' }, { id: 'recent', label: 'אחרונים' }, ...(quick ? quick.filter((c) => CATALOG.some((m) => fits(m) && c.test(m))) : cats)].map((c) => (
+              <button key={c.id} type="button" role="tab" aria-selected={cat === c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id)}>{c.label}</button>
             ))}
           </div>
           {cat === 'wallpaper' && styles.length > 1 && (
@@ -232,6 +241,11 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
             <MField label="כיוון / סיבוב" kind="deg" value={value.angle ?? 0} allowNegative onChange={(v) => set({ angle: v })} />
           </div>
         )}
+        {kind === 'floor' && textured && (
+          <label className="field"><span>כיוון ההנחה</span>
+            <Seg value={[0, 45, 90].includes(((value.angle ?? 0) % 180 + 180) % 180) ? ((value.angle ?? 0) % 180 + 180) % 180 : -1} options={[{ v: 0, label: 'לאורך' }, { v: 90, label: 'לרוחב' }, { v: 45, label: 'באלכסון' }]} onChange={(v) => set({ angle: v })} ariaLabel={`כיוון ההנחה – ${label}`} />
+          </label>
+        )}
         {(textured || r.img) && <Check checked={locked} onChange={setLock}>שמירת פרופורציות (בלי מתיחה של הדוגמה)</Check>}
         {area && (textured || r.img) && (
           <div className="mat-move" data-testid="pattern-move">
@@ -269,7 +283,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
         <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
           <button type="button" className="btn sm ghost" aria-pressed={prefs.fav.includes(def.id)} onClick={() => prefs.toggleFav(def.id)}>{prefs.fav.includes(def.id) ? '★ במועדפים' : '☆ למועדפים'}</button>
           <button type="button" className="btn sm ghost" onClick={() => { prefs.copy(value); toast('הסגנון הועתק. בחרי משטח אחר ולחצי "הדבקת סגנון".'); }}>העתקת סגנון</button>
-          <button type="button" className="btn sm ghost" disabled={!prefs.copied} onClick={() => { const c = prefs.copied; if (!c) return; onChange(kind === 'floor' ? { ...c, tileW: c.tileW ?? c.tw, tileH: c.tileH ?? c.th, angle: c.angle ?? 0, v: 4 } : { ...c, v: 4 }); }}>הדבקת סגנון</button>
+          <button type="button" className="btn sm ghost" disabled={!prefs.copied} onClick={() => { const c = prefs.copied; if (!c) return; onChange(kind === 'floor' ? { ...floorSize(c), angle: c.angle ?? 0, v: 4 } : { ...c, v: 4 }); }}>הדבקת סגנון</button>
           <button type="button" className="btn sm ghost" onClick={() => onChange(makeFinish(kind, def.id, undefined, 0))}>איפוס</button>
         </div>
       </div>

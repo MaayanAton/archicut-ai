@@ -110,18 +110,25 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
     .map(([i, j, k]) => ((all[j].x - all[i].x) * (all[k].y - all[i].y) - (all[j].y - all[i].y) * (all[k].x - all[i].x) >= 0 ? [i, j, k] : [i, k, j]));
   const zb = all.map((p) => linAt(pr.z0, p)), zt = all.map((p) => linAt(pr.z1, p));
   const caps: number[] = [], top: number[] = [], uv: number[] = [];
-  for (const [i, j, k] of tris) {
-    top.push(all[i].x, all[i].y, zt[i], all[j].x, all[j].y, zt[j], all[k].x, all[k].y, zt[k]);
-    caps.push(all[i].x, all[i].y, zb[i], all[k].x, all[k].y, zb[k], all[j].x, all[j].y, zb[j]);
+  // 5.0: bands of one sheet (curtains) leave out the faces where they meet.
+  const noTop = pr.open === 'top' || pr.open === 'both', noBot = pr.open === 'bottom' || pr.open === 'both';
+  for (const [i, j, k] of noTop && noBot ? [] : tris) {
+    if (!noTop) top.push(all[i].x, all[i].y, zt[i], all[j].x, all[j].y, zt[j], all[k].x, all[k].y, zt[k]);
+    if (!noBot) caps.push(all[i].x, all[i].y, zb[i], all[k].x, all[k].y, zb[k], all[j].x, all[j].y, zb[j]);
   }
   const texAll: FinishLike | undefined = pr.tex ?? (pr.floor && isRich(pr.floor) ? pr.floor : undefined);
   if (texAll) {
-    // 4.0: the finish on the top and bottom faces, in plan coordinates.
-    for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push(...uvOf(texAll, q.x, q.y));
-    out.add(pr.color, pr.role, top, uv, undefined, texAll);
-    const uvb: number[] = [];
-    for (const [i, j, k] of tris) for (const q of [all[i], all[k], all[j]]) uvb.push(...uvOf(texAll, q.x, q.y));
-    out.add(pr.color, pr.role, caps, uvb, undefined, texAll);
+    // 4.0: the finish on the top and bottom faces, in plan coordinates (5.0: a grain turned along the part).
+    const tTop = pr.grain !== undefined ? { ...texAll, angle: (texAll.angle ?? 0) + pr.grain } : texAll;
+    if (top.length) {
+      for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push(...uvOf(tTop, q.x, q.y));
+      out.add(pr.color, pr.role, top, uv, undefined, texAll);
+    }
+    if (caps.length) {
+      const uvb: number[] = [];
+      for (const [i, j, k] of tris) for (const q of [all[i], all[k], all[j]]) uvb.push(...uvOf(tTop, q.x, q.y));
+      out.add(pr.color, pr.role, caps, uvb, undefined, texAll);
+    }
   } else if (pr.floor) {
     // Texture coordinates: one unit per tile, turned by the laying angle.
     const a = (-pr.floor.angle * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
@@ -154,7 +161,9 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
         const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
         const ex = dx / len, ey = dy / len;
         const sp = p.x * ex + p.y * ey, sq = q.x * ex + q.y * ey;
-        const [a1, b1] = uvOf(tex, sp, zb[ip]), [a2, b2] = uvOf(tex, sq, zb[iq]), [a3, b3] = uvOf(tex, sq, zt[iq]), [a4, b4] = uvOf(tex, sp, zt[ip]);
+        // 5.0: on a side taller than it is long (a cabinet door, a tall panel) the grain runs up.
+        const tS = pr.grain !== undefined && Math.max(zt[ip], zt[iq]) - Math.min(zb[ip], zb[iq]) > len * 1.15 ? { ...tex, angle: (tex.angle ?? 0) + 90 } : tex;
+        const [a1, b1] = uvOf(tS, sp, zb[ip]), [a2, b2] = uvOf(tS, sq, zb[iq]), [a3, b3] = uvOf(tS, sq, zt[iq]), [a4, b4] = uvOf(tS, sp, zt[ip]);
         out.add(color, pr.role, quad, [a1, b1, a2, b2, a3, b3, a1, b1, a3, b3, a4, b4], undefined, tex);
       } else out.add(color, pr.role, quad);
     }

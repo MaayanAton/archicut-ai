@@ -4,14 +4,19 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
-import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall } from './types';
+import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall, WallZone } from './types';
+import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
+import { mat } from '../materials/catalog';
+
+/** Textures with a direction (wood grain, stone slabs), turned to follow the long side of furniture parts. */
+const DIRECTIONAL = /^(woodgrain|slab-)/;
 import { faceFrame, faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom } from './roofs';
-import { furn, partColor, type Part } from './furniture';
+import { furn, itemParts, partColor, type Part } from './furniture';
 
 export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp';
 
@@ -20,7 +25,7 @@ export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture'
  * a wall, by the direction of their normal). Without them a piece keeps its plain 3.0 colour.
  */
 export type BPrim =
-  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike } }
+  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain). */ open?: 'top' | 'bottom' | 'both' }
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
@@ -32,7 +37,7 @@ export interface BSolid { id: string; type: SolidType; levelId: string; phase: P
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
 
-export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[] }
+export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[]; /** 5.0: zones as drawn (room zones at their room's current extents). */ zones: WallZone[] }
 
 export interface RoomModel { room: Room; net: Vec2[] | null; area: number; perimeter: number; center: Vec2 }
 
@@ -287,16 +292,30 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const lampOn = !!item.light && (f.light?.on ?? true);
   const lampColor = lampOn ? lightColor(f.light?.temp) : '#d9d5cc';
   // 4.0: materials of the parts by slot (1, 2, 3). Without mats the item keeps its plain 3.0 colours.
+  // 5.0: the slot's full finish (gloss, size) when it was edited, and a see-through fabric when the item has one.
   const texOf = (c: Part['c'], color: string): FinishLike | undefined => {
-    if (typeof c !== 'number' || !f.mats) return undefined;
-    const m = f.mats[c - 1];
-    return m ? richFinish(m, color) : undefined;
+    if (typeof c !== 'number') return undefined;
+    const m = f.mats?.[c - 1];
+    const fin = f.fins?.[c - 1];
+    let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
+    // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
+    const clear = f.opt?.clear;
+    if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
+    return t;
   };
-  for (const p of item.parts(f.w, f.d, f.h)) {
+  /** 5.0: wood grain and stone slabs run along the long side of each part (and turn with the item). */
+  const grainOf = (p: Part, tex: FinishLike | undefined): { grain: number } | {} => {
+    if (!tex || !DIRECTIONAL.test(mat(tex.material).pattern)) return {};
+    let w = 0, d = 0;
+    if (p.t === 'box' || p.t === 'slice') { w = p.x1 - p.x0; d = p.y1 - p.y0; }
+    else if (p.t === 'poly') { const xs = p.pts.map((q) => q[0]), ys = p.pts.map((q) => q[1]); w = Math.max(...xs) - Math.min(...xs); d = Math.max(...ys) - Math.min(...ys); }
+    return { grain: f.rot + (w >= d ? 0 : 90) };
+  };
+  for (const p of itemParts(f)) {
     const color = p.c === 'lamp' ? lampColor : partColor(p.c, f.color, f.color2, f.color3);
     const role: BRole = p.c === 'glass' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : 'furniture';
     const tex = texOf(p.c, color);
-    const X = tex ? { tex } : {};
+    const X = tex ? { tex, ...grainOf(p, tex) } : {};
     if (p.t === 'box') {
       if (p.x1 - p.x0 < 0.5 || p.y1 - p.y0 < 0.5 || p.z1 - p.z0 < 0.5) continue;
       out.push({ t: 'prism', poly: [T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
@@ -308,10 +327,39 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
       const lin = (za: number, zb: number) => (Math.abs(za - zb) < 0.01 ? flat(z + za) : linAlong(a, b, z + za, z + zb));
       out.push({ t: 'prism', poly: [T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], z0: lin(p.b0, p.b1), z1: lin(p.t0, p.t1), color, role, ...X });
     } else if (p.pts.length >= 3 && p.z1 - p.z0 > 0.5) {
-      out.push({ t: 'prism', poly: p.pts.map(([x, y]) => T(x, y)), z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
+      const holes = p.holes?.filter((h) => h.length >= 3).map((h) => h.map(([x, y]) => T(x, y)));
+      out.push({ t: 'prism', poly: p.pts.map(([x, y]) => T(x, y)), ...(holes?.length ? { holes } : {}), ...(p.open ? { open: p.open } : {}), z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });
     }
   }
   return out;
+}
+
+/**
+ * 5.0: a sink item set on a worktop cuts its bowls out of the worktop (and the cabinet) under it, so its bowl is
+ * seen in 3D and in sections whatever the worktop material. Only flat parts that hold the whole bowl outline and
+ * reach the sink's height are cut; other items are left as they are.
+ */
+function cutWorktops(items: Furniture[], solids: BSolid[], levelZ: number) {
+  const cutters = items.flatMap((f) => {
+    const it = furn(f.kind);
+    if (!it.cutout) return [];
+    const c = it.cutout(f.w, f.d);
+    const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
+    return [{ id: f.id, z: levelZ + f.elev, depth: c.depth, holes: c.holes.map((h) => h.map(([x, y]) => T(x, y))) }];
+  });
+  if (!cutters.length) return;
+  for (const so of solids) {
+    for (const cu of cutters) {
+      if (so.id === cu.id) continue;
+      so.prims = so.prims.map((pr) => {
+        if (pr.t !== 'prism' || pr.z1.cx || pr.z1.cy || pr.z0.cx || pr.z0.cy) return pr;
+        const top = pr.z1.c, bot = pr.z0.c;
+        if (top < cu.z - cu.depth - 1 || top > cu.z + 2 || bot >= cu.z) return pr;
+        const inside = cu.holes.filter((h) => h.every((q) => pointInPoly(q, pr.poly)) && !(pr.holes ?? []).some((e) => h.some((q) => pointInPoly(q, e))));
+        return inside.length ? { ...pr, holes: [...(pr.holes ?? []), ...inside] } : pr;
+      });
+    }
+  }
 }
 
 /** Plan outline of a furniture item (its footprint rectangle). */
@@ -392,6 +440,8 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     const outlines = wallOutlines(wallsAll);
     // Room faces always use the solid state (existing building or proposal).
     const faces = graphFaces(wallGraph(wallsSolid));
+    // 5.0: room outlines first: room zones of the walls follow them.
+    const nets = new Map(d.rooms.filter((r) => r.levelId === L).map((r) => [r.id, roomNet(r, faces)]));
     const wms: WallModel[] = [];
     for (const w of wallsAll) {
       if (!shownEl(d, w)) continue;
@@ -408,7 +458,8 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       let s = null as number | null;
       for (const om of oms) { const p = clipRange(outline, w, s, om.s0); if (p.length) pieces.push(p); s = om.s1; }
       { const p = clipRange(outline, w, s, null); if (p.length) pieces.push(p); }
-      wms.push({ w, outline, pieces, height: h, length, openings: oms });
+      const zonesNow = effectiveZones(w, nets, outline);
+      wms.push({ w, outline, pieces, height: h, length, openings: oms, zones: zonesNow });
       // Solids: full-height pieces between openings, parts below and above each opening.
       if (solidShow(w.phase)) {
         const solidOps = oms.filter((om) => solidShow(om.o.phase));
@@ -427,7 +478,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
           prims.push({ t: 'prism', poly, z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: w.core, role: 'wall', side, ...(sideTex ? { sideTex } : {}) });
         }
         // 4.0: partial finishes (zones): thin layers on the face, cut around the openings like the wall itself.
-        const zones = w.zones ?? [];
+        const zones = zonesNow;
         zones.forEach((zn, zi) => {
           const face = faceRange(outline, w, zn.side);
           const k = zones.filter((q, j) => j < zi && q.side === zn.side).length;
@@ -447,7 +498,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     // Rooms
     const rms: RoomModel[] = [];
     for (const room of d.rooms.filter((r) => r.levelId === L && roomInState(r, state, ren) && shownEl(d, r))) {
-      const net = roomNet(room, faces);
+      const net = nets.has(room.id) ? nets.get(room.id)! : roomNet(room, faces);
       if (!net) { warnings.push({ id: room.id, msg: `החדר "${room.name}" אינו סגור בקירות. סגרי את הקירות סביבו או שרטטי את גבולו ידנית.` }); rms.push({ room, net: null, area: 0, perimeter: 0, center: room.seed }); continue; }
       const area = polyArea(net);
       const center = labelPoint(net);
@@ -505,10 +556,14 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       const g = roofGeom(r, z);
       rfs.push({ id: r.id, g });
       if (!solidShow(r.phase)) continue;
-      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => ({ t: 'prism' as const, poly: p.poly, z0: p.z0, z1: p.z1, color: p.part === 'gable' ? '#e9e4da' : r.color, role: (p.part === 'gable' ? 'wall' : 'roof') as BRole })) });
+      // 5.0: a roof may have a material (its covering); gables and parapets keep their plain colour.
+      const rtex = !!r.finish;
+      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => ({ t: 'prism' as const, poly: p.poly, z0: p.z0, z1: p.z1, color: p.part === 'gable' ? '#e9e4da' : r.color, role: (p.part === 'gable' ? 'wall' : 'roof') as BRole, ...(rtex && p.part === 'roof' ? { tex: { ...r.finish!, v: 4 as const } } : {}) })) });
     }
 
-    for (const f of d.furniture.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x))) {
+    const furnShown = d.furniture.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x));
+    const furnFirst = solids.length;
+    for (const f of furnShown) {
       solids.push({ id: f.id, type: 'furniture', levelId: L, phase: f.phase, prims: furnitureSolids(f, z) });
       const it = furn(f.kind);
       if (it.light && (f.light?.on ?? true)) {
@@ -517,6 +572,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + it.light.z * k, color: lightColor(f.light?.temp), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative });
       }
     }
+    cutWorktops(furnShown, solids.slice(furnFirst), z);
     for (const c of d.columns.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x))) {
       const h = c.height ?? level.ceilingHeight;
       solids.push({ id: c.id, type: 'column', levelId: L, phase: c.phase, prims: [c.round ? { t: 'cyl', c: c.p, r: c.w / 2, z0: z, z1: z + h, color: c.color, role: 'column' } : { t: 'prism', poly: columnOutline(c), z0: flat(z), z1: flat(z + h), color: c.color, role: 'column' }] });

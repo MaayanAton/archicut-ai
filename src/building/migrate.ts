@@ -2,7 +2,10 @@
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
 import { v2, type Vec2 } from '../geometry/vec';
-import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo } from './types';
+import { repairSinks } from './place';
+
+const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
+import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 
 export const emptyBInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
@@ -84,7 +87,12 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     w.right = cleanFinish(w.right, paint());
     if ('zones' in w) {
       const zs = Array.isArray(w.zones) ? w.zones.filter((z) => isObj(z) && isStr(z.id) && (z.side === 'L' || z.side === 'R') && isNum(z.z0) && isObj(z.finish)) : [];
-      if (zs.length) w.zones = zs.map((z) => ({ ...z, s0: isNum(z.s0) ? z.s0 : null, s1: isNum(z.s1) ? z.s1 : null, z1: isNum(z.z1) ? z.z1 : null, finish: cleanFinish(z.finish, paint()) }));
+      if (zs.length) w.zones = zs.map((z) => {
+        const out: Record<string, unknown> = { ...z, s0: isNum(z.s0) ? z.s0 : null, s1: isNum(z.s1) ? z.s1 : null, z1: isNum(z.z1) ? z.z1 : null, finish: cleanFinish(z.finish, paint()) };
+        // 5.0 room zones: a room id and the flag, or neither.
+        if (!(isStr(z.room) && z.seg === true)) { delete out.room; delete out.seg; }
+        return out as unknown as WallZone;
+      });
       else delete w.zones;
     }
     return w;
@@ -117,7 +125,16 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     }),
     slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['slabs'][number]),
     stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => ({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) }) as BuildingData['stairs'][number]),
-    roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['roofs'][number]),
+    roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => {
+      const r = { shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['roofs'][number];
+      // 5.0 roof fields: kept only when valid.
+      if ('form' in r && !ROOF_FORM_IDS.has(r.form as string)) delete r.form;
+      for (const k of ['rise', 'radius'] as const) if (k in r && r[k] !== null && !isNum(r[k])) delete r[k];
+      if ('peaks' in r && !isNum(r.peaks)) delete r.peaks;
+      if ('corners' in r && !(Array.isArray(r.corners) && r.corners.length === 4 && r.corners.every(isNum))) delete r.corners;
+      if ('finish' in r) { if (isObj(r.finish)) r.finish = cleanFinish(r.finish, { material: 'concrete', color: r.color }); else delete r.finish; }
+      return r;
+    }),
     furniture: keep(raw.furniture, (x) => onLevel(x) && isVec(x.p) && typeof x.kind === 'string', (x) => {
       const f = clean4({ name: '', rot: 0, w: 500, d: 500, h: 500, elev: 0, color: '#999999', color2: '#777777', material: 'paint', ...(x as object), phase: phase(x.phase) }) as BuildingData['furniture'][number];
       if ('mats' in f && !(Array.isArray(f.mats) && f.mats.every((m) => m === null || isStr(m)))) delete f.mats;
@@ -125,6 +142,17 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
       if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      if ('fins' in f) {
+        // 5.0: full finishes of the slots (a wrong entry becomes null: the slot keeps its material's defaults).
+        const l = f.fins as unknown;
+        if (Array.isArray(l)) f.fins = l.slice(0, 6).map((x) => (isObj(x) && isStr(x.material) && isStr(x.color) ? cleanFinish(x, { material: x.material, color: '#999999' }) : null)); else delete f.fins;
+      }
+      if ('opt' in f) {
+        // 5.0: item options (numbers or short texts only).
+        const o = f.opt as unknown;
+        const ok = isObj(o) ? Object.entries(o).filter(([k, v]) => k.length <= 40 && (isNum(v) || (isStr(v) && v.length <= 40))) : [];
+        if (ok.length) f.opt = Object.fromEntries(ok) as Record<string, number | string>; else delete f.opt;
+      }
       return f;
     }),
     columns: keep(raw.columns, (x) => onLevel(x) && isVec(x.p), (x) => ({ w: 300, d: 300, round: false, rot: 0, height: null, color: '#cfcac0', ...(x as object), phase: phase(x.phase) }) as BuildingData['columns'][number]),
@@ -154,5 +182,6 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     if (im.length) data.images = im; else delete data.images;
   }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
+  repairSinks(data);
   return { data, dropped };
 }

@@ -14,7 +14,8 @@ import type { BuildingData } from '../../building/types';
 import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { renderBuildingPlan, levelBox, furnitureSymbol, SEL } from '../../building/render/plan';
-import { findEl, hitTest, moveWallEnd, nearestWall, placeOpening, snapPoint, translateIds, type SnapKind } from '../../building/edit';
+import { findEl, hitTestAll, moveWallEnd, nearestWall, placeOpening, snapPoint, translateIds, type SnapKind } from '../../building/edit';
+import { findSurface, surfaceFromPoint, toggleSurf } from '../../building/surfaces';
 import { faceAt } from '../../building/geom';
 import { newBeam, newColumn, newFloorZone, newFurniture, newOpening, newRoof, newRoom, newSlab, newStair, newWall, presetOpening, richFloor } from '../../building/factories';
 import { openingDef, openingPreset, fitOpening, wallLength } from '../../building/openings';
@@ -59,6 +60,9 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
   const drag = useRef<null | { kind: 'move'; start: Vec2; ids: string[]; orig: BuildingData; moved: boolean } | { kind: 'end'; wallId: string; end: 'a' | 'b'; orig: BuildingData; moved: boolean } | { kind: 'opening'; id: string; orig: BuildingData; moved: boolean; off: number }>(null);
   const kRef = useRef(1);
   const lastClick = useRef(0);
+  /** 5.0: the last click of the select tool and the elements under it (a second click at the same point picks the next one). */
+  const lastSel = useRef<Vec2 | null>(null);
+  const cycle = useRef<string[] | null>(null);
 
   useEffect(() => { setDraft([]); setMeasure(null); setLen(null); }, [tool, levelId]);
 
@@ -144,13 +148,26 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
           const wl = d.walls.find((x) => x.id === ui.sel[0]);
           if (wl) for (const end of ['a', 'b'] as const) if (dist(wl[end], w) < tol * 1.4) { drag.current = { kind: 'end', wallId: wl.id, end, orig: d, moved: false }; return true; }
         }
-        const id = hitTest(d, model, levelId, w, tol);
-        if (!id) { if (!e.shiftKey) ui.select([]); return false; }
-        const locked = level.bgLocked && false;
-        void locked;
-        if (e.shiftKey) { ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]); return true; }
+        const hits = hitTestAll(d, model, levelId, w, tol);
+        const again = !!lastSel.current && dist(lastSel.current, w) < tol * 0.8;
+        lastSel.current = w;
+        cycle.current = null;
+        if (!hits.length) { if (!e.shiftKey) ui.select([]); return false; }
+        // The selected element stays selected (and can be dragged) when it is anywhere under the pointer.
+        const cur = ui.sel.length === 1 && hits.includes(ui.sel[0]) ? ui.sel[0] : null;
+        const id = cur ?? hits[0];
+        if (cur && again && hits.length > 1) cycle.current = hits;
+        else if (!cur && hits.length > 1) hintBelow(d, hits);
+        // 5.0: a wall is chosen with the surface on the clicked side (and the room there): no left / right guessing.
+        const hitWall = d.walls.find((x) => x.id === id);
+        const sref = hitWall ? surfaceFromPoint(model, hitWall, w) : null;
+        if (e.shiftKey) {
+          if (sref) { const surf = toggleSurf(ui.surf, sref); const sel = [...new Set([...ui.sel.filter((x) => x !== id || surf.some((r) => r.wallId === id)), ...surf.map((r) => r.wallId)])]; ui.select(sel, surf); return true; }
+          ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]); return true;
+        }
         const ids = ui.sel.includes(id) ? ui.sel : [id];
-        if (!ui.sel.includes(id)) ui.select([id]);
+        if (!ui.sel.includes(id)) ui.select([id], sref ? [sref] : []);
+        else if (sref && ids.length === 1) ui.select(ids, [sref]);
         const f = findEl(d, id);
         if (f?.type === 'opening' && ids.length === 1) {
           const o = d.openings.find((x) => x.id === id)!;
@@ -276,7 +293,18 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
         if (pos !== null) setData(() => ({ ...dr.orig, openings: dr.orig.openings.map((x) => (x.id === o.id ? { ...x, pos } : x)) }), false);
       }
     },
-    up: () => { drag.current = null; setHover(null); },
+    up: (e) => {
+      const dr = drag.current;
+      drag.current = null;
+      setHover(null);
+      // A click (no drag) at the same point as the previous one selects the next element under it (e.g. the floor).
+      if (cycle.current && dr && !dr.moved && !e.shiftKey) {
+        const hits = cycle.current, now = useBldUi.getState().sel[0];
+        const next = hits[(hits.indexOf(now) + 1) % hits.length];
+        if (next && next !== now) ui.select([next]);
+      }
+      cycle.current = null;
+    },
     hover: (w) => {
       if (!w) { setHover(null); return; }
       if (tool.t === 'select' || tool.t === 'room') { setHover(null); return; }
@@ -299,6 +327,21 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
     }
     if (d.grid.show && d.grid.size * ctx.k >= 6) nodes.push(<g key="grid">{renderGrid(d.grid.size, ctx, vb)}</g>);
     nodes.push(<g key="plan">{renderBuildingPlan(d, model, levelId, ctx, { selected: selSet, furniture: true, ghost, sections: d.sections, dims: false, warn: warnSet })}</g>);
+    // 5.0: chosen wall surfaces: a bold line along the face, only over the part of the side being designed.
+    for (const r of ui.surf) {
+      const wl = d.walls.find((x) => x.id === r.wallId);
+      if (!wl || wl.levelId !== levelId) continue;
+      const sf = findSurface(model, wl, r);
+      if (!sf) continue;
+      const L = wallLength(wl);
+      if (L < 1) continue;
+      const u = v2((wl.b.x - wl.a.x) / L, (wl.b.y - wl.a.y) / L), n = v2(-u.y, u.x);
+      const off = (r.side === 'L' ? 1 : -1) * (wl.thickness / 2 + 3 / ctx.k);
+      sf.parts.forEach(([s0, s1], i) => {
+        const a = ctx.T(add(wl.a, add(mul(u, s0), mul(n, off)))), b = ctx.T(add(wl.a, add(mul(u, s1), mul(n, off))));
+        nodes.push(<line key={`surf${r.wallId}${r.side}${r.room}${i}`} data-testid="surf-mark" x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={SEL} strokeWidth={6} strokeLinecap="round" strokeOpacity={0.85} />);
+      });
+    }
     // Handles: ends of the selected wall, and its length.
     if (ui.sel.length === 1) {
       const wl = d.walls.find((x) => x.id === ui.sel[0]);
@@ -381,6 +424,17 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
       {textAt && <TextDialog onClose={() => setTextAt(null)} onSave={(text) => { const id = uid(); setData((dd) => ({ ...dd, annotations: [...dd.annotations, { id, levelId, type: 'text', p: textAt, text, size: 3 }] })); setTextAt(null); }} />}
     </div>
   );
+}
+
+let belowHintShown = false;
+/** Once per session: tells that a second click at the same point selects what is under the item (the floor). */
+export function hintBelow(d: BuildingData, hits: string[]) {
+  if (belowHintShown) return;
+  const top = findEl(d, hits[0]);
+  const floor = hits.slice(1).map((id) => findEl(d, id)).find((f) => f?.type === 'room' || f?.type === 'floorZone');
+  if (!top || !floor || top.type === 'room' || top.type === 'floorZone') return;
+  belowHintShown = true;
+  toast('לבחירת הרצפה שמתחת: לחיצה נוספת באותה נקודה (או "בחירת הרצפה שמתחת" בחלונית).');
 }
 
 function centroidSimple(pts: Vec2[]): Vec2 {

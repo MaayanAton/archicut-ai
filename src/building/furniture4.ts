@@ -5,6 +5,23 @@
 
 import type { FurnItem, Part, PartColor } from './furniture';
 import { gateParts, type ArchShape } from '../library/arch';
+import { mapParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type SinkSpec, type TapStyle } from './fixtures';
+import { curtainOpts, curtainParts, CURTAIN_DEFAULTS, type CurtainStyle } from './curtains';
+
+/** 5.0: finishes offered for taps (chrome, matte black, gold, copper, brushed nickel...). */
+export const TAP_FINISHES = ['chrome', 'black-matte', 'gold-polished', 'gold-brushed', 'copper-polished', 'nickel-brushed', 'gunmetal', 'steel-black'];
+const TAP_LABELS: Record<TapStyle, string> = {
+  modern: 'ברז מטבח מודרני', arc: 'ברז גבוה מעוגל', pullout: 'ברז נשלף', minimal: 'ברז מינימליסטי', classic: 'ברז קלאסי (שתי ידיות)', square: 'ברז מרובע',
+  round: 'ברז עגול', basin: 'ברז לכיור רחצה', 'bath-wall': 'ברז אמבטיה מהקיר', 'bath-floor': 'ברז אמבטיה עומד',
+};
+const CURTAINS: [string, string, CurtainStyle, [string, string, string?], (string | null)[], string[], string][] = [
+  ['curtain-wave', 'וילון גלי (קפלי S)', 'wave', ['#d7cbb5', '#c4c8cc'], ['cu-linen-natural', 'aluminium'], ['בד', 'מסילה'], 'גלי S וייב פשתן מסילה'],
+  ['curtain-pleat', 'וילון קפלים קלאסי', 'pleat', ['#e8e1d2', '#c9a55a'], ['cu-cotton', 'brass'], ['בד', 'מוט'], 'קפלים קלאסי כותנה מוט'],
+  ['curtain-sheer', 'וילון שיפון שקוף', 'sheer', ['#f8f6f1', '#d9dde1'], ['cu-chiffon-white', 'chrome'], ['בד', 'מוט'], 'שיפון שקוף וואל לבן'],
+  ['curtain-tie', 'זוג וילונות עם קשירה', 'tie', ['#3e5b4b', '#c9a55a'], ['cu-velvet-green', 'brass'], ['בד', 'מוט'], 'קשירה אסוף צדדים קטיפה'],
+  ['curtain-double', 'וילון כפול – שיפון ובד', 'double', ['#b8ac97', '#f8f6f1', '#2f3134'], ['cu-blackout-beige', 'cu-chiffon-white', 'steel-black'], ['בד קדמי', 'שיפון', 'מוטות'], 'כפול שיפון האפלה שתי שכבות'],
+  ['curtain-flow', 'וילון נשפך לרצפה', 'flow', ['#eeeae1', '#2f3134'], ['cu-linen-white', 'steel-black'], ['בד', 'מוט'], 'נשפך רצפה ארוך זורם פשתן'],
+];
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), z0, z1, c });
 /** Box by its centre and size. */
@@ -55,21 +72,33 @@ function cabinetBody(w: number, d: number, h: number, plinth = 100, handles = 1)
   return out;
 }
 
-/** A run of kitchen base and wall cabinets along x (front at -y), with the worktop as colour 2 and handles as colour 3. */
+/**
+ * A run of kitchen base and wall cabinets along x (front at -y), with the worktop as colour 2 and handles (and the
+ * tap) as colour 3. 5.0: the sink is set into a real cut-out of the worktop, with a bowl and a tap, so it shows in
+ * 3D and in sections with every worktop material.
+ */
 function kitchenRun(x0: number, x1: number, yFront: number, d: number, h: number, upper: boolean, sinkAt: number | null, hobAt: number | null, orient: 'x' | 'yl' | 'yr' = 'x'): Part[] {
   // orient 'x': the run goes along x, back against +y. 'yr': along y, back against +x. 'yl': along y, back against -x.
-  const out: Part[] = [];
-  const P = (ax0: number, ay0: number, ax1: number, ay1: number, z0: number, z1: number, c: PartColor) => out.push(
-    orient === 'x' ? box(ax0, ay0, ax1, ay1, z0, z1, c) : orient === 'yr' ? box(ay0, ax0, ay1, ax1, z0, z1, c) : box(2 * yFront + d - ay1, ax0, 2 * yFront + d - ay0, ax1, z0, z1, c));
+  const M = (x: number, y: number): [number, number] => (orient === 'x' ? [x, y] : orient === 'yr' ? [y, x] : [2 * yFront + d - y, x]);
+  const run: Part[] = [];
+  const P = (ax0: number, ay0: number, ax1: number, ay1: number, z0: number, z1: number, c: PartColor) => run.push(box(ax0, ay0, ax1, ay1, z0, z1, c));
+  const sink: SinkSpec | null = sinkAt !== null ? { cx: sinkAt, cy: yFront + d / 2 - 5, w: 800, d: Math.min(500, d - 70), z: h, c: 'steel', inner: 'steel2' } : null;
+  const bowls = sink ? sinkBowls(sink) : [];
+  const rect = (ax0: number, ay0: number, ax1: number, ay1: number): [number, number][] => [[ax0, ay0], [ax1, ay0], [ax1, ay1], [ax0, ay1]];
   P(x0, yFront + 60, x1, yFront + d, 0, 100, 'dark');
-  P(x0, yFront + 20, x1, yFront + d, 100, h - 40, 1);
-  P(x0, yFront, x1, yFront + d, h - 40, h, 2);
+  if (bowls.length) {
+    run.push({ t: 'poly', pts: rect(x0, yFront + 20, x1, yFront + d), holes: bowls, z0: 100, z1: h - 40, c: 1 });
+    run.push({ t: 'poly', pts: rect(x0, yFront, x1, yFront + d), holes: bowls, z0: h - 40, z1: h, c: 2 });
+  } else {
+    P(x0, yFront + 20, x1, yFront + d, 100, h - 40, 1);
+    P(x0, yFront, x1, yFront + d, h - 40, h, 2);
+  }
   const n = Math.max(1, Math.round((x1 - x0) / 600));
   for (let i = 0; i < n; i++) { const x = x0 + ((x1 - x0) * (i + 0.5)) / n; P(x - 120, yFront + 5, x + 120, yFront + 20, h - 140, h - 110, 3); }
-  if (sinkAt !== null) { P(sinkAt - 380, yFront + 70, sinkAt + 380, yFront + d - 90, h, h + 4, 'metal'); P(sinkAt - 20, yFront + d - 70, sinkAt + 20, yFront + d - 40, h, h + 300, 'metal'); }
+  if (sink) run.push(...sinkParts(sink), ...tapAt('modern', sink.cx, sink.cy + sink.d / 2 - 45, h + 3, 3));
   if (hobAt !== null) P(hobAt - 300, yFront + 60, hobAt + 300, yFront + d - 60, h, h + 6, 'dark');
   if (upper) P(x0, yFront + d - 350, x1, yFront + d, 1450, 2150, 1);
-  return out;
+  return mapParts(run, M);
 }
 
 function chairParts(w: number, d: number, h: number, seat = 460): Part[] {
@@ -224,8 +253,11 @@ export const FURNITURE4: FurnItem[] = [
   I('kitchen-drawers', 'יחידת מגירות', 'kitchen', 'ארונות מטבח', 'מגירות מגירה', [600, 600, 900], 0, ['#f5f5f2', '#3b3f44', '#9aa1a8'], 'lacquer', (w, d, h) => [box(-w / 2 + 30, -d / 2 + 60, w / 2 - 30, d / 2, 0, 100, 'dark'), box(-w / 2, -d / 2 + 20, w / 2, d / 2, 100, h - 40, 1), box(-w / 2, -d / 2, w / 2, d / 2, h - 40, h, 2), ...[300, 520, 740].map((z) => box(-120, -d / 2 + 5, 120, -d / 2 + 20, z, z + 20, 3))], { rooms: ['kitchen'], slots: ['חזית', 'משטח', 'ידיות'], mats: ['lacquer', 'quartz', 'chrome'], lines: (w, d) => [[-w / 2, -d / 2 + 20, w / 2, -d / 2 + 20]] }),
   I('pantry', 'ארון מזווה', 'kitchen', 'ארונות מטבח', 'מזווה ארון', [900, 600, 2250], 0, ['#e9e2d3', '#c9a55a', '#c9a55a'], 'wood', (w, d, h) => cabinetBody(w, d, h, 100, 2), { rooms: ['kitchen'], slots: ['חזיתות', 'ידיות'], mats: ['oak-light', 'brass'], lines: (w, d) => doorLines(w, d, 2) }),
   I('peninsula', 'חצי אי', 'kitchen', 'איים', 'חצי אי בר', [2000, 900, 900], 0, ['#2f3a44', '#ece9e4'], 'mdf-matte', (w, d, h) => [box(-w / 2, -d / 2 + 300, w / 2 - 50, d / 2, 0, 100, 'dark'), box(-w / 2, -d / 2 + 300, w / 2, d / 2, 100, h - 40, 1), box(-w / 2, -d / 2, w / 2 + 20, d / 2, h - 40, h, 2)], { rooms: ['kitchen'], slots: ['חזיתות', 'משטח'], mats: ['mdf-matte', 'quartz'] }),
-  I('sink-double', 'כיור כפול', 'kitchen', 'כיורים וברזים', 'כיור כפול מטבח', [1160, 500, 10], 900, ['#c4c8cc', '#8e959c'], 'metal', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 40, -d / 2 + 40, -20, d / 2 - 90, h, h + 3, 2), box(20, -d / 2 + 40, w / 2 - 40, d / 2 - 90, h, h + 3, 2), cyl(0, d / 2 - 45, 25, h, h + 320, 'metal')], { rooms: ['kitchen'], mount: 'surface', mats: ['chrome', 'metal'] }),
-  I('faucet', 'ברז', 'kitchen', 'כיורים וברזים', 'ברז נשלף מטבח רחצה', [60, 240, 350], 900, ['#d9dde1', '#d9dde1'], 'chrome', (_w, d, h) => [cyl(0, d / 2 - 30, 28, 0, h, 1), box(-15, -d / 2, 15, d / 2 - 30, h - 40, h - 10, 1), cyl(0, -d / 2 + 20, 16, h - 100, h - 40, 1)], { rooms: ['kitchen', 'bath'], mount: 'surface', mats: ['chrome'] }),
+  I('sink-double', 'כיור כפול', 'kitchen', 'כיורים וברזים', 'כיור כפול מטבח', [1160, 500, 10], 900, ['#c4c8cc', '#8e959c'], 'metal', (w, d) => [...sinkParts({ cx: 0, cy: 0, w, d, z: 0, bowls: 'double', c: 1, inner: 2 }), ...tapAt('arc', 0, d / 2 - 45, 3, 1)], { rooms: ['kitchen'], mount: 'surface', mats: ['chrome', 'metal'], cutout: (w, d) => ({ holes: sinkBowls({ cx: 0, cy: 0, w, d, z: 0, bowls: 'double' }), depth: 200 }) }),
+  // 5.0: the 4.0 tap is kept for existing projects; the library offers the styles of the tap family below.
+  I('faucet', 'ברז', 'kitchen', 'כיורים וברזים', 'ברז נשלף מטבח רחצה', [70, 240, 290], 900, ['#d9dde1', '#d9dde1'], 'chrome', (w, d, h) => tapParts('modern', 1, { w, d, h }), { rooms: ['kitchen', 'bath'], mount: 'surface', mats: ['chrome'], family: 'tap', finishes: TAP_FINISHES, hidden: true }),
+  ...TAP_STYLES.map((t) => I(`tap-${t.id}`, TAP_LABELS[t.id], t.id === 'basin' || t.id.startsWith('bath') ? 'bath' : 'kitchen', 'ברזים', `ברז ${t.label} ${TAP_LABELS[t.id]}`, TAP_SIZE[t.id], t.id === 'bath-wall' ? 620 : t.id === 'bath-floor' ? 0 : 900, ['#d9dde1', '#d9dde1'], 'chrome', (w, d, h) => tapParts(t.id, 1, { w, d, h }),
+    { rooms: t.id === 'basin' || t.id.startsWith('bath') ? ['bath'] : ['kitchen'], mount: t.id === 'bath-wall' ? 'wall' : t.id === 'bath-floor' ? 'floor' : 'surface', mats: ['chrome'], family: 'tap', finishes: TAP_FINISHES, v5: true })),
   I('fridge-double', 'מקרר כפול (מקרר־מקפיא)', 'kitchen', 'מכשירי חשמל', 'מקרר כפול דלתות מקפיא', [910, 720, 1780], 0, ['#c4c8cc', '#8e959c', '#3a3f45'], 'metal', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), bc(-30, -d / 2 - 15, 20, 30, 700, 1400, 3), bc(30, -d / 2 - 15, 20, 30, 700, 1400, 3)], { rooms: ['kitchen'], slots: ['גוף', 'משני', 'ידיות'], mats: ['metal', null, 'steel-black'], lines: (_w, d) => [[0, -d / 2, 0, -d / 2 + 60]] }),
   I('microwave', 'מיקרוגל', 'kitchen', 'מכשירי חשמל', 'מיקרוגל', [500, 380, 300], 0, ['#2f3134', '#8e959c'], 'metal', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 30, -d / 2 - 3, w / 2 - 130, -d / 2, 40, h - 40, 'glass')], { rooms: ['kitchen'], mount: 'surface', mats: ['steel-black'] }),
   I('dishwasher', 'מדיח כלים', 'kitchen', 'מכשירי חשמל', 'מדיח כלים', [600, 600, 820], 0, ['#d9dde1', '#3a3f45'], 'metal', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 50, -d / 2 - 20, w / 2 - 50, -d / 2, h - 110, h - 80, 2)], { rooms: ['kitchen'], mats: ['chrome'] }),
@@ -280,6 +312,9 @@ export const FURNITURE4: FurnItem[] = [
   I('rug-round', 'שטיח עגול', 'decor', 'טקסטיל', 'שטיח עגול', [2000, 2000, 10], 0, ['#c9b9a0', '#8a7a68'], 'carpet', (w, _d, h) => [cyl(0, 0, w / 2, 0, h, 1), cyl(0, 0, w / 2 - 150, h, h + 1, 2)], { rooms: ['living', 'bedroom', 'kids', 'dining'], mats: ['carpet', 'carpet'] }),
   I('rug-oval', 'שטיח אובלי', 'decor', 'טקסטיל', 'שטיח אובלי אליפסה', [2400, 1600, 10], 0, ['#8a9aa5', '#e8e2d6'], 'carpet', (w, d, h) => [poly(ellipse(w / 2, d / 2, 32), 0, h, 1), poly(ellipse(w / 2 - 150, d / 2 - 150, 32), h, h + 1, 2)], { rooms: ['living', 'bedroom'], mats: ['carpet', 'carpet'] }),
   I('blind-roller', 'וילון גלילה', 'decor', 'חלונות', 'וילון גלילה רולר', [1300, 80, 1500], 900, ['#e8e2d6', '#c4c8cc'], 'linen', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, h - 90, h, 2), box(-w / 2 + 20, -5, w / 2 - 20, 5, h * 0.35, h - 90, 1), box(-w / 2 + 20, -12, w / 2 - 20, 12, h * 0.35 - 30, h * 0.35, 2)], { mount: 'wall', slots: ['בד', 'מנגנון'], mats: ['linen', 'aluminium'] }),
+  // 5.0: curtains with real folds (the fabric, its folds, opening and sheerness are options of the item).
+  ...CURTAINS.map(([kind, label, style, colors, mats, slots, kw]) => I(kind, label, 'decor', 'וילונות', `וילון וילונות ${kw}`, [2400, Math.round(CURTAIN_DEFAULTS[style].depth * (style === 'double' ? 1.8 : 1.4) + 120), 2600], 0, colors, 'linen', (w, d, h, o) => curtainParts(style, w, d, h, o),
+    { rooms: ['living', 'bedroom', 'kids', 'dining', 'office'], mount: 'wall', slots, mats, opts: curtainOpts(style), family: 'curtain', keepSize: true, sheerSlot: style === 'double' ? 2 : 1, v5: true })),
   I('blinds', 'תריס ונציאני', 'decor', 'חלונות', 'תריס תריסים ונציאני רפפות', [1300, 60, 1300], 900, ['#f5f5f2', '#c4c8cc'], 'aluminium', (w, d, h) => { const out: Part[] = [box(-w / 2, -d / 2, w / 2, d / 2, h - 50, h, 2)]; for (let z = 30; z < h - 60; z += 50) out.push(box(-w / 2 + 10, -d / 2 + 5, w / 2 - 10, d / 2 - 5, z, z + 8, 1)); return out; }, { mount: 'wall', mats: ['aluminium', 'aluminium'] }),
   I('books', 'ספרים', 'decor', 'שולחן ומדף', 'ספרים ערימת ספרים', [300, 220, 160], 0, ['#4f7397', '#c96f5a', '#e0b04a'], 'paint', (w, d) => [bc(0, 0, w, d, 0, 45, 1), bc(10, -5, w * 0.9, d * 0.92, 45, 85, 2), bc(-8, 4, w * 0.82, d * 0.88, 85, 120, 3), bc(4, 0, w * 0.75, d * 0.8, 120, 160, 1)], { mount: 'surface', slots: ['כריכה 1', 'כריכה 2', 'כריכה 3'] }),
   I('bowl', 'קערת נוי', 'decor', 'שולחן ומדף', 'קערת נוי קערה', [350, 350, 120], 0, ['#2f3134', '#c9a55a'], 'ceramic-white', (w, _d, h) => [cyl(0, 0, w * 0.22, 0, 20, 1), cyl(0, 0, w * 0.4, 20, h * 0.6, 1), cyl(0, 0, w / 2, h * 0.6, h, 1), cyl(0, 0, w / 2 - 15, h - 2, h + 1, 2)], { mount: 'surface' }),

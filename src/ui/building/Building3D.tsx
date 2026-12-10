@@ -17,7 +17,9 @@ import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../mater
 import type { BuildingData } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
-import type { SetB } from './PlanEditor';
+import { hintBelow, type SetB } from './PlanEditor';
+import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
+import { wallLength } from '../../building/openings';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -34,6 +36,8 @@ interface St {
   /** 4.0: lights of the light fittings (night mode). */
   lamps: THREE.Object3D[];
   selBox: THREE.Box3Helper | null;
+  /** 5.0: highlight of the chosen wall surfaces. */
+  surfMarks: THREE.Group | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
   updateWalk?: () => void;
@@ -76,6 +80,10 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   dataRef.current = d;
   const levelRef = useRef(levelId);
   levelRef.current = levelId;
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  /** The first content of a new 3D view frames the camera (also after the view is set up again). */
+  const fitted = useRef(false);
   const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0 });
 
   const level = levelOf(d, levelId);
@@ -107,23 +115,51 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group();
     scene.add(content);
-    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
+    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, surfMarks: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
     let frame = 0;
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, s.camera); }); };
+    // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
+    // tap flicker and vanish into the worktop when seen from a few metres away).
+    const fitClip = () => {
+      const { c, R } = s.bounds;
+      const reach = R * 2.5 + 12000; // the building and the ground plane around it
+      const cam = s.camera;
+      const dist = cam.position.distanceTo(c);
+      if (cam === persp) {
+        const groundZ = (dataRef.current.groundLevel ?? 0) - 30;
+        const dn = Math.min(Math.max(0, dist - R), Math.abs(cam.position.z - groundZ));
+        const dT = walkRef.current.on ? 0 : cam.position.distanceTo(s.controls.target);
+        persp.near = walkRef.current.on ? 25 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
+        persp.far = Math.max(persp.near * 10, dist + reach);
+        persp.updateProjectionMatrix();
+      } else {
+        ortho.near = dist - reach; ortho.far = dist + reach;
+        ortho.updateProjectionMatrix();
+      }
+    };
+    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; fitClip(); renderer.render(scene, s.camera); }); };
     st.current = s;
 
     const ray = new THREE.Raycaster();
     const ndc = (ev: PointerEvent) => { const r = renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
-    const pick = (ev: PointerEvent): string | null => {
+    /** 5.0: every element under the pointer, nearest first (one entry per element), with the first hit's point. */
+    const pickAll = (ev: PointerEvent): { ids: string[]; hits: THREE.Intersection[] } => {
       ray.setFromCamera(ndc(ev), s.camera);
-      const hit = ray.intersectObjects(content.children, true).find((h) => h.object.userData.id && findEl(dataRef.current, h.object.userData.id));
-      return hit ? (hit.object.userData.id as string) : null;
+      const ids: string[] = [], hits: THREE.Intersection[] = [];
+      for (const h of ray.intersectObjects(content.children, true)) {
+        const id = h.object.userData.id as string | undefined;
+        if (!id || ids.includes(id) || !findEl(dataRef.current, id)) continue;
+        ids.push(id); hits.push(h);
+      }
+      return { ids, hits };
     };
-    let down: { x: number; y: number; id: string | null; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
+    /** A second click at the same spot selects the next element under it (the floor under a rug, a wall behind a lamp). */
+    let lastClick: { x: number; y: number } | null = null;
+    let down: { x: number; y: number; id: string | null; ids: string[]; hits: THREE.Intersection[]; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
-      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
-      const id = pick(ev);
-      down = { x: ev.clientX, y: ev.clientY, id, drag: null };
+      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
+      const { ids, hits } = pickAll(ev);
+      const id = ids[0] ?? null;
+      down = { x: ev.clientX, y: ev.clientY, id, ids, hits, drag: null };
       const selNow = useBldUi.getState().sel;
       const dd = dataRef.current;
       const movable = selNow.filter((x) => DRAGGABLE.has(findEl(dd, x)?.type ?? ''));
@@ -164,10 +200,21 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
       s.controls.enabled = !walkRef.current.on;
       if (!wasDrag && click && !walkRef.current.on) {
-        const id = down.id;
+        let id = down.id;
         const ui = useBldUi.getState();
-        if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
-        else ui.select(id ? [id] : []);
+        const again = !!lastClick && Math.hypot(ev.clientX - lastClick.x, ev.clientY - lastClick.y) < 6;
+        if (!ev.shiftKey && again && ui.sel.length === 1 && down.ids.length > 1) {
+          const i = down.ids.indexOf(ui.sel[0]);
+          if (i >= 0) id = down.ids[(i + 1) % down.ids.length];
+        } else if (!ev.shiftKey && down.ids.length > 1) hintBelow(dataRef.current, down.ids);
+        lastClick = { x: ev.clientX, y: ev.clientY };
+        // 5.0: a wall is chosen with the surface that was clicked (its side from the face hit, the room there).
+        const hit = id ? down.hits[down.ids.indexOf(id)] : undefined;
+        const wl = id ? dataRef.current.walls.find((x) => x.id === id) : undefined;
+        const sref = wl && hit ? surfaceFromHit(modelRef.current, wl, hit) : null;
+        if (ev.shiftKey && id && sref) { const surf = toggleSurf(ui.surf, sref); ui.select([...new Set([...ui.sel.filter((x) => !dataRef.current.walls.some((w) => w.id === x) || surf.some((r) => r.wallId === x)), ...surf.map((r) => r.wallId)])], surf); }
+        else if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
+        else ui.select(id ? [id] : [], sref ? [sref] : []);
       }
       down = null;
     };
@@ -239,6 +286,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       renderer.dispose();
       el.innerHTML = '';
       st.current = null;
+      fitted.current = false;
     };
   }, [project.id, setData]);
 
@@ -253,7 +301,6 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   }, [quality]);
 
   // ---------- content ----------
-  const fitted = useRef(false);
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
   useEffect(() => {
     const s = st.current;
@@ -346,6 +393,18 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     }
     s.render();
   }, [sel, model, optsKey]);
+
+  // 5.0: the chosen wall surfaces, clearly marked: a light orange layer on the face with a bold outline.
+  const surf = useBldUi((s) => s.surf);
+  useEffect(() => {
+    const s = st.current;
+    if (!s) return;
+    if (s.surfMarks) { s.scene.remove(s.surfMarks); s.surfMarks.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); s.surfMarks = null; }
+    if (s.selBox) s.selBox.visible = !surf.length;
+    const g = surfaceMarks(d, model, surf);
+    if (g) { s.surfMarks = g; s.scene.add(g); }
+    s.render();
+  }, [surf, sel, model, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applyPreset = (v: ViewPreset, which = proj) => {
     const s = st.current;
@@ -451,4 +510,47 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       </div>
     </div>
   );
+}
+
+/** 5.0: the surface of a wall that a 3D hit is on: the side its face looks to, the room at that point along it. */
+function surfaceFromHit(m: BuildingModel, w: BuildingData['walls'][number], hit: THREE.Intersection): SurfRef | null {
+  const L = wallLength(w);
+  if (L < 1) return null;
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;
+  const p = hit.point, fn = hit.face?.normal;
+  const along = (p.x - w.a.x) * ux + (p.y - w.a.y) * uy;
+  const across = (p.x - w.a.x) * nx + (p.y - w.a.y) * ny;
+  const dn = fn ? fn.x * nx + fn.y * ny : 0;
+  const side: 'L' | 'R' = dn > 0.5 ? 'L' : dn < -0.5 ? 'R' : across >= 0 ? 'L' : 'R';
+  const sf = surfaceAt(m, w, side, along);
+  return sf ? { wallId: w.id, side, room: sf.room } : null;
+}
+
+/** Marks of the chosen surfaces: a translucent layer just off each face part, with its outline. */
+function surfaceMarks(d: BuildingData, m: BuildingModel, refs: SurfRef[]): THREE.Group | null {
+  if (!refs.length) return null;
+  const g = new THREE.Group();
+  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const edge = new THREE.LineBasicMaterial({ color: 0xe8590c });
+  for (const r of refs) {
+    const w = d.walls.find((x) => x.id === r.wallId);
+    const wm = m.levels.flatMap((l) => l.walls).find((x) => x.w.id === r.wallId);
+    if (!w || !wm) continue;
+    const sf = findSurface(m, w, r);
+    if (!sf) continue;
+    const z0 = levelOf(d, w.levelId).elevation, z1 = z0 + wm.height;
+    const L = wallLength(w);
+    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+    const off = (r.side === 'L' ? 1 : -1) * (w.thickness / 2 + 12);
+    const nx = -uy * off, ny = ux * off;
+    for (const [s0, s1] of sf.parts) {
+      const P = (s: number, z: number) => new THREE.Vector3(w.a.x + ux * s + nx, w.a.y + uy * s + ny, z);
+      const a = P(s0, z0), b = P(s1, z0), c = P(s1, z1), e = P(s0, z1);
+      const geo = new THREE.BufferGeometry().setFromPoints([a, b, c, a, c, e]);
+      g.add(new THREE.Mesh(geo, fill));
+      g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([a, b, c, e]), edge));
+    }
+  }
+  g.renderOrder = 3;
+  return g;
 }

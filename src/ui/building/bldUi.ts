@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import type { OpeningKind, SlabKind, ViewState } from '../../building/types';
+import type { SurfRef } from '../../building/surfaces';
 
 export type BTab = 'plan' | '3d' | 'sections' | 'tables' | 'sheets';
 
@@ -44,6 +45,8 @@ interface BldUi {
   levelId: string | null;
   tool: BTool;
   sel: string[];
+  /** 5.0: wall surfaces chosen for design (a side of a wall, or a room's part of it), with the walls in sel. */
+  surf: SurfRef[];
   state: ViewState;
   advanced: boolean;
   split: boolean;
@@ -56,7 +59,7 @@ interface BldUi {
   selSection: string | null;
   reset(projectId: string, levelId: string, renovation: boolean): void;
   setTool(t: BTool): void;
-  select(ids: string[]): void;
+  select(ids: string[], surf?: SurfRef[]): void;
 }
 
 const ADV_KEY = 'archicut-building-advanced';
@@ -68,6 +71,7 @@ export const useBldUi = create<BldUi>((set, get) => ({
   levelId: null,
   tool: { t: 'select' },
   sel: [],
+  surf: [],
   state: 'proposed',
   advanced: readAdv(),
   split: false,
@@ -78,10 +82,10 @@ export const useBldUi = create<BldUi>((set, get) => ({
   selSection: null,
   reset(projectId, levelId, renovation) {
     if (get().projectId === projectId) return;
-    set({ projectId, tab: 'plan', levelId, tool: { t: 'select' }, sel: [], state: renovation ? 'compare' : 'proposed', focus: null, selSection: null });
+    set({ projectId, tab: 'plan', levelId, tool: { t: 'select' }, sel: [], surf: [], state: renovation ? 'compare' : 'proposed', focus: null, selSection: null });
   },
-  setTool(t) { set({ tool: t, ...(t.t !== 'select' ? { sel: [] } : {}) }); },
-  select(ids) { set({ sel: ids }); },
+  setTool(t) { set({ tool: t, ...(t.t !== 'select' ? { sel: [], surf: [] } : {}) }); },
+  select(ids, surf) { set({ sel: ids, surf: surf ?? get().surf.filter((r) => ids.includes(r.wallId)) }); },
 }));
 
 export function setBldAdvanced(v: boolean) {

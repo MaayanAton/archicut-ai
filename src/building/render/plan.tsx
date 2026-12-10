@@ -11,7 +11,7 @@ import { tone, Halo } from '../../site/render/plan';
 import { fmtArea, mToStr } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
-import { furn, partBottom, partColor, partTop } from '../furniture';
+import { furn, itemParts, partBottom, partColor, partTop } from '../furniture';
 import { isRich, resolveFinish } from '../../materials/finish';
 import type { FloorFinish } from '../types';
 import { faceRange } from '../wall4';
@@ -62,7 +62,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
   const bw = ctx.bw;
   const w = 0.13 * ctx.pu;
   const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
-  const parts = item.parts(f.w, f.d, f.h).slice().sort((a, b) => partTop(a) - partTop(b));
+  const parts = itemParts(f).filter((p) => !(p.t === 'poly' && p.hidePlan)).sort((a, b) => partTop(a) - partTop(b));
   const stroke = opts.color ?? (bw ? '#222' : '#3d4248');
   const dashS = `${1.2 * ctx.pu} ${0.8 * ctx.pu}`;
   const dash = item.above || opts.dashed ? dashS : undefined;
@@ -73,7 +73,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
     const pd = above ? dashS : dash;
     const fill = item.above || above ? 'none' : bw ? '#ffffff' : p.c === 'lamp' ? '#fff3c8' : tone(partColor(p.c, f.color, f.color2, f.color3), false, 0.45);
     if (p.t === 'box' || p.t === 'slice') return <path key={i} d={d([T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], ctx)} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
-    if (p.t === 'poly') return <path key={i} d={d(p.pts.map(([x, y]) => T(x, y)), ctx)} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
+    if (p.t === 'poly') return <path key={i} d={[p.pts, ...(p.holes ?? [])].map((ring) => d(ring.map(([x, y]) => T(x, y)), ctx)).join(' ')} fillRule="evenodd" fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
     const c = ctx.T(T(p.cx, p.cy));
     return <circle key={i} cx={c.x} cy={c.y} r={p.r * ctx.k} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
   });
@@ -260,7 +260,7 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
       const fin = side === 'L' ? w.left : w.right;
       const fr = faceRange(wm.outline, w, side);
       if (isRich(fin)) line(side, fr[0], fr[1], tone(fin.color, false, 0.1), `wfl${w.id}${side}`, 0.35);
-      for (const zn of (w.zones ?? []).filter((q) => q.side === side && q.z0 <= 1200 && (q.z1 ?? 1e9) >= 1200)) {
+      for (const zn of (wm.zones ?? w.zones ?? []).filter((q) => q.side === side && q.z0 <= 1200 && (q.z1 ?? 1e9) >= 1200)) {
         line(side, Math.max(fr[0], zn.s0 ?? -1e9), Math.min(fr[1], zn.s1 ?? 1e9), tone(zn.finish.color, false, 0), `wz${zn.id}`, 0.55);
       }
     }
@@ -277,7 +277,8 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
   if (o.roofs !== false) for (const r of lm.roofs) {
     if (!r.g.outline.length) continue;
     nodes.push(<path key={`ro${r.id}`} data-el={r.id} d={d(r.g.outline, ctx)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
-    if (r.g.ridge) nodes.push(<path key={`rr${r.id}`} d={d(r.g.ridge, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
+    if (r.g.lines?.length) r.g.lines.forEach((l, i) => nodes.push(<path key={`rl${r.id}-${i}`} d={d(l, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />));
+    else if (r.g.ridge) nodes.push(<path key={`rr${r.id}`} d={d(r.g.ridge, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
   }
 
   // Room names and areas.

@@ -6,9 +6,10 @@
 
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { FURNITURE4 } from './furniture4';
+import { sinkBowls, sinkParts, tapAt } from './fixtures';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
-export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil';
+export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil' | 'steel' | 'steel2';
 
 export type Part =
   | { t: 'box'; x0: number; y0: number; x1: number; y1: number; z0: number; z1: number; c: PartColor }
@@ -16,7 +17,7 @@ export type Part =
   /** 4.0: a box whose bottom and top change linearly along local x (za at x0 → zb at x1): arches, vaults, slopes. */
   | { t: 'slice'; x0: number; x1: number; y0: number; y1: number; b0: number; b1: number; t0: number; t1: number; c: PartColor }
   /** 4.0: a prism over any polygon (local x, y pairs): wedges of spiral stairs, rounded shapes. */
-  | { t: 'poly'; pts: [number, number][]; z0: number; z1: number; c: PartColor };
+  | { t: 'poly'; pts: [number, number][]; z0: number; z1: number; c: PartColor; holes?: [number, number][][]; /** 5.0: not drawn in plan (lower bands of a curtain: the plan shows the top one). */ hidePlan?: true; /** 5.0: faces left open where bands of one sheet meet (no seams in 3D). */ open?: 'top' | 'bottom' | 'both' };
 
 /** Highest point of a part. */
 export const partTop = (p: Part) => (p.t === 'slice' ? Math.max(p.t0, p.t1) : p.z1);
@@ -62,7 +63,8 @@ export interface FurnItem {
   color: string;
   color2: string;
   material: string;
-  parts: (w: number, d: number, h: number) => Part[];
+  /** 5.0: opt holds the item's options (FurnItem.opts), when it has any. */
+  parts: (w: number, d: number, h: number, opt?: FurnOptValues) => Part[];
   /** Extra plan lines in local coordinates (pairs of points). */
   lines?: (w: number, d: number) => [number, number, number, number][];
   /** Drawn dashed in plan (items above eye level, such as upper cabinets). */
@@ -83,7 +85,28 @@ export interface FurnItem {
   note?: string;
   /** Item is new in 4.0. */
   v4?: boolean;
+  /** 5.0: outlines (local) cut out of the worktop under the item, and how deep (sinks set into a worktop). */
+  cutout?: (w: number, d: number) => { holes: [number, number][][]; depth: number };
+  /** 5.0: options of the item shown in its properties (curtain folds, sink bowls, tap style...). */
+  opts?: FurnOpt[];
+  /** Item is new in 5.0. */
+  v5?: boolean;
+  /** 5.0: items of one family (taps, curtains) can be switched from the properties, with preview pictures. */
+  family?: string;
+  /** 5.0: switching within the family keeps the item's size (curtains fit their window) instead of the new defaults. */
+  keepSize?: boolean;
+  /** 5.0: finishes offered as swatches for slot 1 (tap finishes). */
+  finishes?: string[];
+  /** 5.0: the slot whose fabric becomes see-through with the 'opacity' option (0..100). */
+  sheerSlot?: number;
+  /** 5.0: kept for existing projects but not offered in the library (replaced by a family). */
+  hidden?: boolean;
 }
+
+export type FurnOptValues = Record<string, number | string>;
+
+/** 5.0: an option of a library item, stored in Furniture.opt[key]. */
+export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0, y0, x1, y1, z0, z1, c });
 const cyl = (cx: number, cy: number, r: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'cyl', cx, cy, r, z0, z1, c });
@@ -178,7 +201,9 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'fridge', label: 'מקרר', cat: 'kitchen', keywords: 'מקרר', w: 900, d: 700, h: 1850, elev: 0, color: '#c4c8cc', color2: '#8e959c', material: 'metal', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => [[0, -d / 2, 0, -d / 2 + 60], [-w / 2, -d / 2 + 60, w / 2, -d / 2 + 60]] },
   { kind: 'oven', label: 'תנור', cat: 'kitchen', keywords: 'תנור אפייה', w: 600, d: 600, h: 860, elev: 0, color: '#2f3a44', color2: '#8e959c', material: 'metal', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 60, -d / 2 - 10, w / 2 - 60, -d / 2, 200, h - 200, 'glass')] },
   { kind: 'cooktop', label: 'כיריים', cat: 'kitchen', keywords: 'כיריים גז אינדוקציה', w: 600, d: 520, h: 10, elev: 900, color: '#1e2227', color2: '#8e959c', material: 'glass', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => cyl((sx * w) / 4, (sy * d) / 4, Math.min(w, d) / 7, h, h + 4, 'metal'))] },
-  { kind: 'kitchen-sink', label: 'כיור מטבח', cat: 'kitchen', keywords: 'כיור מטבח', w: 800, d: 500, h: 10, elev: 900, color: '#c4c8cc', color2: '#8e959c', material: 'metal', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 50, -d / 2 + 50, w / 2 - 50, d / 2 - 90, h, h + 3, 2), cyl(0, d / 2 - 45, 25, h, h + 300, 'metal')] },
+  // 5.0: a real sink set into the worktop under it (deck on the worktop, bowl going down), so it never disappears
+  // into the worktop in 3D. Same size, height and colours as in 3.0.
+  { kind: 'kitchen-sink', label: 'כיור מטבח', cat: 'kitchen', keywords: 'כיור מטבח', w: 800, d: 500, h: 10, elev: 900, color: '#c4c8cc', color2: '#8e959c', material: 'metal', parts: (w, d) => [...sinkParts({ cx: 0, cy: 0, w, d, z: 0, c: 1, inner: 2 }), ...tapAt('modern', 0, d / 2 - 45, 3, 'metal')], cutout: (w, d) => ({ holes: sinkBowls({ cx: 0, cy: 0, w, d, z: 0 }), depth: 200 }) },
   { kind: 'dining-table', label: 'שולחן אוכל', cat: 'kitchen', keywords: 'שולחן אוכל', w: 1800, d: 900, h: 750, elev: 0, color: '#a9784a', color2: '#2f3a44', material: 'wood', parts: (w, d, h) => table(w, d, h, 40) },
   { kind: 'dining-round', label: 'שולחן אוכל עגול', cat: 'kitchen', keywords: 'שולחן אוכל עגול', w: 1100, d: 1100, h: 750, elev: 0, color: '#a9784a', color2: '#2f3a44', material: 'wood', parts: (w, _d, h) => [cyl(0, 0, w / 4, 0, 30, 'dark'), cyl(0, 0, 50, 0, h - 40, 'dark'), cyl(0, 0, w / 2, h - 40, h, 1)] },
   { kind: 'dining-chair', label: 'כיסא אוכל', cat: 'kitchen', keywords: 'כיסא אוכל', w: 450, d: 500, h: 850, elev: 0, color: '#c9a37a', color2: '#2f3a44', material: 'wood', parts: chair },
@@ -202,6 +227,19 @@ const BASE_FURNITURE: FurnItem[] = [
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
 export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4];
+/** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
+export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
+
+/**
+ * 5.0: materials a newly placed item starts with. Wood planks (a floor look) become continuous furniture wood and
+ * tiled marble or granite become seamless slabs; items already in a project keep the materials they have.
+ */
+const MATS5: Record<string, string> = {
+  'oak-natural': 'fw-oak', 'oak-light': 'fw-oak-light', 'oak-dark': 'fw-oak-dark', 'oak-white': 'fw-ash', walnut: 'fw-walnut', maple: 'fw-maple', teak: 'fw-teak',
+  pine: 'fw-natural', 'wood-gray': 'fw-gray', 'wood-black': 'fw-black', 'wood-honey': 'fw-teak', 'wood-red': 'fw-cherry', wood: 'fw-oak', 'wood-rustic': 'fw-oak', 'wood-aged': 'fw-gray',
+  quartz: 'sl-quartz-white', 'marble-white': 'sl-carrara', 'marble-black': 'sl-nero', marble: 'sl-carrara', granite: 'sl-granite-gray',
+};
+export const defaultMats = (it: FurnItem): (string | null)[] | undefined => it.mats?.map((m) => (m && MATS5[m]) || m);
 
 const BY_KIND = new Map(FURNITURE.map((f) => [f.kind, f]));
 const UNKNOWN: FurnItem = { kind: 'unknown', label: 'פריט לא מוכר', cat: 'other', keywords: '', w: 500, d: 500, h: 500, elev: 0, color: '#999999', color2: '#777777', material: 'paint', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)] };
@@ -211,8 +249,8 @@ export const isKnownFurniture = (kind: string) => BY_KIND.has(kind);
 /** Search by Hebrew label or keyword (any word of the query). */
 /** Search by Hebrew label, keyword or category, with common synonyms (כורסה / כורסא, ארון / ארונות...). */
 export function searchFurniture(q: string): FurnItem[] {
-  if (!q.trim()) return FURNITURE;
-  return rankByLabel(FURNITURE.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q)), q, (f) => f.label);
+  if (!q.trim()) return LIBRARY;
+  return rankByLabel(LIBRARY.filter((f) => matchesQuery(`${f.label} ${f.keywords} ${f.sub ?? ''} ${FURN_CATEGORIES.find((c) => c.id === f.cat)?.label ?? ''}`, q)), q, (f) => f.label);
 }
 
 /** Resolves a part colour to a hex colour for an item. */
@@ -231,5 +269,22 @@ export function partColor(c: PartColor, color: string, color2: string, color3?: 
     case 'white': return '#fbfbfa';
     case 'dark': return '#3a3f45';
     case 'light': return '#efeee9';
+    case 'steel': return '#cfd3d7';
+    case 'steel2': return '#a9afb5';
   }
 }
+
+/** 5.0: the options of a placed item, with the defaults of its library item filled in. */
+export function optOf(f: { kind: string; opt?: FurnOptValues }): FurnOptValues {
+  const it = furn(f.kind);
+  const out: FurnOptValues = {};
+  for (const o of it.opts ?? []) {
+    const v = f.opt?.[o.key];
+    out[o.key] = o.kind === 'range' ? (typeof v === 'number' && Number.isFinite(v) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v)) : (o.def as number))
+      : typeof v === 'string' && o.choices?.some((c) => c.v === v) ? v : (o.def as string);
+  }
+  return out;
+}
+
+/** 5.0: the parts of a placed item (with its options). */
+export const itemParts = (f: { kind: string; w: number; d: number; h: number; opt?: FurnOptValues }): Part[] => furn(f.kind).parts(f.w, f.d, f.h, optOf(f));
