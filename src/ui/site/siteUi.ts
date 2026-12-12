@@ -31,6 +31,8 @@ interface SiteUi {
   curved: boolean;
   split: boolean;
   measure: MeasureResult | null;
+  /** 6.0: plants a scatter would add (shown on the plan while the scatter panel is open). */
+  scatterPreview: { p: Vec2; r: number }[] | null;
   reset(projectId: string): void;
   setTool(t: SiteTool): void;
   select(ids: string[]): void;
@@ -54,9 +56,10 @@ export const useSiteUi = create<SiteUi>((set, get) => ({
   // On a phone the drawing starts with the whole screen; the panel opens with one tap.
   panelOpen: typeof window === 'undefined' || window.innerWidth >= 600,
   measure: null,
+  scatterPreview: null,
   reset(projectId) {
     if (get().projectId === projectId) return;
-    set({ projectId, tab: 'plan', tool: { t: 'select' }, sel: [], selHp: null, selMound: null, selSection: null, measure: null });
+    set({ projectId, tab: 'plan', tool: { t: 'select' }, sel: [], selHp: null, selMound: null, selSection: null, measure: null, scatterPreview: null });
   },
   setTool(t) { set({ tool: t, measure: null, ...(t.t !== 'select' ? { sel: [], selHp: null, selMound: null } : {}) }); },
   select(ids) { set({ sel: ids, selHp: null, selMound: null }); },

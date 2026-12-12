@@ -23,7 +23,7 @@ import { useSiteUi } from './siteUi';
 import { setBuildingLook } from '../../building/three';
 import { setTextureQuality } from '../../materials/three';
 import { VizEngine, type LampDef } from '../../render6/engine';
-import { AutoQuality } from '../../render6/quality';
+import { AutoQuality, QUALITY } from '../../render6/quality';
 import { nearRadius } from '../../render6/landscape';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
@@ -335,8 +335,14 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     }
     const step = s.terrain.userData.step as number;
     const keep = new Set<THREE.Object3D>();
+    // 6.0 look: leafy plants (the same sizes as in the plan and the sections), swaying when the quality has wind.
+    const q6 = QUALITY[q.mode];
+    const leafy = q.mode !== 'performance';
+    let windy = false;
     for (const it of model.items) {
-      const g = elementGroup(it.e.id, it.s, model.terrain, step);
+      const green = leafy && it.s.prims.some((p) => p.role === 'foliage');
+      if (green && q6.wind) windy = true;
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind } : undefined);
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }
@@ -366,6 +372,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
     s.eng.setLamps(siteLamps(model));
+    s.eng.windy = windy;
     if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
     s.render();
   }, [model, d, qKey]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -13,6 +13,7 @@ import { linAt } from './prims';
 import { insetPolygon, pointInPoly, triangulate } from './poly';
 import { elementOutline } from './outline';
 import type { TerrainModel } from './terrain';
+import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -156,34 +157,80 @@ function offsetMaterial(base: THREE.Material, i: number): THREE.Material {
 }
 
 const groupCache = new WeakMap<ElementSolids, THREE.Group>();
+const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>();
+
+/** 6.0 look of plants: the element's kind and whether the quality has wind. */
+export interface VegDetail { kind: string; wind: boolean }
+/** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
+const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
+const CONIFERS = new Set(['tree-conifer']);
+const NO_LIMBS = new Set(['palm', 'tree-cypress', 'tree-conifer', 'tree-pine', 'tree-willow']);
+
+/** 6.0: leafy crowns, ragged conifers and trunks with limbs instead of the plain shapes (same envelopes). */
+function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: string): THREE.BufferGeometry | null | undefined {
+  if (pr.role === 'foliage') {
+    if (pr.t === 'ell') return crownGeometry({ cx: pr.c.x, cy: pr.c.y, zc: pr.zc, r: pr.r, rz: pr.rz, seed: seedOf(id, i), clipped: CLIPPED.has(kind) });
+    if (pr.t === 'cone' && CONIFERS.has(kind)) return coniferGeometry(pr.c.x, pr.c.y, pr.z0, pr.z1, pr.r, seedOf(id, i));
+    const g = primGeometry(pr);
+    return g ? foliageAttrs(g) : null;
+  }
+  if (pr.role === 'trunk' && pr.t === 'cyl') {
+    // Limbs into the largest crown above the trunk.
+    let crown: Extract<Prim, { t: 'ell' }> | null = null;
+    for (const q of s.prims) if (q.t === 'ell' && q.role === 'foliage' && q.zc > pr.z0 && (!crown || q.r > crown.r)) crown = q;
+    const limbs: THREE.Vector3[] = [];
+    if (crown && !NO_LIMBS.has(kind) && crown.r > pr.r * 4) {
+      const R = seedOf(id, 99);
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + (R % 100) / 30;
+        limbs.push(new THREE.Vector3(crown.c.x + Math.cos(a) * crown.r * 0.42, crown.c.y + Math.sin(a) * crown.r * 0.42, crown.zc - crown.rz * 0.05));
+      }
+    }
+    return trunkGeometry(pr.c.x, pr.c.y, pr.z0, pr.z1, pr.r, limbs);
+  }
+  return undefined;
+}
 
 /** One group per element (merged by material), cached per solids object. */
-export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number): THREE.Group {
-  const cached = groupCache.get(s);
-  if (cached) return cached;
+export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail): THREE.Group {
+  const vkey = veg ? `${veg.kind}|${veg.wind}` : '';
+  if (veg) { const c6 = groupCache6.get(s); if (c6 && c6.key === vkey) return c6.g; }
+  else { const cached = groupCache.get(s); if (cached) return cached; }
   const g = new THREE.Group();
   g.userData.id = id;
   const byMat = new Map<string, { color: string; role: string; geos: THREE.BufferGeometry[] }>();
   const byTex = new Map<string, { f: FinishLike; geos: THREE.BufferGeometry[] }>();
-  for (const pr of s.prims) {
-    if (pr.role === 'void') continue;
+  s.prims.forEach((pr, i) => {
+    if (pr.role === 'void') return;
+    if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
+      const vg = vegGeometry(pr, s, i, id, veg.kind);
+      if (vg === null) return;
+      if (vg) {
+        const role = pr.role === 'foliage' ? 'foliage6' : 'bark6';
+        const k = `${pr.color}|${role}`;
+        if (!byMat.has(k)) byMat.set(k, { color: pr.color, role, geos: [] });
+        byMat.get(k)!.geos.push(vg.index ? vg.toNonIndexed() : vg);
+        return;
+      }
+    }
     const geo = primGeometry(pr);
-    if (!geo) continue;
+    if (!geo) return;
     if (pr.tex) {
       const k = JSON.stringify(pr.tex);
       if (!byTex.has(k)) byTex.set(k, { f: pr.tex, geos: [] });
       byTex.get(k)!.geos.push(boxUV(geo, pr.tex));
-      continue;
+      return;
     }
     const role = pr.material === 'glass' ? 'glass' : pr.role;
     const k = `${pr.color}|${role}`;
     if (!byMat.has(k)) byMat.set(k, { color: pr.color, role, geos: [] });
     byMat.get(k)!.geos.push(geo.index ? geo.toNonIndexed() : geo);
-  }
+  });
   for (const { color, role, geos } of byMat.values()) {
-    const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((x) => { x.deleteAttribute('uv'); return x; }), false);
+    const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((x) => { if (x.getAttribute('uv')) x.deleteAttribute('uv'); return x; }), false);
     if (!geo) continue;
-    const m = new THREE.Mesh(geo, material(color, role));
+    const mat = role === 'foliage6' ? foliageMaterial(color, !!veg?.wind) : role === 'bark6' ? barkMaterial(color) : material(color, role);
+    const m = new THREE.Mesh(geo, mat);
     m.castShadow = true;
     m.receiveShadow = true;
     m.userData.id = id;
@@ -210,7 +257,8 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     m.userData.id = id;
     g.add(m);
   });
-  groupCache.set(s, g);
+  if (veg) groupCache6.set(s, { key: vkey, g });
+  else groupCache.set(s, g);
   return g;
 }
 
@@ -373,6 +421,8 @@ export function batchGroup(content: THREE.Group): THREE.Group {
     if (src.getAttribute('normal')) clean.setAttribute('normal', src.getAttribute('normal').clone());
     else clean.computeVertexNormals();
     if (src.getAttribute('uv') && (mat0(mesh) as THREE.MeshStandardMaterial).map) clean.setAttribute('uv', src.getAttribute('uv').clone());
+    // 6.0 foliage: shade and wind sway per vertex.
+    for (const a of ['color', 'sway']) if (src.getAttribute(a) && (mesh.material as THREE.Material).userData.foliage) clean.setAttribute(a, src.getAttribute(a).clone());
     if (src.index) clean.setIndex(src.index.clone());
     const geo = clean.index ? clean.toNonIndexed() : clean;
     geo.applyMatrix4(mesh.matrixWorld);
