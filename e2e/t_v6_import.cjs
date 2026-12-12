@@ -1,7 +1,7 @@
 // Version 6.0 plan import in a real browser: a synthetic plan image (drawn by e2e/fixtures, not a real project) as the
 // background of a new building, no detection before calibration, calibration by the 10.00 m dimension line, the
 // automatic draft shown dashed over the plan, adding it as ordinary walls, openings and rooms (closed rooms with the
-// right areas), and one undo step removing all of it.
+// right areas), one undo step removing all of it, and (6.0 limits) a dado over part of one surface's height.
 const path = require('path');
 const { check, start, done } = require('./lib.cjs');
 const { clickWorld } = require('./site_lib.cjs');
@@ -57,6 +57,37 @@ const OUT = process.env.SHOTS || '';
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(500);
   check(await page.getByTestId('floors-panel').count() === 0, 'one undo removes all the added walls, openings and rooms');
+  await page.keyboard.press('Control+y');
+  await page.waitForTimeout(500);
+  check(await page.getByTestId('floor-row').count() === 3, 'redo brings them back');
+
+  // ---- 6.0: wall design over part of the height (a 1.20 m dado on one room's part of the south wall) ----
+  await page.keyboard.press('Escape');
+  // the south wall is the lowest long, thin element of the plan: click just inside its inner (room) face
+  const south = await page.locator(`[data-testid="${P}"] [data-el]`).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 150 && r.height > 4 && r.height < 30).sort((a, b) => b.bottom - a.bottom)[0]);
+  await page.mouse.click(south.x + south.width * 0.25, south.y + 2);
+  await page.waitForTimeout(300);
+  if (OUT) await page.screenshot({ path: `${OUT}/limits-click.png` });
+  check(await page.getByTestId('surface-panel').count() === 1, 'a click on the inner side of the south wall chooses its surface');
+  const rowsBefore = await page.getByTestId('surface-row').evaluateAll((els) => els.map((e) => e.querySelector('[title]')?.getAttribute('title')));
+  const hs = page.getByTestId('surface-height');
+  await hs.getByRole('radio', { name: 'עד גובה' }).click();
+  await hs.getByRole('textbox', { name: 'עד גובה' }).fill('1.2');
+  const sp = page.getByTestId('picker-surface');
+  await sp.locator('[role=tab]', { hasText: /^קרמיקה$/ }).click();
+  await sp.locator('.mat-item').first().click();
+  await page.waitForTimeout(400);
+  const bands = await page.getByTestId('surface-band').allInnerTexts();
+  check(bands.length === 1 && bands[0].includes('חדר') && bands[0].includes('עד גובה 1200'), `the dado is listed for this surface only (${bands.join(' | ')})`);
+  const rowsAfter = await page.getByTestId('surface-row').evaluateAll((els) => els.map((e) => e.querySelector('[title]')?.getAttribute('title')));
+  check(JSON.stringify(rowsAfter) === JSON.stringify(rowsBefore), 'the full-height finish of every surface of the wall is unchanged');
+  await sp.locator('.mat-item').nth(1).click();
+  await page.waitForTimeout(300);
+  check(await page.getByTestId('surface-band').count() === 1, 'choosing another material replaces the dado (nothing piles up)');
+  if (OUT) await page.screenshot({ path: `${OUT}/limits-dado.png` });
+  await page.getByTestId('surface-band').getByRole('button').click();
+  await page.waitForTimeout(300);
+  check(await page.getByTestId('surface-band').count() === 0, 'the dado can be removed');
 
   done(errors);
   await browser.close();

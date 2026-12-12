@@ -7,7 +7,7 @@
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
-import { sinkBowls, sinkParts, tapAt } from './fixtures';
+import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
 export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil' | 'steel' | 'steel2';
@@ -213,7 +213,12 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'dining-chair', label: 'כיסא אוכל', cat: 'kitchen', keywords: 'כיסא אוכל', w: 450, d: 500, h: 850, elev: 0, color: '#c9a37a', color2: '#2f3a44', material: 'wood', parts: chair },
   // ---- bathrooms ----
   { kind: 'toilet', label: 'אסלה', cat: 'bath', keywords: 'אסלה שירותים', w: 380, d: 650, h: 780, elev: 0, color: '#fafafa', color2: '#fafafa', material: 'ceramic-white', parts: (w, d, h) => [box(-w / 2, d / 2 - 180, w / 2, d / 2, 0, h, 1), cyl(0, -d / 2 + w / 2 + 40, w / 2, 0, 400, 1), box(-w / 2 * 0.8, -d / 2 + w / 2 + 40, w / 2 * 0.8, d / 2 - 180, 0, 400, 1)] },
-  { kind: 'basin', label: 'כיור רחצה', cat: 'bath', keywords: 'כיור אמבטיה רחצה', w: 600, d: 450, h: 180, elev: 700, color: '#fafafa', color2: '#8e959c', material: 'ceramic-white', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), cyl(0, -20, Math.min(w, d) * 0.32, h, h + 3, 'light'), cyl(0, d / 2 - 50, 20, h, h + 200, 'metal')] },
+  { kind: 'basin', label: 'כיור רחצה', cat: 'bath', keywords: 'כיור אמבטיה רחצה', w: 600, d: 450, h: 180, elev: 700, color: '#fafafa', color2: '#8e959c', material: 'ceramic-white', parts: (w, d, h) => {
+    // 6.0: a real bowl sunk into the basin (it used to be a flat disc on a block)
+    const o = basinOutline(0, -20, Math.max(60, Math.min(w / 2 - 50, 230)), Math.max(60, Math.min(d / 2 - 70, 150)));
+    const dep = Math.max(40, Math.min(130, h - 40)), zc = Math.max(0, h - dep - 15);
+    return [...(zc > 0.5 ? [box(-w / 2, -d / 2, w / 2, d / 2, 0, zc, 1)] : []), { t: 'poly', pts: [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]], holes: [o], z0: zc, z1: h, c: 1 }, ...basinParts(o, h, dep, 1), cyl(0, d / 2 - 40, 20, h, h + 200, 'metal')];
+  } },
   { kind: 'shower', label: 'מקלחון', cat: 'bath', keywords: 'מקלחון מקלחת', w: 900, d: 900, h: 2000, elev: 0, color: '#f0f0ee', color2: '#a9cde0', material: 'ceramic', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, 40, 1), box(-w / 2, -d / 2, w / 2, -d / 2 + 10, 40, h, 'glass'), box(-w / 2, -d / 2, -w / 2 + 10, d / 2, 40, h, 'glass')], lines: (w, d) => [[-w / 2, -d / 2, w / 2, d / 2], [-w / 2, d / 2, w / 2, -d / 2]] },
   { kind: 'bathtub', label: 'אמבטיה', cat: 'bath', keywords: 'אמבטיה אמבט', w: 1700, d: 750, h: 560, elev: 0, color: '#fafafa', color2: '#e6eef2', material: 'ceramic-white', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h - 5, 1), box(-w / 2 + 70, -d / 2 + 70, w / 2 - 70, d / 2 - 70, h - 5, h, 2)] },
   { kind: 'bath-cabinet', label: 'ארון אמבטיה', cat: 'bath', keywords: 'ארון אמבטיה', w: 800, d: 460, h: 550, elev: 300, color: '#a9784a', color2: '#fafafa', material: 'wood', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => doorLines(w, d, 2) },
