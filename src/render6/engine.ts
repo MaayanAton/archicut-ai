@@ -1,0 +1,453 @@
+// 6.0: the rendering engine of the 3D views ("Visual Revolution"). One WebGL renderer draws, in this order:
+//   1. the far layer: an atmospheric sky and the chosen landscape (sea, hills, town...), with its own depth range;
+//   2. the project (building or site) lit by the sun for the chosen hour, by the sky and landscape around it (image
+//      based lighting from a cube map of the far layer), by window light and by lamps;
+//   3. effects: ambient occlusion (soft contact shadows), glow of bright lights, depth of field for photos, a filmic
+//      tone curve, colour adjustment and anti-aliasing.
+// The engine does not know buildings or sites: the views add their own objects to `scene` and call render().
+
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { QUALITY, type QualityMode, type QualitySpec } from './quality';
+import { DEFAULT_SUN, daylight, sunAzAlt, sunVector } from './sun';
+import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
+import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
+
+export interface EnvSettings {
+  landscape: LandscapeId;
+  /** Direction of the landscape's main view (sea, lake), degrees counter-clockwise from +X. */
+  viewDir: number;
+  hour: number;
+  day: number;
+  lat: number;
+  /** Plan north, degrees from +Y counter-clockwise (the project's north). */
+  north: number;
+  clouds: number;
+  /** Exposure in stops (-2..2), brightness, contrast, saturation (-1..1), warmth (-1..1), vignette (0..1). */
+  exposure: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  warmth: number;
+  vignette: number;
+  /** Strength of the sun and of the sky light (multipliers, 0..2). */
+  sunPower: number;
+  skyPower: number;
+}
+
+export const DEFAULT_ENV: EnvSettings = {
+  landscape: 'hills', viewDir: -90, hour: DEFAULT_SUN.hour, day: DEFAULT_SUN.day, lat: DEFAULT_SUN.lat, north: 0, clouds: 0.25,
+  exposure: 0, brightness: 0, contrast: 0.08, saturation: 0.06, warmth: 0, vignette: 0.18, sunPower: 1, skyPower: 1,
+};
+
+export type ToneMap = 'aces' | 'agx' | 'neutral';
+
+const GRADE_SHADER = {
+  uniforms: { tDiffuse: { value: null }, brightness: { value: 0 }, contrast: { value: 0 }, saturation: { value: 0 }, warmth: { value: 0 }, vignette: { value: 0 }, aspect: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float brightness, contrast, saturation, warmth, vignette, aspect; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec3 col = c.rgb + brightness * 0.25;
+      col = (col - 0.5) * (1.0 + contrast) + 0.5;
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, 1.0 + saturation);
+      col *= vec3(1.0 + warmth * 0.08, 1.0 + warmth * 0.01, 1.0 - warmth * 0.09);
+      vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
+      col *= 1.0 - vignette * smoothstep(0.35, 1.05, length(d) * 1.25);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+    }`,
+};
+
+let areaInit = false;
+
+export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h: number }
+
+export class VizEngine {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly far = new THREE.Scene();
+  readonly farCam = new THREE.PerspectiveCamera(45, 1, 1000, 6e7);
+  camera: THREE.Camera;
+  readonly sky: SkyUniforms = skyUniforms();
+  readonly dome = new SkyDome(this.sky);
+  readonly sun = new THREE.DirectionalLight(0xffffff, 3);
+  readonly farSun = new THREE.DirectionalLight(0xffffff, 3);
+  readonly farHemi = new THREE.HemisphereLight(0xbfd4ff, 0x5a5242, 0.9);
+  readonly fill = new THREE.HemisphereLight(0xdfe8ff, 0x8a7a66, 0);
+  mode: QualityMode = 'balanced';
+  q: QualitySpec = QUALITY.balanced;
+  env: EnvSettings = { ...DEFAULT_ENV };
+  toneMap: ToneMap = 'aces';
+  night = 0;
+  sunDir = new THREE.Vector3(0, -0.5, 0.7);
+  landscape: Landscape | null = null;
+  bounds = { c: new THREE.Vector3(), R: 10000, groundZ: 0 };
+  /** Inside a building the sky light is weaker (it only enters through openings). */
+  interior = 0;
+  private landKey = '';
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private cubeRT: THREE.WebGLCubeRenderTarget | null = null;
+  private envDirty = true;
+  private pmrem: THREE.PMREMGenerator;
+  private composer!: EffectComposer;
+  private farPass!: RenderPass;
+  private mainPass!: RenderPass;
+  private gtao: GTAOPass | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  bokeh: BokehPass | null = null;
+  private grade!: ShaderPass;
+  private aaPass: SMAAPass | FXAAPass | null = null;
+  private size = { w: 1, h: 1 };
+  private windowLights: THREE.RectAreaLight[] = [];
+  private windows: WindowLight[] = [];
+  /** Background when the landscape layer is off (orthographic views, white sheets). */
+  plainBackground: THREE.Color | null = null;
+  /** Called after the environment changed (the views redraw). */
+  onChange: (() => void) | null = null;
+
+  constructor(opts: { preserve?: boolean } = {}) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: opts.preserve ?? true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
+    this.farCam.up.set(0, 0, 1);
+    this.far.add(this.dome, this.farSun, this.farSun.target, this.farHemi);
+    this.farHemi.up.set(0, 0, 1);
+    this.fill.up.set(0, 0, 1);
+    this.sun.castShadow = true;
+    this.scene.add(this.sun, this.sun.target, this.fill);
+    if (!areaInit) { RectAreaLightUniformsLib.init(); areaInit = true; }
+    this.buildComposer();
+  }
+
+  get canvas() { return this.renderer.domElement; }
+
+  // ------------------------------------------------------------ quality
+
+  setQuality(mode: QualityMode) {
+    this.mode = mode;
+    this.q = QUALITY[mode];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio));
+    this.renderer.shadowMap.enabled = this.q.shadows;
+    this.sun.castShadow = this.q.shadows;
+    this.sun.shadow.mapSize.set(this.q.shadowMap, this.q.shadowMap);
+    this.sun.shadow.radius = this.q.shadowRadius;
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+    this.landKey = '';
+    this.envDirty = true;
+    this.buildComposer();
+    this.resize(this.size.w, this.size.h);
+    this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
+  }
+
+  private buildComposer() {
+    this.composer?.dispose();
+    this.gtao?.dispose();
+    this.bloom?.dispose();
+    this.bokeh?.dispose();
+    const w = Math.max(1, this.size.w), h = Math.max(1, this.size.h);
+    const pr = this.renderer.getPixelRatio();
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.q.aa === 'none' ? 0 : 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.farPass = new RenderPass(this.far, this.farCam);
+    this.mainPass = new RenderPass(this.scene, this.camera);
+    this.mainPass.clear = false;
+    this.mainPass.clearDepth = true;
+    this.composer.addPass(this.farPass);
+    this.composer.addPass(this.mainPass);
+    this.gtao = null;
+    if (this.q.ao) {
+      const g = new GTAOPass(this.scene, this.camera, w, h);
+      g.updateGtaoMaterial({ radius: 650, distanceExponent: 1.6, thickness: 900, scale: 1.15, samples: this.q.aoSamples, distanceFallOff: 1, screenSpaceRadius: false });
+      g.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+      g.blendIntensity = 0.9;
+      this.gtao = g;
+      this.composer.addPass(g);
+    }
+    this.bokeh = new BokehPass(this.scene, this.camera, { focus: 4000, aperture: 0.00002, maxblur: 0.006 });
+    this.bokeh.enabled = false;
+    this.composer.addPass(this.bokeh);
+    this.bloom = null;
+    if (this.q.bloom) {
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.5, 1.6);
+      this.composer.addPass(this.bloom);
+    }
+    this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(GRADE_SHADER);
+    this.composer.addPass(this.grade);
+    this.aaPass = this.q.aa === 'smaa' ? new SMAAPass() : this.q.aa === 'fxaa' ? new FXAAPass() : null;
+    if (this.aaPass) this.composer.addPass(this.aaPass);
+  }
+
+  // ------------------------------------------------------------ size, camera
+
+  resize(w: number, h: number) {
+    if (!w || !h) return;
+    this.size = { w, h };
+    this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
+    (this.grade.uniforms.aspect as { value: number }).value = w / h;
+  }
+
+  setCamera(cam: THREE.Camera) {
+    this.camera = cam;
+    this.mainPass.camera = cam;
+    if (this.gtao) this.gtao.camera = cam;
+    if (this.bokeh) (this.bokeh as unknown as { camera: THREE.Camera }).camera = cam;
+  }
+
+  /** Size of the project: centre, radius and ground level (mm). Fits the sun's shadow and the near ground. */
+  setBounds(c: THREE.Vector3, R: number, groundZ: number) {
+    const moved = c.distanceTo(this.bounds.c) > 200 || Math.abs(R - this.bounds.R) > 200 || Math.abs(groundZ - this.bounds.groundZ) > 10;
+    this.bounds = { c: c.clone(), R, groundZ };
+    if (moved) { this.landKey = ''; this.envDirty = true; }
+    this.placeSun();
+  }
+
+  // ------------------------------------------------------------ environment
+
+  setEnv(e: Partial<EnvSettings>) {
+    const prev = this.env;
+    this.env = { ...this.env, ...e };
+    if (prev.landscape !== this.env.landscape || prev.viewDir !== this.env.viewDir) this.landKey = '';
+    if (prev.hour !== this.env.hour || prev.day !== this.env.day || prev.lat !== this.env.lat || prev.north !== this.env.north || prev.clouds !== this.env.clouds || prev.skyPower !== this.env.skyPower) this.envDirty = true;
+    this.placeSun();
+  }
+
+  setToneMap(t: ToneMap) {
+    this.toneMap = t;
+    this.renderer.toneMapping = t === 'agx' ? THREE.AgXToneMapping : t === 'neutral' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
+  }
+
+  private placeSun() {
+    const e = this.env;
+    const { az, alt } = sunAzAlt({ hour: e.hour, day: e.day, lat: e.lat });
+    const v = sunVector(az, alt, e.north);
+    this.sunDir.set(v[0], v[1], v[2]).normalize();
+    const L = daylight(alt);
+    this.night = L.night;
+    const { c, R } = this.bounds;
+    // The sun: a directional light whose shadow covers the project.
+    const dir = this.sunDir.clone();
+    if (dir.z < 0.02) dir.z = 0.02;
+    const moon = L.night > 0.5;
+    this.sun.position.copy(c).addScaledVector(moon ? new THREE.Vector3(-0.4, 0.5, 0.75).normalize() : dir.normalize(), R * 3);
+    this.sun.target.position.copy(c);
+    this.sun.target.updateMatrixWorld();
+    this.sun.color.setRGB(...(moon ? [0.55, 0.65, 1] as [number, number, number] : L.sun));
+    this.sun.intensity = (moon ? 0.12 : L.sunI) * e.sunPower;
+    const sc = this.sun.shadow.camera;
+    sc.left = -R * 1.25; sc.right = R * 1.25; sc.top = R * 1.25; sc.bottom = -R * 1.25; sc.near = R * 0.5; sc.far = R * 6;
+    sc.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = Math.max(8, R * 0.0006);
+    this.farSun.position.copy(dir).multiplyScalar(1e6);
+    this.farSun.color.copy(this.sun.color);
+    this.farSun.intensity = this.sun.intensity * 0.9;
+    this.farHemi.intensity = 0.35 + 0.9 * (1 - L.night);
+    this.farHemi.color.setRGB(...L.sky).multiplyScalar(1);
+    this.sky.sunDir.value.copy(this.sunDir);
+    this.sky.night.value = L.night;
+    this.sky.clouds.value = e.clouds;
+    this.sky.skyIntensity.value = e.skyPower;
+    this.renderer.toneMappingExposure = Math.pow(2, e.exposure) * L.exposure;
+    const g = this.grade.uniforms;
+    (g.brightness as { value: number }).value = e.brightness;
+    (g.contrast as { value: number }).value = e.contrast;
+    (g.saturation as { value: number }).value = e.saturation;
+    (g.warmth as { value: number }).value = e.warmth;
+    (g.vignette as { value: number }).value = e.vignette;
+    this.landscape?.setLight(L.night);
+    this.updateWindowLights();
+  }
+
+  /** Builds the landscape again when its kind, direction, the project's size or the quality changed. */
+  private ensureLandscape() {
+    const { c, R, groundZ } = this.bounds;
+    const key = `${this.env.landscape}|${this.env.viewDir}|${Math.round(c.x / 500)}|${Math.round(c.y / 500)}|${Math.round(R / 500)}|${groundZ}|${this.q.landscapeDensity}`;
+    if (key === this.landKey) return;
+    this.landKey = key;
+    if (this.landscape) { this.far.remove(this.landscape.far); this.scene.remove(this.landscape.near); this.landscape.dispose(); }
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), dir: this.env.viewDir, density: this.q.landscapeDensity }, this.sky);
+    this.far.add(this.landscape.far);
+    this.scene.add(this.landscape.near);
+    this.sky.groundColor.value.copy(this.landscape.groundColor);
+    const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;
+    this.far.fog = new THREE.Fog(0xb9c6d2, fogFar * 0.05, fogFar);
+    this.landscape.setLight(this.night);
+    this.envDirty = true;
+  }
+
+  /** Haze colour: the sky's colour near the horizon, from the sun's height. */
+  private hazeColor(): THREE.Color {
+    const alt = Math.asin(this.sunDir.z) * (180 / Math.PI);
+    const day = new THREE.Color(0.62, 0.71, 0.82), gold = new THREE.Color(0.95, 0.66, 0.45), night = new THREE.Color(0.02, 0.026, 0.045);
+    const c = alt > 12 ? day : alt > 0 ? gold.clone().lerp(day, alt / 12) : gold.clone().lerp(night, Math.min(1, -alt / 8));
+    return c.multiplyScalar(this.env.skyPower);
+  }
+
+  /** The image-based light: the far layer (sky and landscape) captured in a cube map around the project. */
+  private updateEnvironment() {
+    if (!this.envDirty) return;
+    this.envDirty = false;
+    const size = this.q.envSize;
+    if (!this.cubeRT || this.cubeRT.width !== size) { this.cubeRT?.dispose(); this.cubeRT = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }); }
+    const cubeCam = new THREE.CubeCamera(1000, 6e7, this.cubeRT);
+    const { c, R, groundZ } = this.bounds;
+    cubeCam.position.set(c.x, c.y, groundZ + 1600 + R * 0.02);
+    this.dome.position.copy(cubeCam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
+    if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    cubeCam.update(this.renderer, this.far);
+    this.envRT?.dispose();
+    this.envRT = this.pmrem.fromCubemap(this.cubeRT.texture);
+    this.scene.environment = this.envRT.texture;
+  }
+
+  /** The cube map of the far layer (for reflections in water, for the path tracer's background). */
+  get envCube(): THREE.CubeTexture | null { return this.cubeRT?.texture ?? null; }
+
+  // ------------------------------------------------------------ window light
+
+  /** Soft sky light entering through windows (the nearest to the camera, as many as the quality allows). */
+  setWindows(list: WindowLight[]) { this.windows = list; this.updateWindowLights(); }
+
+  private updateWindowLights() {
+    const n = this.q.windowLights;
+    const cam = this.camera.position;
+    const pick = this.windows.slice().sort((a, b) => a.c.distanceTo(cam) - b.c.distanceTo(cam)).slice(0, n);
+    while (this.windowLights.length > pick.length) { const l = this.windowLights.pop()!; this.scene.remove(l); l.dispose(); }
+    while (this.windowLights.length < pick.length) { const l = new THREE.RectAreaLight(0xffffff, 1, 1, 1); this.windowLights.push(l); this.scene.add(l); }
+    const L = daylight(Math.asin(Math.max(-1, Math.min(1, this.sunDir.z))) * (180 / Math.PI));
+    pick.forEach((wl, i) => {
+      const l = this.windowLights[i];
+      l.width = wl.w; l.height = wl.h;
+      l.position.copy(wl.c);
+      l.up.set(0, 0, 1);
+      l.lookAt(wl.c.clone().add(wl.n));
+      l.color.setRGB(...L.sky);
+      l.intensity = 2.2 * L.skyI * this.env.skyPower * (1 - this.night * 0.95);
+    });
+  }
+
+  // ------------------------------------------------------------ rendering
+
+  private syncFar() {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const persp = (cam as THREE.PerspectiveCamera).isPerspectiveCamera;
+    this.farPass.enabled = persp && !this.plainBackground;
+    if (persp) {
+      this.farCam.position.copy(cam.position);
+      this.farCam.quaternion.copy(cam.quaternion);
+      this.farCam.fov = cam.fov;
+      this.farCam.aspect = cam.aspect;
+      this.farCam.zoom = cam.zoom;
+      const view = cam.view;
+      if (view?.enabled) this.farCam.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
+      else this.farCam.clearViewOffset();
+      this.farCam.near = Math.max(1000, nearRadius(this.bounds.R) * 0.2);
+      this.farCam.updateProjectionMatrix();
+      this.farCam.updateMatrixWorld();
+      this.dome.follow(this.farCam, 4e7);
+      if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    }
+    this.mainPass.clear = !this.farPass.enabled;
+    this.scene.background = this.farPass.enabled ? null : (this.plainBackground ?? this.hazeColor());
+    this.scene.environmentIntensity = (1 - this.interior * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
+    this.fill.intensity = this.night * 0.25;
+  }
+
+  render() {
+    this.ensureLandscape();
+    this.updateEnvironment();
+    this.syncFar();
+    this.sky.time.value = performance.now() / 1000;
+    this.composer.render();
+  }
+
+  /** Effects that need a moving picture (water, clouds, wind) — the views keep redrawing while true. */
+  get animated() { return this.q.wind && !!this.landscape?.waterZ; }
+
+  /** Depth of field for photos: focus distance (mm) and strength (0 = off). */
+  setDof(focus: number, strength: number) {
+    if (!this.bokeh) return;
+    this.bokeh.enabled = strength > 0;
+    const u = (this.bokeh as unknown as { uniforms: Record<string, { value: number }> }).uniforms;
+    u.focus.value = focus;
+    u.aperture.value = 0.000004 + strength * 0.00004;
+    u.maxblur.value = 0.004 + strength * 0.008;
+  }
+
+  /**
+   * A still image of the current camera at w × h pixels (large sizes are rendered in tiles and joined, so 4K works on
+   * ordinary graphics cards). Returns a canvas.
+   */
+  still(w: number, h: number): HTMLCanvasElement {
+    const cam = this.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    const oldSize = { ...this.size };
+    const oldPR = this.renderer.getPixelRatio();
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const g = out.getContext('2d')!;
+    const tile = w * h > 2560 * 1440 ? 2 : 1;
+    const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
+    this.renderer.setPixelRatio(1);
+    const vig = (this.grade.uniforms.vignette as { value: number }).value;
+    if (tile > 1) (this.grade.uniforms.vignette as { value: number }).value = 0;
+    try {
+      this.resize(tw, th);
+      if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
+      for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) {
+        if (tile > 1) cam.setViewOffset(w, h, tx * tw, ty * th, tw, th); else cam.clearViewOffset();
+        cam.updateProjectionMatrix();
+        this.render();
+        g.drawImage(this.canvas, 0, 0, tw, th, tx * tw, ty * th, tw, th);
+      }
+    } finally {
+      cam.clearViewOffset();
+      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      this.renderer.setPixelRatio(oldPR);
+      this.resize(oldSize.w, oldSize.h);
+      if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
+      cam.updateProjectionMatrix();
+    }
+    if (tile > 1 && vig > 0) {
+      const grd = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
+      grd.addColorStop(0, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, `rgba(0,0,0,${vig * 0.9})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, w, h);
+    }
+    return out;
+  }
+
+  dispose() {
+    this.landscape?.dispose();
+    this.envRT?.dispose();
+    this.cubeRT?.dispose();
+    this.pmrem.dispose();
+    this.composer.dispose();
+    this.gtao?.dispose();
+    this.bloom?.dispose();
+    for (const l of this.windowLights) l.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+}
+
+export { THREE };

@@ -284,6 +284,23 @@ function curvedOpening(om: OpeningModel, base: number, t: number, curve: (x: num
   return decoFrame(om, base, t, out);
 }
 
+/**
+ * 4.0 / 5.0: the finish of an item's part by its colour slot (1, 2, 3), when the slot has a material; otherwise the
+ * item keeps its plain 3.0 colour (undefined). 5.0: the slot's full finish (gloss, size) when it was edited, and a
+ * see-through fabric when the item has one. Exported for the detailed 3D models of 6.0.
+ */
+export function slotFinish(f: Furniture, c: Part['c'], color: string): FinishLike | undefined {
+  if (typeof c !== 'number') return undefined;
+  const item = furn(f.kind);
+  const m = f.mats?.[c - 1];
+  const fin = f.fins?.[c - 1];
+  let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
+  // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
+  const clear = f.opt?.clear;
+  if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
+  return t;
+}
+
 function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const item = furn(f.kind);
   const z = levelZ + f.elev;
@@ -293,16 +310,7 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const lampColor = lampOn ? lightColor(f.light?.temp) : '#d9d5cc';
   // 4.0: materials of the parts by slot (1, 2, 3). Without mats the item keeps its plain 3.0 colours.
   // 5.0: the slot's full finish (gloss, size) when it was edited, and a see-through fabric when the item has one.
-  const texOf = (c: Part['c'], color: string): FinishLike | undefined => {
-    if (typeof c !== 'number') return undefined;
-    const m = f.mats?.[c - 1];
-    const fin = f.fins?.[c - 1];
-    let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
-    // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
-    const clear = f.opt?.clear;
-    if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
-    return t;
-  };
+  const texOf = (c: Part['c'], color: string): FinishLike | undefined => slotFinish(f, c, color);
   /** 5.0: wood grain and stone slabs run along the long side of each part (and turn with the item). */
   const grainOf = (p: Part, tex: FinishLike | undefined): { grain: number } | {} => {
     if (!tex || !DIRECTIONAL.test(mat(tex.material).pattern)) return {};

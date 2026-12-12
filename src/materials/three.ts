@@ -4,6 +4,14 @@
 import * as THREE from 'three';
 import { resolveFinish, type FinishLike } from './finish';
 import { drawTexture, repeatMM, texKey, type TexSpec } from './texture';
+import { normalMapOf, reliefOf, thinGlass } from '../render6/pbr';
+
+/**
+ * 6.0: physically based looks (relief maps, sheen on fabrics, clear coat on polished stone, thin glass) and a scene
+ * environment for reflections. Off = the 5.0 look exactly (used by tests that compare with 5.0 and by old views).
+ */
+export const v6 = { on: false, normalMaps: true, texPx: 512, sceneEnv: false };
+export function setV6(o: Partial<typeof v6>) { Object.assign(v6, o); }
 
 const texCache = new Map<string, THREE.Texture>();
 const matCache = new Map<string, THREE.Material>();
@@ -30,7 +38,7 @@ function canvasTexture(spec: TexSpec, maxPx: number): THREE.Texture | null {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   t.generateMipmaps = true;
-  if (texCache.size > 160) {
+  if (texCache.size > (maxPx > 512 ? 70 : 160)) {
     // Unused textures are released (oldest first); materials using them are dropped from the cache too.
     for (const [k, v] of texCache) { texCache.delete(k); v.dispose(); if (texCache.size < 110) break; }
     for (const [k, m] of matCache) { const mm = m as THREE.MeshStandardMaterial; if (mm.map && !(mm.map.image instanceof HTMLImageElement) && ![...texCache.values()].includes(mm.map)) { matCache.delete(k); m.dispose(); } }
@@ -92,9 +100,10 @@ function studioEnv(): THREE.CubeTexture | null {
 
 export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide): THREE.Material {
   const r = resolveFinish(f);
-  const key = `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}`;
+  const key = `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}|${v6.on ? `6${v6.normalMaps ? 'n' : ''}${v6.texPx}${v6.sceneEnv ? 'e' : ''}` : ''}`;
   const hit = matCache.get(key);
   if (hit) return hit;
+  if (v6.on) { const m = finishMaterial6(r, side); matCache.set(key, m); return m; }
   const map = r.img ? imageTexture(r.img) : r.textured ? canvasTexture(r.spec, quality === 'high' ? 512 : 256) : null;
   const clear = r.opacity < 0.99;
   const m = new THREE.MeshStandardMaterial({
@@ -119,4 +128,36 @@ export function finishRepeat(f: FinishLike): { w: number; h: number } {
   const r = resolveFinish(f);
   if (r.img) return { w: r.spec.tw, h: r.spec.th };
   return repeatMM(r.spec);
+}
+
+/** 6.0: the physically based material of a finish (see v6). Same colour, texture and size as 5.0. */
+function finishMaterial6(r: ReturnType<typeof resolveFinish>, side: THREE.Side): THREE.Material {
+  const pat = r.def.pattern;
+  if (pat === 'glass' || pat === 'glass-deco' || r.def.cat === 'glass') {
+    if (pat === 'glass-deco' || r.opacity > 0.7) return thinGlass(r.rough > 0.3 ? 'frosted' : 'textured', r.spec.color);
+    return thinGlass(r.metal > 0.4 ? 'reflective' : r.opacity > 0.4 ? 'tinted' : 'clear', r.spec.color);
+  }
+  const map = r.img ? imageTexture(r.img) : r.textured ? canvasTexture(r.spec, v6.texPx) : null;
+  const clear = r.opacity < 0.99;
+  const rel = reliefOf(r.def);
+  const m = new THREE.MeshPhysicalMaterial({
+    color: map ? 0xffffff : r.spec.color,
+    map,
+    roughness: r.rough,
+    metalness: r.metal,
+    transparent: clear,
+    opacity: r.opacity,
+    depthWrite: !clear,
+    side: clear ? THREE.DoubleSide : side,
+  });
+  if (map && v6.normalMaps && !r.img) {
+    const nm = normalMapOf(map);
+    if (nm) { m.normalMap = nm; m.normalScale.set(rel.normal, rel.normal); }
+  }
+  if (rel.sheen) { m.sheen = rel.sheen; m.sheenRoughness = 0.75; m.sheenColor = new THREE.Color(r.spec.color).lerp(new THREE.Color('#ffffff'), 0.35); }
+  if (rel.clearcoat && r.rough < 0.6) { m.clearcoat = rel.clearcoat; m.clearcoatRoughness = Math.max(0.04, r.rough * 0.5); }
+  if (clear) { m.userData.castShadow = r.opacity > 0.55; m.alphaToCoverage = false; }
+  // Without a scene environment (old views), metals still need something to reflect.
+  if (!v6.sceneEnv && (r.metal >= 0.5 || (r.def.cat === 'slab' && r.rough <= 0.3))) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = r.metal >= 0.5 ? 1 : 0.35; } }
+  return m;
 }
