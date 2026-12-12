@@ -20,6 +20,11 @@ import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
+import { elementOutline } from '../../site/outline';
+import type { GroundHole } from '../../render6/groundHoles';
+
+/** Kinds whose ground is dug out (basins). */
+const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
 import { setBuildingLook } from '../../building/three';
 import { setTextureQuality } from '../../materials/three';
 import { VizEngine, type LampDef } from '../../render6/engine';
@@ -340,7 +345,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const leafy = q.mode !== 'performance';
     let windy = false;
     for (const it of model.items) {
-      const green = leafy && it.s.prims.some((p) => p.role === 'foliage');
+      const green = leafy && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
       if (green && q6.wind) windy = true;
       const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind } : undefined);
       keep.add(g);
@@ -367,8 +372,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       for (const p of [v2(fx, dom.minY), v2(fx, dom.maxY), v2(dom.minX, fy), v2(dom.maxX, fy)]) edgeZ = Math.min(edgeZ, model.terrain.z(p));
     }
     if (!Number.isFinite(edgeZ)) edgeZ = model.terrain.base;
-    // The site terrain cuts its own pond and fountain holes; the landscape's near ground lies below it, so it needs none.
-    setGroundHoles([]);
+    // The landscape's near ground lies just below the site; where the site's ground is dug out (ponds, pools,
+    // fountains) it is left out too, so it does not show inside the basins.
+    const holes: GroundHole[] = [];
+    for (const it of model.items) {
+      if (!DUG.has(it.e.kind)) continue;
+      const ol = elementOutline(it.e);
+      if (!ol.length) continue;
+      const xs = ol.map((p) => p.x), ys = ol.map((p) => p.y);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      holes.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain' });
+    }
+    setGroundHoles(holes);
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
     s.eng.setLamps(siteLamps(model));
@@ -478,7 +493,23 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     onPointerLeave: () => walkRef.current.keys.delete(k),
   });
 
-  // 6.0: keyboard: T = top view, Esc leaves the walkthrough (only in the full 3D tab).
+  /** 6.0: F brings the selected elements to the middle of the view, close up, from the current direction. */
+  const focusSelection = () => {
+    const s = st.current;
+    const ids = new Set(useSiteUi.getState().sel);
+    if (!s || !ids.size || s.camera !== s.persp) return;
+    const box = new THREE.Box3();
+    for (const g of s.content.children) if (ids.has(g.userData.id)) box.expandByObject(g);
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3()), r = Math.max(1500, box.getSize(new THREE.Vector3()).length() / 2);
+    const dir = s.camera.position.clone().sub(s.controls.target).normalize();
+    const dist = r / Math.sin(THREE.MathUtils.degToRad(s.persp.fov / 2)) * 1.1;
+    s.tween = { p0: s.camera.position.clone(), p1: c.clone().addScaledVector(dir, dist), t0: s.controls.target.clone(), t1: c, start: performance.now(), dur: 650 };
+    setPreset('cam');
+    s.render();
+  };
+
+  // 6.0: keyboard: T = top view, F = the selection close up, Esc leaves the walkthrough (only in the full 3D tab).
   useEffect(() => {
     if (compact) return;
     const k = (e: KeyboardEvent) => {
@@ -487,6 +518,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
       if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
+      if (e.code === 'KeyF' && !walkRef.current.on) focusSelection();
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -617,7 +649,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} />
         )}
         <div className={`three-hint small ${compact ? '' : 'top'}`}>
-          {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה'}
+          {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : `גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}
           {selEl && !walk && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}
         </div>
       </div>

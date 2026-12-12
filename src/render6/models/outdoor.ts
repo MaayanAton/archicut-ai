@@ -8,31 +8,13 @@ import { doubleSided } from './generic';
 import { rng } from '../noise';
 import type { Ctx, Model } from './living';
 import { POOL_WATER } from '../../building/furniture6';
+import { waterMaterial } from '../water';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const tone = (hex: string, k: number) => { const c = new THREE.Color(hex); c.offsetHSL(0, 0, k); return `#${c.getHexString()}`; };
 
-/** Pool water: a clear, slightly blue surface that reflects the sky (image-based light) with fine ripples. */
-let waterNormal: THREE.Texture | null = null;
-function poolWaterMat(): THREE.Material {
-  const m = new THREE.MeshPhysicalMaterial({ color: '#2f9fbf', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.38, depthWrite: false, envMapIntensity: 0.75, clearcoat: 0.6, clearcoatRoughness: 0.04 });
-  if (!waterNormal && typeof document !== 'undefined') {
-    const S = 128, c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d')!;
-    const img = g.createImageData(S, S);
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const a = Math.sin((x / S) * Math.PI * 6 + Math.sin((y / S) * Math.PI * 4) * 1.5), b = Math.cos((y / S) * Math.PI * 8 + Math.sin((x / S) * Math.PI * 2) * 2);
-      const i = (y * S + x) * 4;
-      img.data[i] = 128 + a * 30; img.data[i + 1] = 128 + b * 30; img.data[i + 2] = 255; img.data[i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    waterNormal = new THREE.CanvasTexture(c);
-    waterNormal.wrapS = waterNormal.wrapT = THREE.RepeatWrapping;
-  }
-  if (waterNormal) { m.normalMap = waterNormal; m.normalScale.set(0.25, 0.25); m.userData.rep = { w: 1800, h: 1800 }; }
-  return m;
-}
+/** Pool water: clear and slightly blue, reflecting the sky, with small moving ripples (shared 6.0 water). */
+const poolWaterMat = (): THREE.Material => waterMaterial('#2f9fbf', 0.38, true);
 
 function pool(round: boolean): Model {
   return (c) => {

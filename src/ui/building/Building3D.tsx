@@ -409,7 +409,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     for (const c of s.content.children.slice()) if (!keep.has(c)) s.content.remove(c);
     // Curtains that move gently in the wind keep the view redrawing (balanced quality and above).
     let windy = false;
-    if (so.wind) s.content.traverse((o) => { if (!windy && ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData?.cloth) windy = true; });
+    if (so.wind) s.content.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData; if (!windy && (u?.cloth || u?.moving)) windy = true; });
     s.eng.windy = windy;
     const all = visibleSolids(model, { levels: null, roofs: true, ceilings: true, furniture: true });
     const b = solidsBounds(all.length ? all : solids);

@@ -14,6 +14,7 @@ import { insetPolygon, pointInPoly, triangulate } from './poly';
 import { elementOutline } from './outline';
 import type { TerrainModel } from './terrain';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
+import { waterMaterial } from '../render6/water';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -56,11 +57,37 @@ function subdivide(pts: Vec2[], tris: [number, number, number][], step: number, 
   return { P, tris: cur };
 }
 
+/**
+ * 6.0: a triangulation with exact holes (the basin edges are straight cuts, not a saw-tooth of whole triangles).
+ * Only holes fully inside the outline and apart from each other are cut this way; the rest fall back to the old
+ * triangle filter.
+ */
+function triangulateWithHoles(poly: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: [number, number, number][]; rest: Vec2[][] } | null {
+  const inner: Vec2[][] = [], rest: Vec2[][] = [];
+  for (const h of holes) {
+    const ok = h.length >= 3 && h.every((q) => pointInPoly(q, poly)) && !inner.some((o) => h.some((q) => pointInPoly(q, o)) || o.some((q) => pointInPoly(q, h)));
+    (ok ? inner : rest).push(h);
+  }
+  if (!inner.length) return null;
+  const contour = poly.map((q) => new THREE.Vector2(q.x, q.y));
+  const hs = inner.map((h) => h.map((q) => new THREE.Vector2(q.x, q.y)));
+  const faces = THREE.ShapeUtils.triangulateShape(contour, hs);
+  if (!faces.length) return null;
+  const pts = [...contour, ...hs.flat()].map((q) => v2(q.x, q.y));
+  const tris = faces.map(([a, b, c]) => {
+    const cr = (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
+    return (cr < 0 ? [a, c, b] : [a, b, c]) as [number, number, number];
+  });
+  return { pts, tris, rest };
+}
+
 function draped(poly: Vec2[], t: TerrainModel, step: number, lift: number, holes: Vec2[][] = []): THREE.BufferGeometry | null {
   if (poly.length < 3) return null;
-  const tri = triangulate(poly);
+  const exact = holes.length ? triangulateWithHoles(poly, holes) : null;
+  if (exact) holes = exact.rest;
+  const tri = exact ? exact.tris : triangulate(poly);
   if (!tri.length) return null;
-  const { P, tris } = subdivide(poly, tri, step);
+  const { P, tris } = subdivide(exact ? exact.pts : poly, tri, step);
   const pos: number[] = [];
   const zs = P.map((p) => t.z(p) + lift);
   for (const [a, b, c] of tris) {
@@ -164,6 +191,13 @@ export interface VegDetail { kind: string; wind: boolean }
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
+/** 6.0 water: a pool is clear (the tiles show), a pond is greener and deeper looking. */
+const WATER_OPACITY: Record<string, number> = { pool: 0.4, 'pool-kids': 0.35, pond: 0.72, 'water-channel': 0.6, fountain: 0.5 };
+/** The element's water colour, seen through depth: a pond is deeper and greener, a pool a clearer blue. */
+function waterTint(color: string, kind: string): string {
+  const deep = kind === 'pond' ? ['#2f5f5c', 0.5] as const : kind === 'pool' || kind === 'pool-kids' ? ['#1b8fb8', 0.35] as const : null;
+  return deep ? `#${new THREE.Color(color).lerp(new THREE.Color(deep[0]), deep[1]).getHexString()}` : color;
+}
 const NO_LIMBS = new Set(['palm', 'tree-cypress', 'tree-conifer', 'tree-pine', 'tree-willow']);
 
 /** 6.0: leafy crowns, ragged conifers and trunks with limbs instead of the plain shapes (same envelopes). */
@@ -221,7 +255,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
       byTex.get(k)!.geos.push(boxUV(geo, pr.tex));
       return;
     }
-    const role = pr.material === 'glass' ? 'glass' : pr.role;
+    const role = pr.material === 'glass' ? 'glass' : veg && pr.role === 'water' ? 'water6' : pr.role;
     const k = `${pr.color}|${role}`;
     if (!byMat.has(k)) byMat.set(k, { color: pr.color, role, geos: [] });
     byMat.get(k)!.geos.push(geo.index ? geo.toNonIndexed() : geo);
@@ -229,9 +263,10 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   for (const { color, role, geos } of byMat.values()) {
     const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((x) => { if (x.getAttribute('uv')) x.deleteAttribute('uv'); return x; }), false);
     if (!geo) continue;
-    const mat = role === 'foliage6' ? foliageMaterial(color, !!veg?.wind) : role === 'bark6' ? barkMaterial(color) : material(color, role);
+    const mat = role === 'foliage6' ? foliageMaterial(color, !!veg?.wind) : role === 'bark6' ? barkMaterial(color)
+      : role === 'water6' ? waterMaterial(waterTint(color, veg?.kind ?? ''), WATER_OPACITY[veg?.kind ?? ''] ?? 0.55, !!veg?.wind) : material(color, role);
     const m = new THREE.Mesh(geo, mat);
-    m.castShadow = true;
+    m.castShadow = role !== 'water6';
     m.receiveShadow = true;
     m.userData.id = id;
     m.userData.batchable = true;
@@ -274,6 +309,8 @@ export function terrainGroup(_d: SiteData, model: SiteModel): { group: THREE.Gro
   const holes: Vec2[][] = [];
   for (const it of model.items) {
     if (it.e.kind === 'pond') holes.push(insetPolygon(elementOutline(it.e), 150));
+    // 6.0: swimming pools are dug out too (their water was hidden under the ground).
+    if (it.e.kind === 'pool' || it.e.kind === 'pool-kids') holes.push(insetPolygon(elementOutline(it.e), 300));
     if (it.e.kind === 'fountain' && it.e.geom.type === 'point') holes.push(elementOutline(it.e));
   }
   const group = new THREE.Group();
