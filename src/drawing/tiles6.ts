@@ -29,12 +29,19 @@ export function planTiles(paper: { w: number; h: number }, margin = 10, overlap 
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
+type Align = 'right' | 'left' | 'center';
+/** Hebrew text as the sheets write it (direction rtl), so the PDF step puts it in visual order. x is the right edge for 'right'. */
+export function rtlText(x: number, y: number, s: string, size = 3, align: Align = 'right', bold = false, fill = '#222'): string {
+  const anchor = align === 'right' ? 'start' : align === 'left' ? 'end' : 'middle';
+  return `<text x="${x}" y="${y}" font-size="${size}" font-family="Rubik" direction="rtl" text-anchor="${anchor}"${bold ? ' font-weight="700"' : ''} fill="${fill}">${esc(s)}</text>`;
+}
+
 /** Marks drawn over one page (in page millimetres). */
 export function tileMarks(t: TilePlan, tile: Tile, title: string): string {
   const { margin: m, overlap: o, useW, useH, pageW, cols, rows } = t;
   const out: string[] = [];
   const line = (x1: number, y1: number, x2: number, y2: number, w = 0.25, dash = '') => out.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#222" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`);
-  const text = (x: number, y: number, s: string, size = 3, anchor = 'middle', bold = false) => out.push(`<text x="${x}" y="${y}" font-size="${size}" font-family="Rubik" text-anchor="${anchor}"${bold ? ' font-weight="700"' : ''} fill="#222">${esc(s)}</text>`);
+  const text = (x: number, y: number, s: string, size = 3, align: Align = 'center', bold = false) => out.push(rtlText(x, y, s, size, align, bold));
   const cross = (x: number, y: number) => { line(x - 3, y, x + 3, y, 0.2); line(x, y - 3, x, y + 3, 0.2); out.push(`<circle cx="${x}" cy="${y}" r="1.4" fill="none" stroke="#222" stroke-width="0.2"/>`); };
   // corner marks outside the window
   for (const [x, y, sx, sy] of [[m, m, -1, -1], [m + useW, m, 1, -1], [m, m + useH, -1, 1], [m + useW, m + useH, 1, 1]]) { line(x, y + sy * 1, x, y + sy * 6, 0.2); line(x + sx * 1, y, x + sx * 6, y, 0.2); }
@@ -42,7 +49,7 @@ export function tileMarks(t: TilePlan, tile: Tile, title: string): string {
   // next page is its cut line
   if (tile.c < cols - 1) { out.push(`<rect x="${m + useW - o}" y="${m}" width="${o}" height="${useH}" fill="#000" fill-opacity="0.06"/>`); text(m + useW - o / 2, m + useH / 2, 'הדבקה', 2.6); }
   if (tile.r < rows - 1) { out.push(`<rect x="${m}" y="${m + useH - o}" width="${useW}" height="${o}" fill="#000" fill-opacity="0.06"/>`); text(m + useW / 2, m + useH - o / 2 + 1, 'הדבקה', 2.6); }
-  if (tile.c > 0) { line(m + o, m - 4, m + o, m + useH + 4, 0.3, '2 1'); text(m + o + 1.5, m - 1.5, '✂ חיתוך', 2.4, 'start'); }
+  if (tile.c > 0) { line(m + o, m - 4, m + o, m + useH + 4, 0.3, '2 1'); text(m + o + 1.5, m - 1.5, '✂ חיתוך', 2.4, 'left'); }
   if (tile.r > 0) { line(m - 4, m + o, m + useW + 4, m + o, 0.3, '2 1'); }
   // registration crosses in every overlap strip (they fall on the same sheet point on both pages)
   for (const f of [0.25, 0.75]) {
@@ -53,7 +60,7 @@ export function tileMarks(t: TilePlan, tile: Tile, title: string): string {
   }
   // footer: where the page goes, and a check bar for true-size printing
   const fy = m + useH + 5;
-  text(pageW - m, fy, `דף ${tile.label} (${tile.n} מתוך ${t.tiles.length}) · ${title}`, 3, 'end', true);
+  text(pageW - m, fy, `דף ${tile.label} (${tile.n} מתוך ${t.tiles.length}) · ${title}`, 3, 'right', true);
   line(m, fy - 1, m + 50, fy - 1, 0.35); line(m, fy - 2.5, m, fy + 0.5, 0.35); line(m + 50, fy - 2.5, m + 50, fy + 0.5, 0.35);
   text(m + 25, fy + 2.6, '50 מ״מ: הדפסה בגודל אמיתי (100%)', 2.2);
   return out.join('');

@@ -6,7 +6,7 @@ import { downloadBlob, safeFileName } from '../storage/storage';
 import rubikRegularUrl from '../assets/fonts/Rubik_400Regular.ttf?url';
 import rubikBoldUrl from '../assets/fonts/Rubik_700Bold.ttf?url';
 import { pinSubscriptsForPdf, prepareRtlTextForPdf, replacePiForPdf } from './bidi';
-import { overviewMarks, planTiles, tileMarks, type TilePlan } from './tiles6';
+import { overviewMarks, planTiles, rtlText, tileMarks, type TilePlan } from './tiles6';
 
 export const sheetMarkup = (svg: ReactNode) => renderToStaticMarkup(svg as React.ReactElement);
 
@@ -147,8 +147,8 @@ export async function buildTiledPdf(svg: ReactNode, paper: { w: number; h: numbe
   };
   // overview (landscape A4)
   const OW = 297, OH = 210, k = Math.min((OW - 20) / paper.w, (OH - 36) / paper.h), ox = (OW - paper.w * k) / 2, oy = 22;
-  const head = `<text x="${OW - 10}" y="12" font-size="5" font-family="Rubik" font-weight="700" text-anchor="end">${title.replace(/&/g, '&amp;').replace(/</g, '&lt;')} – הדפסה בגודל אמיתי על ${t.tiles.length} דפי A4</text>`
-    + `<text x="${OW - 10}" y="18" font-size="3.2" font-family="Rubik" text-anchor="end">מדפיסים בגודל אמיתי (100%, בלי "התאמה לדף"), חותכים כל דף לאורך קו החיתוך ומדביקים על רצועת ההדבקה של הדף הקודם, כך שהצלבים מתלכדים.</text>`;
+  const head = rtlText(OW - 10, 12, `${title} – הדפסה בגודל אמיתי על ${t.tiles.length} דפי A4`, 5, 'right', true, '#000')
+    + rtlText(OW - 10, 18, 'מדפיסים בגודל אמיתי (100%, בלי "התאמה לדף"), חותכים כל דף לאורך קו החיתוך ומדביקים על רצועת ההדבקה של הדף הקודם, כך שהצלבים מתלכדים.', 3.2, 'right', false, '#000');
   await page(OW, OH, `${head}<g transform="translate(${ox} ${oy}) scale(${k})"><rect width="${paper.w}" height="${paper.h}" fill="#fff" stroke="#999" stroke-width="${0.3 / k}"/>${inner}</g>${overviewMarks(t, paper, k, ox, oy)}`);
   for (const tile of t.tiles) {
     doc.addPage('a4', t.landscape ? 'landscape' : 'portrait');
