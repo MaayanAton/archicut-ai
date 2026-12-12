@@ -31,7 +31,7 @@ import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
 import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
-import { Studio } from '../view3d/Studio';
+import { Studio, type PathDriver } from '../view3d/Studio';
 import { fmtHour } from '../../render6/sun';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -112,6 +112,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   walkRef.current.speed = speed;
   const segsRef = useRef<ReturnType<typeof wallSegments>>([]);
   const tagList = useRef<ReturnType<typeof roomLabels>>([]);
+  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   const level = levelOf(d, levelId);
   const sorted = sortedLevels(d);
@@ -406,6 +407,10 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (g.parent !== s.content) s.content.add(g);
     }
     for (const c of s.content.children.slice()) if (!keep.has(c)) s.content.remove(c);
+    // Curtains that move gently in the wind keep the view redrawing (balanced quality and above).
+    let windy = false;
+    if (so.wind) s.content.traverse((o) => { if (!windy && ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData?.cloth) windy = true; });
+    s.eng.windy = windy;
     const all = visibleSolids(model, { levels: null, roofs: true, ceilings: true, furniture: true });
     const b = solidsBounds(all.length ? all : solids);
     const boundsChanged = !fitted.current || b.c.distanceTo(s.bounds.c) > 500 || Math.abs(b.R - s.bounds.R) > 500;
@@ -619,6 +624,41 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setPreset('cam');
   };
 
+  /** The studio's camera path drives the perspective camera and gives the view back as it was. */
+  const driver: PathDriver = {
+    begin() {
+      const s = st.current;
+      if (!s) return;
+      s.tween = null;
+      const p = s.persp;
+      saved.current = { cam: s.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, target: s.controls.target.clone() };
+      s.camera = p;
+      s.eng.setCamera(p);
+      s.eng.plainBackground = null;
+      p.near = 40; p.far = 4e5;
+    },
+    set(pos, target, fov) {
+      const p = st.current?.persp;
+      if (!p) return;
+      p.position.copy(pos);
+      p.up.set(0, 0, 1);
+      p.lookAt(target);
+      p.fov = fov;
+      p.updateMatrixWorld();
+      st.current!.eng.interior = interiorAt(modelRef.current, pos);
+    },
+    end() {
+      const s = st.current, sv = saved.current;
+      if (!s || !sv) return;
+      s.camera = sv.cam;
+      s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
+      s.controls.target.copy(sv.target);
+      if (!walkRef.current.on) s.controls.update(); else s.updateWalk?.();
+      saved.current = null;
+      s.render();
+    },
+  };
+
   const selEl = sel.length === 1 ? findEl(d, sel[0]) : null;
   const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
 
@@ -698,7 +738,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} />
         )}
         {!compact && (
           <div className="three-hint small top">

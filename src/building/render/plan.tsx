@@ -94,7 +94,8 @@ function openingSymbol(om: OpeningModel, ctx: ViewCtx, color: string, dash: stri
   const line = (p: Vec2, q: Vec2, k: string, wdt = lw) => { const a = ctx.T(p), b = ctx.T(q); return <line key={k} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={wdt} strokeDasharray={dash} />; };
   const out: ReactNode[] = [];
   const side = o.side === 'L' ? 1 : -1;
-  const fw = 50;
+  // 6.0: the profile width of the opening (as in 3D).
+  const fw = o.variant === 'protected' ? 90 : Math.max(20, Math.min(150, o.frameW ?? 50));
   const i0 = s0 + fw, i1 = s1 - fw;
   // Jamb lines across the wall at both ends of the opening.
   out.push(line(P(s0, -t / 2), P(s0, t / 2), 'j0'), line(P(s1, -t / 2), P(s1, t / 2), 'j1'));
@@ -127,8 +128,23 @@ function openingSymbol(om: OpeningModel, ctx: ViewCtx, color: string, dash: stri
   } else {
     // Windows: the two faces and the glass line(s); a sliding window has two offset sashes.
     out.push(line(P(s0, -t / 2), P(s1, -t / 2), 'f1', lw * 0.7), line(P(s0, t / 2), P(s1, t / 2), 'f2', lw * 0.7));
-    if (def.style === 'window-sliding') { const mid = (i0 + i1) / 2; out.push(line(P(i0, -15), P(mid + 30, -15), 'g1', lw), line(P(mid - 30, 15), P(i1, 15), 'g2', lw)); }
+    const nL = o.leaves ?? 0;
+    if (o.fold && nL >= 2) {
+      // 6.0: a folding glass wall: its leaves drawn as a half-open zigzag towards the opening side.
+      const step = (i1 - i0) / nL;
+      for (let k = 0; k < nL; k++) out.push(line(P(i0 + k * step, k % 2 ? side * 70 : 0), P(i0 + (k + 1) * step, k % 2 ? 0 : side * 70), `z${k}`, lw));
+    } else if (def.style === 'window-sliding' && nL > 2) {
+      // 6.0: several sashes on two tracks, each overlapping the next.
+      const step = (i1 - i0) / nL;
+      for (let k = 0; k < nL; k++) out.push(line(P(i0 + k * step - (k ? 30 : 0), k % 2 ? 15 : -15), P(i0 + (k + 1) * step + (k < nL - 1 ? 30 : 0), k % 2 ? 15 : -15), `g${k}`, lw));
+    } else if (def.style === 'window-sliding' && nL !== 1) { const mid = (i0 + i1) / 2; out.push(line(P(i0, -15), P(mid + 30, -15), 'g1', lw), line(P(mid - 30, 15), P(i1, 15), 'g2', lw)); }
     else out.push(line(P(i0, 0), P(i1, 0), 'g', lw), ...(def.style === 'window' ? [line(P((i0 + i1) / 2, -25), P((i0 + i1) / 2, 25), 'm')] : []));
+  }
+  // 6.0: an insect screen: a thin dashed line on its face of the wall, over the part it covers.
+  if (o.screen && def.glass && o.variant !== 'passage' && o.variant !== 'niche') {
+    const k = o.screen === 'fixed' || o.screen === 'roller' ? 1 : Math.max(0, Math.min(1, o.screenClosed ?? 1));
+    const off = -side * (t / 2 - 27);
+    if (k > 0.02) { const a = ctx.T(P(i0, off)), b = ctx.T(P(i0 + (i1 - i0) * k, off)); out.push(<line key="scr" x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={lw * 0.6} strokeDasharray={`${0.5 * ctx.pu} ${0.4 * ctx.pu}`} />); }
   }
   return <g key={key}>{out}</g>;
 }

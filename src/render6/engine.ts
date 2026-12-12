@@ -21,6 +21,7 @@ import { QUALITY, type QualityMode, type QualitySpec } from './quality';
 import { DEFAULT_SUN, daylight, sunAzAlt, sunVector } from './sun';
 import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
+import { WIND_TIME } from './wind';
 
 export interface EnvSettings {
   landscape: LandscapeId;
@@ -459,11 +460,14 @@ export class VizEngine {
     this.updateEnvironment();
     this.syncFar();
     this.sky.time.value = performance.now() / 1000;
+    WIND_TIME.value = this.sky.time.value;
     this.composer.render();
   }
 
-  /** Effects that need a moving picture (water, clouds, wind) — the views keep redrawing while true. */
-  get animated() { return this.q.wind && !!this.landscape?.waterZ; }
+  /** The scene has curtains that move in the wind (set by the views). */
+  windy = false;
+  /** Effects that need a moving picture (water, wind in curtains) — the views keep redrawing while true. */
+  get animated() { return this.q.wind && (!!this.landscape?.waterZ || this.windy); }
 
   /** Depth of field for photos: focus distance (mm) and strength (0 = off). */
   setDof(focus: number, strength: number) {

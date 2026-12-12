@@ -61,7 +61,35 @@ Decisions:
 - Flagship demo `src/building/demo6.ts` "הדגמה 6.0: בית יוקרתי מול הים" with view settings and six saved cameras.
 - Loading checks for every 6.0 field (`migrate.ts`). Unit tests `src/building/v6.test.ts`.
 
+### Phase 1–2 (in the app)
+
+- `Building3D` draws with `VizEngine`. Picking, dragging, wall-surface marks, horizontal cut, levels and the 5.0
+  walk are kept. The 5.0 sun sliders are replaced by the time of day; "מצב לילה (תאורה)" moves to 2.5 h after sunset.
+- Quality select (same name, "איכות תלת־ממד"): automatic (frame-rate driven, never "pro"), performance (= the 5.0
+  look of materials), balanced, high, professional. Kept per device in localStorage.
+- Shared controls in `src/ui/view3d/viz.tsx`: time-of-day bar over the view (slider, season-aware presets,
+  landscape), environment panel (date, latitude, clouds, exposure, contrast, saturation, warmth, vignette, lamps by
+  day, a note that this is not a shading study). Saved in the project (`viz`) 0.7 s after the last change, without an
+  undo step.
+- Saved cameras (`cameras`): save, rename, delete, smooth move; eye-level cameras open the walkthrough.
+- Dollhouse view: roof and ceilings off, steep view, room names and net areas floating over the rooms.
+- Walkthrough: time-based speed (slow / normal / fast), eye height 0.90–2.00 m, walls stop the walker (slides along
+  them) and doorways / floor-level glass doors let it through, fly mode (R/F), Esc leaves, T = top view. Ceilings and
+  roofs are shown automatically at eye level.
+- Render studio (`src/ui/view3d/Studio.tsx`): frame of the output aspect drawn over the view, Full HD / 2K / 4K,
+  PNG / JPEG, fast or progressive (24 / 64 samples, cancel), exposure / contrast / warmth, depth of field, 360°
+  equirectangular panorama (six cube views joined on the CPU), camera-path video through the saved cameras
+  (MediaRecorder, real time, optional hour transition). The engine has a `busy` flag so the view does not draw
+  between the frames of a still.
+- Openings panel: "זכוכית, כנפות ורשת (6.0)": glass type, profile width, leaves, glazing bars, folding glass wall,
+  insect screen with how far closed and an open/close demonstration. Plan symbols draw the leaves, the folding
+  zigzag and the screen; the profile width is the same in plan and 3D.
+- Curtains sway gently (vertex shader, more at the hem; size and position unchanged) from balanced quality up.
+- Sheets keep the 5.0 look for 3D pictures (the look is switched back after the snapshot).
+- Fixed: the far terrain was wound clockwise and culled when seen from above (only water showed beyond the near
+  ground); sand only along the shore; the sea reflects a higher (bluer) part of the sky at grazing angles.
+
 ## Next
 
-Phase 1: the engine in the 3D view (Building3D) with quality modes; then landscapes/time UI, cameras, walkthrough
-with collision, render studio; site module; styles and auto-furnishing; plan import; sheets; tests; docs; PR.
+Site module on the engine; landscape seam between near ground and far terrain; vegetation scatter and terrain;
+urban mode; styles and auto-furnishing; plan import; sheets; tests; docs; PR.

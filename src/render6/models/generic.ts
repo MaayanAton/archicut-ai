@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Part } from '../../building/furniture';
 import { type Builder, cyl, rbox } from './kit';
 import type { ItemMats } from './mats';
+import { WIND_TIME } from '../wind';
 
 /** Softness of the edges by part size: small parts get small rounds. */
 const edge = (a: number, b: number, c: number, soft: boolean) => Math.min(soft ? 22 : 5, Math.min(a, b, c) * (soft ? 0.25 : 0.12));
@@ -69,10 +70,7 @@ export function clothParts(parts: Part[], m: ItemMats, b: Builder, wind: boolean
   for (const s of sheets) {
     const mat = doubleSided(partMat(s[0], m));
     const g = clothSheet(s);
-    if (g) {
-      if (wind) g.userData.wind = true;
-      b.add(mat, g);
-    }
+    if (g) b.add(wind ? clothWind(mat) : mat, g);
   }
   softParts(rest, m, b);
 }
@@ -128,4 +126,28 @@ export function doubleSided(m: THREE.Material): THREE.Material {
   let c = ds.get(m);
   if (!c) { c = m.clone(); c.side = THREE.DoubleSide; c.userData = { ...m.userData }; ds.set(m, c); }
   return c;
+}
+
+const windCache = new WeakMap<THREE.Material, THREE.Material>();
+/**
+ * 6.0: a curtain material that sways gently: the cloth moves in and out (local y) in slow waves along its width, more
+ * towards the hem than at the rod. Only the look moves: the item's size and position do not change.
+ */
+function clothWind(m: THREE.Material): THREE.Material {
+  let c = windCache.get(m);
+  if (c) return c;
+  const w = m.clone();
+  w.userData = { ...m.userData, cloth: true };
+  w.customProgramCacheKey = () => 'cloth-wind';
+  w.onBeforeCompile = (sh) => {
+    sh.uniforms.uWindT = WIND_TIME;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWindT;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        // The rod is at the top of the item; the sway grows towards the hem.
+        float hang = clamp(1.0 - position.z / 2600.0, 0.0, 1.0);
+        transformed.y += (sin(uWindT * 0.9 + position.x * 0.0035) * 0.7 + sin(uWindT * 1.7 + position.x * 0.009 + 1.3) * 0.3) * 22.0 * hang * hang;`);
+  };
+  windCache.set(m, w);
+  return w;
 }

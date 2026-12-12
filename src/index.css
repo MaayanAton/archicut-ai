@@ -495,3 +495,5 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
   .viz-hud input[type='range'] { width: 130px; }
   .env-panel { top: auto; bottom: 70px; max-height: 55%; }
 }
+.studio-h { margin: 6px 0 0; font-size: 14px; }
+.studio-result video { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; background: #000; }

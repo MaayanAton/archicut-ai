@@ -193,7 +193,7 @@ function openingSolids(om: OpeningModel, base: number, t: number): BPrim[] {
         P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), bot, bot + sw, 'frame', o.color);
         P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), top - sw, top, 'frame', o.color);
       }
-    } else if (def.style === 'window-sliding') {
+    } else if (def.style === 'window-sliding' && nLeaves !== 1) {
       const mid = (i0 + i1) / 2;
       P(rectPoly(A, u, n, i0, mid + 30, -22, -8), bot, top, 'glass', glassColor);
       P(rectPoly(A, u, n, mid - 30, i1, 8, 22), bot, top, 'glass', glassColor);
