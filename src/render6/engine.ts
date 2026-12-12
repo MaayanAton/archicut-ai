@@ -74,6 +74,13 @@ let areaInit = false;
 
 export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h: number }
 /** A light fitting of the project (from the model): position (mm), colour, relative power, kind. */
+/**
+ * Strength of a fitting of power 1 (distances are in mm, so 1e6 = 1 unit at 1 m). The scene is lit on the renderer's own
+ * scale (the noon sun is 3.2), not in physical lux, so the lamps are scaled to it: about 1.2 at 2 m, which with the
+ * night exposure gives a warm, readable room without burning out the surfaces near the fitting.
+ */
+const LAMP_I = 5e6;
+
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip' }
 
 export class VizEngine {
@@ -403,15 +410,14 @@ export class VizEngine {
     const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power}`).join(';');
     if (key === this.lampKey) {
       // Same fittings: only the strength follows the time of day (no new lights, no shader rebuild).
-      this.lamps.forEach((l, i) => { const d = pick[i]; const I = 130 * d.power * 1e6 * k; l.intensity = d.type === 'spot' ? I * 2.5 : d.type === 'strip' ? I * 0.6 : I; });
+      this.lamps.forEach((l, i) => { const d = pick[i]; const I = LAMP_I * d.power * k; l.intensity = d.type === 'spot' ? I * 2.5 : d.type === 'strip' ? I * 0.6 : I; });
       return;
     }
     this.lampKey = key;
     for (const l of this.lamps) { this.scene.remove(l); if ((l as THREE.SpotLight).target) this.scene.remove((l as THREE.SpotLight).target); l.dispose(); }
     this.lamps = [];
     for (const d of pick) {
-      // Intensity in candela × 10⁶ (distances are in mm): a fitting of power 1 ≈ 130 cd (a 1600 lm bulb).
-      const I = 130 * d.power * 1e6 * k;
+      const I = LAMP_I * d.power * k;
       const col = new THREE.Color(d.color);
       if (d.type === 'spot') {
         const sp = new THREE.SpotLight(col, I * 2.5, 0, Math.PI / 3, 0.6, 2);

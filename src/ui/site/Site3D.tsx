@@ -1,37 +1,55 @@
+// The 3D view of a site project. 6.0: drawn by the visualisation engine (sky, landscape around the site, sun for the
+// time of day, image-based light, soft shadows, lamps at dusk), with the quality modes, the time-of-day bar, saved
+// cameras and the render studio. The site's own terrain and elements are the same as in 5.0: only the look changes.
+
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '../../document/store';
+import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import { v2 } from '../../geometry/vec';
-import { Check, Seg } from '../common';
+import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
+import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
-import { batchGroup, elementGroup, presetDir, setupLights, siteBounds, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
+import { batchGroup, elementGroup, presetDir, siteBounds, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
+import { setBuildingLook } from '../../building/three';
+import { setTextureQuality } from '../../materials/three';
+import { VizEngine, type LampDef } from '../../render6/engine';
+import { AutoQuality } from '../../render6/quality';
+import { nearRadius } from '../../render6/landscape';
+import { setGroundHoles } from '../../render6/groundHoles';
+import { fmtHour } from '../../render6/sun';
+import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { Studio, type PathDriver } from '../view3d/Studio';
 
 type SProject = Extract<Project, { type: 'site' }>;
 
+interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number }
+
 interface St {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
+  eng: VizEngine;
   persp: THREE.PerspectiveCamera;
   ortho: THREE.OrthographicCamera;
   camera: THREE.Camera;
   controls: OrbitControls;
   content: THREE.Group;
   terrain: THREE.Group | null;
-  lights: THREE.Object3D[];
   selBox: THREE.Box3Helper | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
   batch: THREE.Group | null;
   batchTimer: number;
+  tween: Tween | null;
+  auto: AutoQuality | null;
+  updateWalk?: () => void;
 }
 
 /** Above this many elements the 3D view merges the elements into one mesh per material. */
@@ -46,55 +64,102 @@ const PRESETS: { v: ViewPreset; label: string }[] = [
   { v: 'west', label: 'ממערב' },
 ];
 
+const SPEEDS = [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }];
+
+type Panel = null | 'env' | 'cams' | 'studio';
+
+/** Light fittings of the site (street lamps): a light at the top of each, for dusk and night. */
+function siteLamps(model: SiteModel): LampDef[] {
+  const out: LampDef[] = [];
+  for (const it of model.items) {
+    if (!/lamp|light|bollard/.test(it.e.kind)) continue;
+    const g = it.e.geom;
+    if (g.type !== 'point') continue;
+    const h = it.e.params.h ?? 4000;
+    out.push({ x: g.p.x, y: g.p.y, z: baseLevel(it.e, model.terrain) + h - 150, color: '#ffd9a0', power: h > 2000 ? 1.6 : 0.5, type: 'point' });
+  }
+  return out;
+}
+
 export function Site3D({ project, model, setData, compact = false }: { project: SProject; model: SiteModel; setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void; compact?: boolean }) {
   const d = project.data;
   const host = useRef<HTMLDivElement>(null);
   const st = useRef<St | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [proj, setProj] = useState<'persp' | 'ortho'>('persp');
-  const [preset, setPreset] = useState<ViewPreset>('iso');
+  const [preset, setPreset] = useState<ViewPreset | 'cam'>('iso');
   // Shadows double the drawing work; in big projects they start off (the checkbox turns them on).
   const [shadows, setShadows] = useState(() => project.data.elements.length <= 400);
-  const [sun, setSun] = useState({ az: 210, alt: 50 });
   const [walk, setWalk] = useState(false);
+  const [night, setNight] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [speed, setSpeed] = useState(1.4);
+  const [eyeH, setEyeH] = useState(1600);
+  const [q, chooseQ, autoMove] = useQualityChoice();
+  const [qKey, setQKey] = useState(0);
+  const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false), 'park');
   const sel = useSiteUi((s) => s.sel);
   const dataRef = useRef(d);
   dataRef.current = d;
   const modelRef = useRef(model);
   modelRef.current = model;
-  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>() });
+  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), speed: 1.4, eye: 1600, last: 0 });
+  walkRef.current.speed = speed;
+  walkRef.current.eye = eyeH;
+  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   // ---------- renderer, once ----------
   useEffect(() => {
     const el = host.current!;
-    let renderer: THREE.WebGLRenderer;
+    let eng: VizEngine;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      eng = new VizEngine();
     } catch {
       setError('המכשיר לא תומך בתצוגה תלת־ממדית (WebGL). התוכנית, החתכים והגיליונות ממשיכים לעבוד.');
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setClearColor(0xeef1f4);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    el.appendChild(renderer.domElement);
-    const scene = new THREE.Scene();
+    const canvas = eng.canvas;
+    el.appendChild(canvas);
     const persp = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group();
-    scene.add(content);
-    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, lights: [], selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 }, batch: null, batchTimer: 0 };
+    eng.scene.add(content);
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 }, batch: null, batchTimer: 0, tween: null, auto: null };
+    const plain = new THREE.Color(0xeef1f4);
+    const fitClip = () => {
+      const { c, R } = s.bounds;
+      const reach = Math.max(R * 2.5 + 12000, nearRadius(R) * 1.05 + R);
+      const dist = s.camera.position.distanceTo(c);
+      if (s.camera === persp) {
+        persp.near = walkRef.current.on ? 40 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
+        persp.far = Math.max(persp.near * 10, dist + reach);
+        persp.updateProjectionMatrix();
+      } else {
+        ortho.near = dist - reach; ortho.far = dist + reach;
+        ortho.updateProjectionMatrix();
+      }
+    };
     // Several changes in one moment (content, lights, selection, size) are drawn once, in the next frame.
-    let frame = 0;
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, s.camera); }); };
+    let frame = 0, lastFrame = 0;
+    const draw = (now: number) => {
+      frame = 0;
+      if (eng.busy) return;
+      fitClip();
+      if (eng.camera !== s.camera) eng.setCamera(s.camera);
+      eng.plainBackground = s.camera === ortho ? plain : null;
+      eng.refreshNear();
+      eng.render();
+      if (s.auto) { if (now - lastFrame > 150) s.auto.pause(); s.auto.frame(now); }
+      lastFrame = now;
+    };
+    s.render = () => { if (frame) return; frame = requestAnimationFrame(draw); };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
     const ray = new THREE.Raycaster();
-    const ndc = (ev: PointerEvent) => { const r = renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
+    const ndc = (ev: PointerEvent) => { const r = canvas.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
     const pick = (ev: PointerEvent): string | null => {
       ray.setFromCamera(ndc(ev), s.camera);
       const hit = ray.intersectObjects(content.children, true).find((h) => h.object.userData.id);
@@ -102,6 +167,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     };
     let down: { x: number; y: number; id: string | null; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: SiteElement[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
+      s.tween = null;
       if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
       const id = pick(ev);
       down = { x: ev.clientX, y: ev.clientY, id, drag: null };
@@ -115,7 +181,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         if (ray.ray.intersectPlane(plane, start)) {
           down.drag = { plane, start, orig: els, moved: false };
           s.controls.enabled = false;
-          renderer.domElement.setPointerCapture(ev.pointerId);
+          canvas.setPointerCapture(ev.pointerId);
         }
       }
     };
@@ -124,7 +190,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (w.on && down && ev.buttons) {
         w.yaw -= (ev.movementX || 0) * 0.004;
         w.pitch = Math.max(-1.2, Math.min(1.2, w.pitch - (ev.movementY || 0) * 0.004));
-        updateWalkCamera();
+        s.updateWalk?.();
         return;
       }
       if (!down?.drag) return;
@@ -151,18 +217,19 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       }
       down = null;
     };
-    renderer.domElement.addEventListener('pointerdown', onDown);
-    renderer.domElement.addEventListener('pointermove', onMove);
-    renderer.domElement.addEventListener('pointerup', onUp);
-    renderer.domElement.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onUp);
 
-    const controls = new OrbitControls(persp, renderer.domElement);
+    const controls = new OrbitControls(persp, canvas);
     controls.enableDamping = false;
     controls.screenSpacePanning = true;
     controls.addEventListener('change', s.render);
+    controls.addEventListener('start', () => { s.tween = null; });
     s.controls = controls;
 
-    const updateWalkCamera = () => {
+    s.updateWalk = () => {
       const w = walkRef.current;
       const cam = s.persp;
       cam.position.copy(w.pos);
@@ -170,23 +237,35 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       cam.lookAt(w.pos.clone().add(dir));
       s.render();
     };
-    (s as St & { updateWalk?: () => void }).updateWalk = updateWalkCamera;
 
-    let raf = 0;
-    const tick = () => {
+    let raf = 0, lastAnim = 0;
+    const tick = (now: number) => {
       const w = walkRef.current;
+      const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
+      w.last = now;
       if (w.on && w.keys.size) {
-        const speed = 60; // mm per frame ≈ 3.6 km/h at 60 fps
+        const step = w.speed * 1000 * dt;
         const f = new THREE.Vector3(Math.cos(w.yaw), Math.sin(w.yaw), 0), r = new THREE.Vector3(Math.sin(w.yaw), -Math.cos(w.yaw), 0);
-        if (w.keys.has('f')) w.pos.addScaledVector(f, speed);
-        if (w.keys.has('b')) w.pos.addScaledVector(f, -speed);
-        if (w.keys.has('r')) w.pos.addScaledVector(r, speed);
-        if (w.keys.has('l')) w.pos.addScaledVector(r, -speed);
-        if (w.keys.has('tl')) w.yaw += 0.03;
-        if (w.keys.has('tr')) w.yaw -= 0.03;
-        w.pos.z = modelRef.current.terrain.z(v2(w.pos.x, w.pos.y)) + 1600;
-        updateWalkCamera();
+        if (w.keys.has('f')) w.pos.addScaledVector(f, step);
+        if (w.keys.has('b')) w.pos.addScaledVector(f, -step);
+        if (w.keys.has('r')) w.pos.addScaledVector(r, step);
+        if (w.keys.has('l')) w.pos.addScaledVector(r, -step);
+        if (w.keys.has('tl')) w.yaw += 1.8 * dt;
+        if (w.keys.has('tr')) w.yaw -= 1.8 * dt;
+        // The eyes follow the ground.
+        w.pos.z = modelRef.current.terrain.z(v2(w.pos.x, w.pos.y)) + w.eye;
+        s.updateWalk?.();
       }
+      const tw = s.tween;
+      if (tw) {
+        const k = Math.min(1, (now - tw.start) / tw.dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        s.camera.position.lerpVectors(tw.p0, tw.p1, e);
+        s.controls.target.lerpVectors(tw.t0, tw.t1, e);
+        s.controls.update();
+        if (k >= 1) s.tween = null;
+        s.render();
+      }
+      if (eng.animated && !document.hidden && now - lastAnim > 33) { lastAnim = now; s.render(); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -200,7 +279,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
       if (!w || !h) return;
-      renderer.setSize(w, h, false);
+      eng.resize(w, h);
       persp.aspect = w / h;
       persp.updateProjectionMatrix();
       const r = s.bounds.R * 0.8 * Math.max(1, h / w);
@@ -218,26 +297,40 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
       controls.dispose();
-      renderer.dispose();
+      eng.scene.remove(content);
+      eng.dispose();
       el.innerHTML = '';
       st.current = null;
+      fitted.current = false;
+      lastTerrain.current = null;
     };
   }, [project.id, setData]);
+
+  // ---------- 6.0: quality mode ----------
+  useEffect(() => {
+    const s = st.current;
+    if (!s) return;
+    setBuildingLook(q.mode !== 'performance');
+    setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    s.eng.setQuality(q.mode);
+    s.auto = q.choice === 'auto' ? new AutoQuality((m) => autoMove(m), q.mode) : null;
+    setQKey((k) => k + 1);
+  }, [q.mode, q.choice, project.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
   const fitted = useRef(false);
   useEffect(() => {
     const s = st.current;
-    if (!s) return;
+    if (!s || !qKey) return;
     let tg: ReturnType<typeof terrainGroup> | null = null;
     if (lastTerrain.current !== model.terrain || !s.terrain) {
-      if (s.terrain) { s.scene.remove(s.terrain); s.terrain.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
+      if (s.terrain) { s.eng.scene.remove(s.terrain); s.terrain.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
       tg = terrainGroup(d, model);
       s.terrain = tg.group;
       s.terrain.userData.step = tg.step;
       s.terrain.userData.zMin = tg.zMin;
-      s.scene.add(s.terrain);
+      s.eng.scene.add(s.terrain);
       lastTerrain.current = model.terrain;
     }
     const step = s.terrain.userData.step as number;
@@ -254,116 +347,219 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     unbatch(s.content, s.batch);
     s.batch = null;
     if (model.items.length > BATCH_MIN) {
-      const build = () => { const ss = st.current; if (!ss) return; ss.batch = batchGroup(ss.content); ss.scene.add(ss.batch); ss.render(); };
+      const build = () => { const ss = st.current; if (!ss) return; ss.batch = batchGroup(ss.content); ss.eng.scene.add(ss.batch); ss.render(); };
       if (!fitted.current) build();
       else s.batchTimer = window.setTimeout(build, 400);
     }
     const b = siteBounds(model, s.terrain.userData.zMin as number);
     s.bounds = { c: b.c, R: b.R };
-    if (tg || !s.lights.length) {
-      for (const l of s.lights) s.scene.remove(l);
-      const before = s.scene.children.length;
-      setupLights(s.scene, b.c, b.R, sun, shadows);
-      s.lights = s.scene.children.slice(before);
-      s.renderer.shadowMap.needsUpdate = true;
+    // The landscape around the site meets it at the lowest point of its edge.
+    const dom = model.terrain.domain;
+    let edgeZ = Infinity;
+    for (let i = 0; i <= 16; i++) {
+      const fx = dom.minX + ((dom.maxX - dom.minX) * i) / 16, fy = dom.minY + ((dom.maxY - dom.minY) * i) / 16;
+      for (const p of [v2(fx, dom.minY), v2(fx, dom.maxY), v2(dom.minX, fy), v2(dom.maxX, fy)]) edgeZ = Math.min(edgeZ, model.terrain.z(p));
     }
-    if (!fitted.current) { fitted.current = true; applyPreset('iso'); }
+    if (!Number.isFinite(edgeZ)) edgeZ = model.terrain.base;
+    // The site terrain cuts its own pond and fountain holes; the landscape's near ground lies below it, so it needs none.
+    setGroundHoles([]);
+    const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
+    s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
+    s.eng.setLamps(siteLamps(model));
+    if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
     s.render();
-  }, [model, d]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, d, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lights and shadows.
+  // ---------- 6.0: environment ----------
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    for (const l of s.lights) s.scene.remove(l);
-    const before = s.scene.children.length;
-    setupLights(s.scene, s.bounds.c, s.bounds.R, sun, shadows);
-    s.lights = s.scene.children.slice(before);
-    s.renderer.shadowMap.enabled = shadows;
-    s.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
+    s.eng.setEnv(envOf(viz, d.north ?? 0, night));
+    s.eng.setLampsDay(viz.lampsDay);
     s.render();
-  }, [sun, shadows]);
+  }, [viz, night, d.north, qKey]);
+  useEffect(() => { st.current?.eng.setShadows(shadows); st.current?.render(); }, [shadows, qKey]);
 
   // Selection box.
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    if (s.selBox) { s.scene.remove(s.selBox); s.selBox = null; }
+    if (s.selBox) { s.eng.scene.remove(s.selBox); s.selBox = null; }
     const groups = s.content.children.filter((g) => sel.includes(g.userData.id));
     if (groups.length) {
       const box = new THREE.Box3();
       for (const g of groups) box.expandByObject(g);
       s.selBox = new THREE.Box3Helper(box, new THREE.Color(0xe8590c));
-      s.scene.add(s.selBox);
+      (s.selBox.material as THREE.LineBasicMaterial).toneMapped = false;
+      s.eng.scene.add(s.selBox);
     }
     s.render();
   }, [sel, model]);
 
-  const applyPreset = (v: ViewPreset, which = proj) => {
+  const moveTo = (pos: THREE.Vector3, target: THREE.Vector3, smooth: boolean) => {
+    const s = st.current;
+    if (!s) return;
+    if (smooth && s.camera === s.persp) s.tween = { p0: s.camera.position.clone(), p1: pos.clone(), t0: s.controls.target.clone(), t1: target.clone(), start: performance.now(), dur: 650 };
+    else { s.tween = null; s.camera.position.copy(pos); s.controls.target.copy(target); s.controls.update(); }
+    s.render();
+  };
+
+  const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
     setPreset(v);
     const { c, R } = s.bounds;
     const dir = presetDir(v);
     const cam = which === 'persp' ? s.persp : s.ortho;
+    const switched = s.camera !== cam;
     s.camera = cam;
     s.controls.object = cam;
+    const el = host.current!;
     if (which === 'persp') {
+      if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
       // Fit the site in the narrower of the two fields of view, so it is whole on a phone held upright too.
-      const el = host.current!;
       const aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
       const half = Math.min(THREE.MathUtils.degToRad(22.5), Math.atan(Math.tan(THREE.MathUtils.degToRad(22.5)) * aspect));
-      cam.position.copy(c).addScaledVector(dir, (R * 0.85) / Math.sin(half));
-    }
-    else {
-      cam.position.copy(c).addScaledVector(dir, R * 4);
+      moveTo(c.clone().addScaledVector(dir, (R * 0.85) / Math.sin(half)), c, smooth && !switched);
+    } else {
       s.ortho.zoom = 1;
-      const el = host.current!;
       const w = el.clientWidth || 1, h = el.clientHeight || 1;
       const r = R * 0.8 * Math.max(1, h / w);
       s.ortho.left = (-r * w) / h; s.ortho.right = (r * w) / h; s.ortho.top = r; s.ortho.bottom = -r;
       s.ortho.updateProjectionMatrix();
+      moveTo(c.clone().addScaledVector(dir, R * 4), c, false);
     }
-    s.controls.target.copy(c);
-    s.controls.update();
-    s.render();
   };
 
-  const startWalk = () => {
+  const stopWalk = () => { walkRef.current.on = false; walkRef.current.keys.clear(); setWalk(false); if (st.current) st.current.controls.enabled = true; };
+  const startWalk = (at?: { pos: THREE.Vector3; target: THREE.Vector3 }) => {
     const s = st.current;
     if (!s) return;
     const w = walkRef.current;
-    if (walk) { w.on = false; setWalk(false); s.controls.enabled = true; applyPreset(preset, proj); return; }
+    if (walk && !at) { stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
+    s.tween = null;
     s.camera = s.persp;
+    s.controls.object = s.persp;
     s.controls.enabled = false;
     w.on = true;
-    const dom = model.terrain.domain;
-    w.pos.set(dom.minX + (dom.maxX - dom.minX) * 0.5, dom.minY + 1500, 0);
-    w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + 1600;
-    w.yaw = Math.PI / 2;
-    w.pitch = -0.05;
+    if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
+    if (at) {
+      w.pos.copy(at.pos);
+      const dv = at.target.clone().sub(at.pos);
+      w.yaw = Math.atan2(dv.y, dv.x);
+      w.pitch = Math.atan2(dv.z, Math.hypot(dv.x, dv.y));
+    } else {
+      const dom = model.terrain.domain;
+      w.pos.set(dom.minX + (dom.maxX - dom.minX) * 0.5, dom.minY + 1500, 0);
+      w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + eyeH;
+      w.yaw = Math.PI / 2;
+      w.pitch = -0.05;
+    }
     setWalk(true);
-    (s as St & { updateWalk?: () => void }).updateWalk?.();
+    s.updateWalk?.();
   };
+  useEffect(() => {
+    const w = walkRef.current;
+    if (!w.on) return;
+    w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + eyeH;
+    st.current?.updateWalk?.();
+  }, [eyeH]); // eslint-disable-line react-hooks/exhaustive-deps
   const hold = (k: string) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); walkRef.current.keys.add(k); },
     onPointerUp: () => walkRef.current.keys.delete(k),
     onPointerLeave: () => walkRef.current.keys.delete(k),
   });
 
+  // 6.0: keyboard: T = top view, Esc leaves the walkthrough (only in the full 3D tab).
+  useEffect(() => {
+    if (compact) return;
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
+      if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  });
+
+  // ---------- saved cameras ----------
+  const cams = d.cameras ?? [];
+  const saveCam = () => {
+    const s = st.current;
+    if (!s || s.camera !== s.persp) { toast('אפשר לשמור מבט בפרספקטיבה בלבד.'); return; }
+    const p = s.persp.position;
+    const tg = walkRef.current.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const r = (x: number) => Math.round(x);
+    let n = cams.length + 1;
+    while (cams.some((c) => c.name === `מבט ${n}`)) n++;
+    const cam: SavedCamera = { id: uid(), name: `מבט ${n}`, pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), hour: viz.hour, landscape: viz.landscape, ...(walkRef.current.on ? { eye: true } : {}) };
+    setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), cam] }));
+    toast(`המבט נשמר בשם "${cam.name}"`);
+  };
+  const goCam = (c: SavedCamera) => {
+    const s = st.current;
+    if (!s) return;
+    const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
+    if (c.hour !== undefined || c.landscape) setViz({ ...(c.hour !== undefined ? { hour: c.hour } : {}), ...(c.landscape ? { landscape: c.landscape as typeof viz.landscape } : {}) });
+    setNight(false);
+    if (c.eye) { startWalk({ pos, target }); setPreset('cam'); return; }
+    if (walk) stopWalk();
+    setProj('persp');
+    const switched = s.camera !== s.persp;
+    s.camera = s.persp;
+    s.controls.object = s.persp;
+    if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); }
+    moveTo(pos, target, !switched);
+    setPreset('cam');
+  };
+  const driver: PathDriver = {
+    begin() {
+      const s = st.current;
+      if (!s) return;
+      s.tween = null;
+      const p = s.persp;
+      saved.current = { cam: s.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, target: s.controls.target.clone() };
+      s.camera = p;
+      s.eng.setCamera(p);
+      s.eng.plainBackground = null;
+      p.near = 60; p.far = 2e6;
+    },
+    set(pos, target, fov) {
+      const p = st.current?.persp;
+      if (!p) return;
+      p.position.copy(pos); p.up.set(0, 0, 1); p.lookAt(target); p.fov = fov; p.updateMatrixWorld();
+    },
+    end() {
+      const s = st.current, sv = saved.current;
+      if (!s || !sv) return;
+      s.camera = sv.cam;
+      s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
+      s.controls.target.copy(sv.target);
+      if (!walkRef.current.on) s.controls.update(); else s.updateWalk?.();
+      saved.current = null;
+      s.render();
+    },
+  };
+
   const selEl = sel.length === 1 ? d.elements.find((e) => e.id === sel[0]) : null;
+  const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
 
   return (
-    <div className="stage-col three-stage">
+    <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) { walkRef.current.on = false; setWalk(false); } applyPreset(preset, v); }} ariaLabel="סוג הטלה" />
-          <Seg value={preset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) { walkRef.current.on = false; setWalk(false); if (st.current) st.current.controls.enabled = true; } applyPreset(v); }} ariaLabel="מבט" />
-          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={startWalk}>{Icons.walk} סיור בגובה העיניים</button>
+          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" />
+          <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
+          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={() => startWalk()}>{Icons.walk} סיור בגובה העיניים</button>
           <Check checked={shadows} onChange={setShadows}>צללים</Check>
-          <label className="sun"><span className="small">כיוון שמש</span><input type="range" min={0} max={359} value={sun.az} aria-label="כיוון השמש" onChange={(e) => setSun({ ...sun, az: Number(e.target.value) })} /></label>
-          <label className="sun"><span className="small">גובה שמש</span><input type="range" min={5} max={89} value={sun.alt} aria-label="גובה השמש" onChange={(e) => setSun({ ...sun, alt: Number(e.target.value) })} /></label>
+          <Check checked={night} onChange={setNight}>מצב לילה (תאורה)</Check>
+          <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
+          <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
+          <button className={`btn sm primary ${panel === 'studio' ? 'active' : ''}`} aria-pressed={panel === 'studio'} onClick={() => setPanel(panel === 'studio' ? null : 'studio')}>{Icons.photo} סטודיו להדמיה</button>
         </div>
       )}
       <div className="three-wrap">
@@ -379,8 +575,42 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
             <button className="btn icon" aria-label="צעד ימינה" {...hold('r')}>▶</button>
           </div>
         )}
-        <div className="three-hint small">
-          {walk ? 'סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים 1.60 מ׳ מעל הקרקע.' : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה'}
+        {walk && !compact && (
+          <div className="walk-opts" role="group" aria-label="הגדרות הסיור">
+            <Seg value={speed} options={SPEEDS.map((x) => ({ v: x.v, label: x.label }))} onChange={setSpeed} ariaLabel="מהירות התנועה" />
+            <label className="env-row tight"><span>גובה העיניים</span>
+              <input type="range" min={900} max={2000} step={10} value={eyeH} aria-label="גובה העיניים" onChange={(e) => setEyeH(Number(e.target.value))} />
+              <output>{(eyeH / 1000).toFixed(2)} מ׳</output>
+            </label>
+          </div>
+        )}
+        {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'cams' && (
+          <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>מצלמות שמורות</strong>
+              <button className="btn ghost icon sm" onClick={() => setPanel(null)} aria-label="סגירת המצלמות">{Icons.close}</button>
+            </div>
+            <button className="btn sm primary" onClick={saveCam}>{Icons.plus} שמירת המבט הנוכחי</button>
+            {!cams.length && <p className="small muted">עדיין אין מבטים שמורים. כוונו את המבט ולחצו "שמירת המבט הנוכחי".</p>}
+            <ul className="cam-list">
+              {cams.map((c) => (
+                <li key={c.id}>
+                  <button className="btn sm" onClick={() => goCam(c)} title="מעבר חלק אל המבט">{c.eye ? Icons.walk : Icons.camera}</button>
+                  <input className="input" value={c.name} aria-label="שם המבט" onChange={(e) => setData((dd) => ({ ...dd, cameras: (dd.cameras ?? []).map((x) => (x.id === c.id ? { ...x, name: e.target.value } : x)) }), false)} />
+                  <span className="small muted">{c.hour !== undefined ? fmtHour(c.hour) : ''}</span>
+                  <button className="btn ghost icon sm" aria-label={`מחיקת ${c.name}`} onClick={() => setData((dd) => ({ ...dd, cameras: (dd.cameras ?? []).filter((x) => x.id !== c.id) }))}>{Icons.trash}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!compact && panel === 'studio' && st.current && (
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} />
+        )}
+        <div className={`three-hint small ${compact ? '' : 'top'}`}>
+          {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה'}
           {selEl && !walk && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}
         </div>
       </div>

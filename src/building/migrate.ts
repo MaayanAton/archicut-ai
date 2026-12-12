@@ -189,19 +189,8 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     if (im.length) data.images = im; else delete data.images;
   }
   // 6.0: view settings, saved cameras, the plan image under the drawing and design alternatives (all optional).
-  if ('viz' in raw) {
-    const v = raw.viz;
-    if (isObj(v)) {
-      const out: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(v)) if ((isNum(x) || (isStr(x) && x.length <= 40) || typeof x === 'boolean') && k.length <= 30) out[k] = x;
-      data.viz = out as BuildingData['viz'];
-    } else delete data.viz;
-  }
-  if ('cameras' in raw) {
-    const tri = (x: unknown): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(isNum);
-    const cs = keep(raw.cameras, (x) => tri(x.pos) && tri(x.target), (x) => ({ ...(x as object), id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 }) as NonNullable<BuildingData['cameras']>[number]);
-    if (cs.length) data.cameras = cs; else delete data.cameras;
-  }
+  if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
+  if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
   if ('underlay' in raw) {
     const u = raw.underlay;
     if (isObj(u) && isStr(u.imageId) && isStr(u.levelId) && isNum(u.x) && isNum(u.y) && isNum(u.scale) && u.scale > 0)
@@ -215,4 +204,23 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
   repairSinks(data);
   return { data, dropped };
+}
+
+/** 6.0: view settings of a project (building or site): plain values only. */
+export function cleanViz(v: unknown): BuildingData['viz'] | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) if ((isNum(x) || (isStr(x) && x.length <= 40) || typeof x === 'boolean') && k.length <= 30) out[k] = x;
+  return out as BuildingData['viz'];
+}
+
+/** 6.0: saved cameras of a project (building or site): position and target as three numbers, a sane lens. */
+export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']> {
+  const tri = (x: unknown): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(isNum);
+  const out: NonNullable<BuildingData['cameras']> = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !tri(x.pos) || !tri(x.target)) continue;
+    out.push({ ...(x as object), id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 } as NonNullable<BuildingData['cameras']>[number]);
+  }
+  return out;
 }
