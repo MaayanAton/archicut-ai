@@ -45,7 +45,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   for (const c of r.beyond) if (c.role === 'roof') roofFaces.set(c.id, (roofFaces.get(c.id) ?? 0) + 1);
   const beyond = r.beyond.map((c, i) => {
     const isHl = hl.has(c.id);
-    const glass = c.role === 'glass' || c.role === 'railing';
+    const glass = c.role === 'glass' || c.role === 'railing' || c.role === 'screen';
     const curved = c.role === 'roof' && (roofFaces.get(c.id) ?? 0) > 24;
     const fill = bw ? '#ffffff' : glass ? '#dcebf3' : c.type === 'furniture' ? tone(c.color, 0.55) : c.role === 'roof' ? tone(c.color, 0.45) : tone(c.color, 0.35);
     return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
@@ -71,7 +71,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
     const role = list[0].role, type = list[0].type;
     const isHl = hl.has(list[0].id);
     const line = isHl ? '#e8590c' : '#111';
-    if (role === 'glass' || role === 'railing') { list.forEach((c, i) => light.push(<path key={`g${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : '#cfe3ee'} stroke={line} strokeWidth={lw(0.18)} />)); continue; }
+    if (role === 'glass' || role === 'railing' || role === 'screen') { list.forEach((c, i) => light.push(<path key={`g${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : '#cfe3ee'} stroke={line} strokeWidth={lw(0.18)} />)); continue; }
     if (role === 'frame' || role === 'leaf') { list.forEach((c, i) => light.push(<path key={`l${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.3)} stroke={line} strokeWidth={lw(0.2)} />)); continue; }
     if (role === 'finish') { list.forEach((c, i) => light.push(<path key={`w${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.15)} stroke={line} strokeWidth={lw(0.12)} />)); continue; }
     if (type === 'furniture') { list.forEach((c, i) => light.push(<path key={`f${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.25)} stroke={line} strokeWidth={lw(0.25)} />)); continue; }

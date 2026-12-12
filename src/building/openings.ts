@@ -1,6 +1,6 @@
 // Doors and windows: kinds, default sizes and the checks that keep an opening inside its wall.
 
-import type { Opening, OpeningKind, OpeningShape, OpeningVariant, Phase, Wall } from './types';
+import type { GlassKind, Opening, OpeningKind, OpeningShape, OpeningVariant, Phase, ScreenKind, Wall } from './types';
 
 export interface OpeningDef {
   kind: OpeningKind;
@@ -37,6 +37,8 @@ export interface OpeningPreset {
   id: string; label: string; group: 'דלתות' | 'חלונות' | 'מעברים ונישות';
   kind: OpeningKind; shape?: OpeningShape; variant?: OpeningVariant; rise?: number; depth?: number;
   w: number; h: number; sill: number; color?: string; leaf?: string; glass?: string; note?: string;
+  /** 6.0 options of the preset. */
+  glassType?: GlassKind; screen?: ScreenKind; screenClosed?: number; divV?: number; divH?: number; leaves?: number; frameW?: number; fold?: boolean;
 }
 
 export const OPENING_PRESETS: OpeningPreset[] = [
@@ -69,6 +71,20 @@ export const OPENING_PRESETS: OpeningPreset[] = [
   { id: 'win-arched-grid', label: 'חלון מקושת עם חלוקה', group: 'חלונות', kind: 'window-fixed', shape: 'arch', variant: 'grid', w: 1200, h: 1900, sill: 700, color: '#2f3134' },
   { id: 'win-pointed', label: 'חלון קשת מחודדת', group: 'חלונות', kind: 'window-fixed', shape: 'pointed', w: 900, h: 1800, sill: 800 },
   { id: 'win-segment', label: 'חלון קשת שטוחה', group: 'חלונות', kind: 'window', shape: 'segment', w: 1400, h: 1400, sill: 900 },
+  // 6.0: glass walls, vitrines, screens and special glass
+  { id: 'win-vitrine-slim', label: 'ויטרינה פנורמית דקת פרופיל (3 כנפיים)', group: 'חלונות', kind: 'vitrine', w: 6000, h: 2600, sill: 0, color: '#2b2e31', leaves: 3, frameW: 35, screen: 'sliding', screenClosed: 0 },
+  { id: 'win-floor-ceiling', label: 'חלון מהרצפה עד התקרה', group: 'חלונות', kind: 'window-fixed', w: 1800, h: 2700, sill: 0, color: '#2b2e31', frameW: 40 },
+  { id: 'win-curtain-wall', label: 'קיר מסך זכוכית', group: 'חלונות', kind: 'window-fixed', w: 5000, h: 2700, sill: 0, color: '#3a3f45', divV: 4, divH: 1, frameW: 60 },
+  { id: 'win-sliding-screen', label: 'חלון הזזה עם רשת', group: 'חלונות', kind: 'window-sliding', w: 1600, h: 1300, sill: 900, leaves: 2, screen: 'sliding' },
+  { id: 'win-roller-screen', label: 'חלון עם רשת גלילה', group: 'חלונות', kind: 'window', w: 1200, h: 1200, sill: 900, screen: 'roller' },
+  { id: 'win-bath-textured', label: 'חלון אמבטיה בזכוכית מחוספסת', group: 'חלונות', kind: 'window', w: 600, h: 800, sill: 1400, glassType: 'textured' },
+  { id: 'win-tinted', label: 'חלון בזכוכית כהה', group: 'חלונות', kind: 'window-fixed', w: 1500, h: 1500, sill: 700, color: '#2b2e31', glassType: 'tinted' },
+  { id: 'door-garden', label: 'דלת יציאה לגינה עם רשת', group: 'דלתות', kind: 'door-glass', w: 1000, h: 2200, sill: 0, color: '#3a3f45', screen: 'pleated' },
+  { id: 'door-folding-glass', label: 'דלת זכוכית מתקפלת (אקורדיון)', group: 'דלתות', kind: 'vitrine', fold: true, w: 4000, h: 2400, sill: 0, color: '#2b2e31', leaves: 5, frameW: 45 },
+  { id: 'door-sliding-4', label: 'דלת הזזה לגינה, 4 כנפיים', group: 'דלתות', kind: 'vitrine', w: 4800, h: 2400, sill: 0, color: '#2b2e31', leaves: 4, frameW: 40, screen: 'sliding', screenClosed: 0.5 },
+  { id: 'door-glass-frosted', label: 'דלת זכוכית חלבית', group: 'דלתות', kind: 'door-glass', w: 800, h: 2100, sill: 0, color: '#c4c8cc', glassType: 'frosted' },
+  { id: 'partition-glass', label: 'מחיצת זכוכית פנימית', group: 'חלונות', kind: 'window-fixed', w: 2400, h: 2500, sill: 0, color: '#1f2224', divV: 2, frameW: 30 },
+  { id: 'win-reflective', label: 'חלון בזכוכית רפלקטיבית', group: 'חלונות', kind: 'window-fixed', w: 2000, h: 2000, sill: 500, color: '#2b2e31', glassType: 'reflective' },
   // Passages and niches
   { id: 'pass-arch', label: 'מעבר מקושת (פתח בלי דלת)', group: 'מעברים ונישות', kind: 'door', shape: 'arch', variant: 'passage', w: 1200, h: 2500, sill: 0 },
   { id: 'pass-ellipse', label: 'מעבר בקשת אליפטית', group: 'מעברים ונישות', kind: 'door', shape: 'ellipse', variant: 'passage', w: 1800, h: 2400, sill: 0 },

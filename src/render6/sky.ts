@@ -18,6 +18,7 @@ uniform float night;
 uniform vec3 groundColor;
 uniform float time;
 uniform float skyIntensity;
+uniform float desat;
 `;
 
 /** vec3 skyColor(vec3 dir): radiance of the sky in a direction (Z up). */
@@ -71,6 +72,7 @@ vec3 skyColor(vec3 dir, bool withSun) {
     col = mix(col, lit * (0.6 + 0.4 * n), cov * smoothstep(0.0, 0.12, dir.z) * 0.85);
   }
   if (dir.z < 0.0) col = mix(col, groundColor * (0.25 + 0.75 * sunfade) * (1.0 - night * 0.9), smoothstep(0.0, 0.05, -dir.z));
+  col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), desat);
   return col * skyIntensity;
 }
 `;
@@ -88,6 +90,8 @@ export function skyUniforms() {
     groundColor: { value: new THREE.Color(0.35, 0.33, 0.28) },
     time: { value: 0 },
     skyIntensity: { value: 1 },
+    /** Less blue in the light captured for the interior (a camera's white balance), 0..1. */
+    desat: { value: 0 },
   };
 }
 export type SkyUniforms = ReturnType<typeof skyUniforms>;

@@ -25,6 +25,23 @@ export const TIME_PRESETS: { id: string; label: string; hour: number }[] = [
 
 const RAD = Math.PI / 180;
 
+/** Sunrise and sunset (solar hours) of a day at a latitude: when the sun's centre is 0.8° below the horizon. */
+export function sunTimes(day: number, lat: number): { rise: number; set: number } {
+  const decl = -23.44 * Math.cos(((360 / 365) * (day + 10)) * RAD) * RAD;
+  const cosH = (Math.sin(-0.8 * RAD) - Math.sin(lat * RAD) * Math.sin(decl)) / (Math.cos(lat * RAD) * Math.cos(decl));
+  const H = Math.acos(Math.max(-1, Math.min(1, cosH))) / RAD / 15;
+  return { rise: 12 - H, set: 12 + H };
+}
+
+/** The hour of a time preset on a given day: sunrise, sunset and evening follow the season. */
+export function presetHour(id: string, day: number, lat: number): number {
+  const t = sunTimes(day, lat);
+  if (id === 'sunrise') return t.rise + 0.25;
+  if (id === 'sunset') return t.set - 0.4;
+  if (id === 'evening') return t.set + 0.45;
+  return TIME_PRESETS.find((p) => p.id === id)?.hour ?? 12;
+}
+
 /**
  * Sun direction in the plan frame: az = degrees clockwise from north, alt = degrees above the horizon.
  * north = direction of north on the plan (degrees from +Y, counter-clockwise), as stored in the project.

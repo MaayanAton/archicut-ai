@@ -72,6 +72,8 @@ const GRADE_SHADER = {
 let areaInit = false;
 
 export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h: number }
+/** A light fitting of the project (from the model): position (mm), colour, relative power, kind. */
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip' }
 
 export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -93,6 +95,7 @@ export class VizEngine {
   sunDir = new THREE.Vector3(0, -0.5, 0.7);
   landscape: Landscape | null = null;
   bounds = { c: new THREE.Vector3(), R: 10000, groundZ: 0 };
+  private box: THREE.Box3 | null = null;
   /** Inside a building the sky light is weaker (it only enters through openings). */
   interior = 0;
   private landKey = '';
@@ -111,6 +114,11 @@ export class VizEngine {
   private size = { w: 1, h: 1 };
   private windowLights: THREE.RectAreaLight[] = [];
   private windows: WindowLight[] = [];
+  private lampDefs: LampDef[] = [];
+  private lamps: THREE.Light[] = [];
+  private lampKey = '';
+  /** Light fittings on in daylight too (otherwise they light the scene from dusk on). */
+  lampsDay = false;
   /** Background when the landscape layer is off (orthographic views, white sheets). */
   plainBackground: THREE.Color | null = null;
   /** Called after the environment changed (the views redraw). */
@@ -212,10 +220,11 @@ export class VizEngine {
     if (this.bokeh) (this.bokeh as unknown as { camera: THREE.Camera }).camera = cam;
   }
 
-  /** Size of the project: centre, radius and ground level (mm). Fits the sun's shadow and the near ground. */
-  setBounds(c: THREE.Vector3, R: number, groundZ: number) {
+  /** Size of the project: centre, radius and ground level (mm), and its box. Fits the sun's shadow and the near ground. */
+  setBounds(c: THREE.Vector3, R: number, groundZ: number, box?: THREE.Box3) {
     const moved = c.distanceTo(this.bounds.c) > 200 || Math.abs(R - this.bounds.R) > 200 || Math.abs(groundZ - this.bounds.groundZ) > 10;
     this.bounds = { c: c.clone(), R, groundZ };
+    if (box) this.box = box.clone();
     if (moved) { this.landKey = ''; this.envDirty = true; }
     this.placeSun();
   }
@@ -267,6 +276,8 @@ export class VizEngine {
     this.sky.clouds.value = e.clouds;
     this.sky.skyIntensity.value = e.skyPower;
     this.renderer.toneMappingExposure = Math.pow(2, e.exposure) * L.exposure;
+    // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
+    if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
     const g = this.grade.uniforms;
     (g.brightness as { value: number }).value = e.brightness;
     (g.contrast as { value: number }).value = e.contrast;
@@ -275,6 +286,7 @@ export class VizEngine {
     (g.vignette as { value: number }).value = e.vignette;
     this.landscape?.setLight(L.night);
     this.updateWindowLights();
+    this.updateLamps();
   }
 
   /** Builds the landscape again when its kind, direction, the project's size or the quality changed. */
@@ -284,7 +296,11 @@ export class VizEngine {
     if (key === this.landKey) return;
     this.landKey = key;
     if (this.landscape) { this.far.remove(this.landscape.far); this.scene.remove(this.landscape.near); this.landscape.dispose(); }
-    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), dir: this.env.viewDir, density: this.q.landscapeDensity }, this.sky);
+    // The flat area ends a few metres beyond the project in the direction of the view (water views open up there).
+    const a = (this.env.viewDir * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
+    const b = this.box;
+    const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y]].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity }, this.sky);
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     this.sky.groundColor.value.copy(this.landscape.groundColor);
@@ -313,7 +329,10 @@ export class VizEngine {
     cubeCam.position.set(c.x, c.y, groundZ + 1600 + R * 0.02);
     this.dome.position.copy(cubeCam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
     if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    // White balance of the captured light: a clear sky lights rooms blue; a camera (and the eye) corrects most of it.
+    this.sky.desat.value = 0.45;
     cubeCam.update(this.renderer, this.far);
+    this.sky.desat.value = 0;
     this.envRT?.dispose();
     this.envRT = this.pmrem.fromCubemap(this.cubeRT.texture);
     this.scene.environment = this.envRT.texture;
@@ -345,6 +364,44 @@ export class VizEngine {
     });
   }
 
+  // ------------------------------------------------------------ light fittings
+
+  /** The project's light fittings; the nearest to the camera light the scene (as many as the quality allows). */
+  setLamps(list: LampDef[]) { this.lampDefs = list; this.updateLamps(); }
+
+  private updateLamps() {
+    const k = this.lampsDay ? 1 : Math.max(0, Math.min(1, (this.night - 0.1) / 0.5));
+    const n = k > 0 ? this.q.maxLamps : 0;
+    const cam = this.camera.position;
+    const pick = this.lampDefs.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2)).slice(0, n);
+    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power}`).join(';');
+    if (key === this.lampKey) {
+      // Same fittings: only the strength follows the time of day (no new lights, no shader rebuild).
+      this.lamps.forEach((l, i) => { const d = pick[i]; const I = 130 * d.power * 1e6 * k; l.intensity = d.type === 'spot' ? I * 2.5 : d.type === 'strip' ? I * 0.6 : I; });
+      return;
+    }
+    this.lampKey = key;
+    for (const l of this.lamps) { this.scene.remove(l); if ((l as THREE.SpotLight).target) this.scene.remove((l as THREE.SpotLight).target); l.dispose(); }
+    this.lamps = [];
+    for (const d of pick) {
+      // Intensity in candela × 10⁶ (distances are in mm): a fitting of power 1 ≈ 130 cd (a 1600 lm bulb).
+      const I = 130 * d.power * 1e6 * k;
+      const col = new THREE.Color(d.color);
+      if (d.type === 'spot') {
+        const sp = new THREE.SpotLight(col, I * 2.5, 0, Math.PI / 3, 0.6, 2);
+        sp.position.set(d.x, d.y, d.z);
+        sp.target.position.set(d.x, d.y, d.z - 1000);
+        this.scene.add(sp, sp.target);
+        this.lamps.push(sp);
+      } else {
+        const pl = new THREE.PointLight(col, d.type === 'strip' ? I * 0.6 : I, 0, 2);
+        pl.position.set(d.x, d.y, d.z);
+        this.scene.add(pl);
+        this.lamps.push(pl);
+      }
+    }
+  }
+
   // ------------------------------------------------------------ rendering
 
   private syncFar() {
@@ -360,7 +417,7 @@ export class VizEngine {
       const view = cam.view;
       if (view?.enabled) this.farCam.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
       else this.farCam.clearViewOffset();
-      this.farCam.near = Math.max(1000, nearRadius(this.bounds.R) * 0.2);
+      this.farCam.near = 1200;
       this.farCam.updateProjectionMatrix();
       this.farCam.updateMatrixWorld();
       this.dome.follow(this.farCam, 4e7);
@@ -420,6 +477,81 @@ export class VizEngine {
       }
     } finally {
       cam.clearViewOffset();
+      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      this.renderer.setPixelRatio(oldPR);
+      this.resize(oldSize.w, oldSize.h);
+      if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
+      cam.updateProjectionMatrix();
+    }
+    if (tile > 1 && vig > 0) {
+      const grd = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
+      grd.addColorStop(0, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, `rgba(0,0,0,${vig * 0.9})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, w, h);
+    }
+    return out;
+  }
+
+  /**
+   * The professional still: many frames averaged. Each frame moves the camera by a fraction of a pixel (smooth edges)
+   * and the sun over a small disc (soft, natural shadow edges), with the full quality of the current mode. Large
+   * sizes are rendered in tiles. onProgress gets the number of frames done; the loop yields to the page between frames.
+   */
+  async progressiveStill(w: number, h: number, samples: number, onProgress?: (k: number) => void): Promise<HTMLCanvasElement> {
+    const cam = this.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    const oldSize = { ...this.size };
+    const oldPR = this.renderer.getPixelRatio();
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const g = out.getContext('2d')!;
+    const tile = w * h > 2560 * 1440 ? 2 : 1;
+    const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
+    const tmp = document.createElement('canvas');
+    tmp.width = tw; tmp.height = th;
+    const tg = tmp.getContext('2d', { willReadFrequently: true })!;
+    const acc = new Float32Array(tw * th * 4);
+    const vig = (this.grade.uniforms.vignette as { value: number }).value;
+    if (tile > 1) (this.grade.uniforms.vignette as { value: number }).value = 0;
+    const sunPos = this.sun.position.clone();
+    const { c, R } = this.bounds;
+    const base = sunPos.clone().sub(c).normalize();
+    const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
+    t0.crossVectors(base, Math.abs(base.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize();
+    t1.crossVectors(base, t0).normalize();
+    // Halton sequence for evenly spread jitters.
+    const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+    this.renderer.setPixelRatio(1);
+    let done = 0;
+    try {
+      this.resize(tw, th);
+      if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
+      for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) {
+        acc.fill(0);
+        for (let k = 0; k < samples; k++) {
+          const jx = halton(k + 1, 2) - 0.5, jy = halton(k + 1, 3) - 0.5;
+          cam.setViewOffset(w, h, tx * tw + jx, ty * th + jy, tw, th);
+          cam.updateProjectionMatrix();
+          // The sun over a disc of about 1.2° (a little wider than the real sun: softer, natural shadow edges).
+          const ang = halton(k + 1, 5) * Math.PI * 2, rad = Math.sqrt(halton(k + 1, 7)) * 0.021;
+          const d = base.clone().addScaledVector(t0, Math.cos(ang) * rad).addScaledVector(t1, Math.sin(ang) * rad).normalize();
+          this.sun.position.copy(c).addScaledVector(d, R * 3);
+          this.render();
+          tg.clearRect(0, 0, tw, th);
+          tg.drawImage(this.canvas, 0, 0, tw, th, 0, 0, tw, th);
+          const px = tg.getImageData(0, 0, tw, th).data;
+          for (let i = 0; i < px.length; i++) acc[i] += px[i];
+          done++;
+          onProgress?.(done);
+          if (k % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+        }
+        const img = tg.createImageData(tw, th);
+        for (let i = 0; i < acc.length; i++) img.data[i] = Math.round(acc[i] / samples);
+        g.putImageData(img, tx * tw, ty * th);
+      }
+    } finally {
+      cam.clearViewOffset();
+      this.sun.position.copy(sunPos);
       (this.grade.uniforms.vignette as { value: number }).value = vig;
       this.renderer.setPixelRatio(oldPR);
       this.resize(oldSize.w, oldSize.h);

@@ -6,6 +6,7 @@
 // Units: mm, Z up, like the building and site models. Distances in this file are written in metres (× M).
 
 import * as THREE from 'three';
+import { withHoles } from './groundHoles';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm, lerp, ridged, rng, simplex2, smooth } from './noise';
 import { SKY_FN_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from './sky';
@@ -55,6 +56,8 @@ export interface LandscapeOpts {
   groundZ: number;
   /** Radius of the near ground (the building and its lot fit inside), mm. */
   nearR: number;
+  /** 6.0: in front of water views the flat ground ends at this distance from the centre (mm). */
+  plateau?: number;
   /** Direction of the main view (where the sea or the lake lies), degrees counter-clockwise from +X. */
   dir: number;
   /** 0..1: how many trees and houses are scattered (quality). */
@@ -79,6 +82,8 @@ export interface Landscape {
 // ---------------------------------------------------------------- height functions
 
 interface Shape {
+  /** Radius of the flat near ground at a local angle (0 = the view direction), m. Water views open up in front. */
+  inner?(a: number): number;
   /** Height above the project ground, m, at local (u along the view direction, v across), m. */
   h(u: number, v: number): number;
   /** Colour of the ground at a point (height m, slope 0..1). */
@@ -102,11 +107,16 @@ const PAL = {
   field3: C('#5f7f36'), desert: C('#d4a86a'), desert2: C('#c08d52'), asphalt: C('#55575a'), lawn: C('#4f7a32'),
 };
 
-function makeShape(id: LandscapeId, nearR: number, seed: number): Shape {
+function makeShape(id: LandscapeId, nearR: number, seed: number, plateau: number): Shape {
   const n1 = simplex2(seed), n2 = simplex2(seed + 17), n3 = simplex2(seed + 41);
   const R0 = nearR / M; // metres
   /** 0 near the building, 1 from a little beyond the near ground: keeps the edge of the near ground level. */
   const ramp = (u: number, v: number) => smooth(R0 * 1.0, R0 * 1.0 + 40, Math.hypot(u, v));
+  // In front of a water view the flat ground ends at a straight edge just beyond the project (P, m), so the sea or the
+  // lake can be seen from eye level; elsewhere it reaches R0.
+  const P = Math.min(R0 * 0.9, plateau / M);
+  const open = id === 'sea' || id === 'sunset-sea' || id === 'med' || id === 'beach' || id === 'lake' || id === 'river';
+  const inner = (a: number) => (open && Math.cos(a) > 0.02 ? Math.min(R0, P / Math.cos(a)) : R0);
   const rolling = (u: number, v: number, amp: number, sc: number) => amp * (fbm(n1, u / sc, v / sc, 5) * 0.5 + 0.5);
   const grassy = (u: number, v: number, h: number, slope: number, o: THREE.Color) => {
     const t = fbm(n2, u / 180, v / 180, 3) * 0.5 + 0.5;
@@ -117,17 +127,20 @@ function makeShape(id: LandscapeId, nearR: number, seed: number): Shape {
   switch (id) {
     case 'sea': case 'sunset-sea': case 'med': case 'beach': {
       const beach = id === 'beach';
-      const shore = R0 + (beach ? 30 : 22);
-      const level = beach ? -2.5 : -11;
+      const shore = P + (beach ? 30 : 34);
+      const level = beach ? -2.5 : -8;
       return {
+        inner,
         sea: { level },
         nearTex: beach ? 'sand' : id === 'med' ? 'dry' : 'grass',
         fog: 9000,
         h(u, v) {
           // The coast line wanders a little; behind the house the land rises into hills (more in the Mediterranean view).
-          const coast = shore + 35 * fbm(n3, v / 400, 0.5, 3) + (Math.abs(v) > 600 ? (Math.abs(v) - 600) * 0.25 : 0);
+          const coast = shore + 8 * fbm(n3, v / 400, 0.5, 3) + (Math.abs(v) > 600 ? (Math.abs(v) - 600) * 0.25 : 0);
           const land = id === 'med' ? rolling(u, v, 160, 900) * smooth(-80, -900, u) + rolling(u, v, 40, 300) : rolling(u, v, beach ? 8 : 30, 500) * smooth(0, -600, u);
           let hh = land * ramp(u, v);
+          // In front of the house the ground falls away from the edge of the flat area, so the water is seen over it.
+          if (!beach && u > 0) hh = lerp(hh, level * 0.7, smooth(P, P + 28, u) * smooth(600, 300, Math.abs(v)));
           if (u > coast - (beach ? 60 : 10)) {
             // Cliff (or a gentle beach) down to the sea, then the sea floor.
             const t = beach ? smooth(coast - 60, coast + 25, u) : smooth(coast - 6, coast + 4, u);
@@ -153,6 +166,7 @@ function makeShape(id: LandscapeId, nearR: number, seed: number): Shape {
       const lake = id === 'lake';
       const level = -2.2;
       return {
+        inner,
         sea: { level },
         nearTex: 'grass',
         fog: 7000,
@@ -160,11 +174,11 @@ function makeShape(id: LandscapeId, nearR: number, seed: number): Shape {
           let hh = rolling(u, v, lake ? 140 : 60, lake ? 700 : 500) * ramp(u, v);
           if (lake) {
             // An oval lake in front of the house.
-            const d = Math.hypot((u - (R0 + 260)) / 260, v / 520);
+            const d = Math.hypot((u - (P + 260)) / 260, v / 520);
             hh = lerp(hh, level - 4, 1 - smooth(0.85, 1.05, d));
           } else {
             // A river winding across the view.
-            const path = R0 + 70 + 40 * Math.sin(v / 140) + 25 * fbm(n3, v / 300, 1.3, 2);
+            const path = P + 70 + 40 * Math.sin(v / 140) + 25 * fbm(n3, v / 300, 1.3, 2);
             const d = Math.abs(u - path);
             hh = lerp(hh, level - 2, 1 - smooth(9, 22, d));
           }
@@ -432,9 +446,15 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
         return mix(mix(dot(w_hash(i), f), dot(w_hash(i + vec2(1, 0)), f - vec2(1, 0)), u.x), mix(dot(w_hash(i + vec2(0, 1)), f - vec2(0, 1)), dot(w_hash(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
       }
-      float waves(vec2 p) {
+      // Each octave fades out when it gets smaller than about two pixels (lod = change of p per pixel), so distant
+      // water does not sparkle with noise.
+      float w_fade(float x) { return 1.0 - smoothstep(0.18, 0.6, x); }
+      float waves(vec2 p, float lod) {
         float t = time;
-        return w_noise(p * 0.9 + vec2(t * 0.25, t * 0.11)) * 0.5 + w_noise(p * 2.3 - vec2(t * 0.31, -t * 0.2)) * 0.25 + w_noise(p * 5.1 + vec2(-t * 0.4, t * 0.33)) * 0.12 + w_noise(p * 11.0 + vec2(t * 0.6, t * 0.2)) * 0.05;
+        return w_noise(p * 0.9 + vec2(t * 0.25, t * 0.11)) * 0.5 * w_fade(lod * 0.9)
+          + w_noise(p * 2.3 - vec2(t * 0.31, -t * 0.2)) * 0.25 * w_fade(lod * 2.3)
+          + w_noise(p * 5.1 + vec2(-t * 0.4, t * 0.33)) * 0.12 * w_fade(lod * 5.1)
+          + w_noise(p * 11.0 + vec2(t * 0.6, t * 0.2)) * 0.05 * w_fade(lod * 11.0);
       }
       void main() {
         vec3 V = vW - cameraPosition;
@@ -442,7 +462,8 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
         vec3 dir = V / dist;
         vec2 p = vW.xy / (1000.0 * waveScale);
         float e = 0.05;
-        float h0 = waves(p), hx = waves(p + vec2(e, 0.0)), hy = waves(p + vec2(0.0, e));
+        float lod = max(length(dFdx(p)), length(dFdy(p)));
+        float h0 = waves(p, lod), hx = waves(p + vec2(e, 0.0), lod), hy = waves(p + vec2(0.0, e), lod);
         // Waves flatten with distance (they get smaller than a pixel); the horizon stays calm.
         float calm = clamp(dist / 2.5e6, 0.0, 1.0);
         float k = mix(0.55, 0.08, calm);
@@ -453,10 +474,13 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
         float F = 0.02 + 0.98 * pow(1.0 - cosI, 5.0);
         vec3 refl = skyColor(R, false);
         vec3 sunD = normalize(sunDir);
-        float spec = pow(max(dot(R, sunD), 0.0), mix(900.0, 2400.0, calm)) * (1.0 - night);
+        float sharp = w_fade(lod * 2.0);
+        // Sharp glints near by; far away a broad, shimmering path of light under the sun.
+        float path = pow(max(dot(normalize(vec3(R.xy, max(R.z, 0.0))), sunD), 0.0), 60.0) * (0.35 + 0.65 * w_noise(p * 3.0 + vec2(time * 0.2, 0.0)) * w_noise(p * 7.0 - vec2(0.0, time * 0.3)) * 4.0);
+        float spec = (pow(max(dot(R, sunD), 0.0), mix(900.0, 2400.0, calm)) * sharp + path * 0.05) * (1.0 - night);
         float sunE = max(0.0, sunD.z + 0.05);
         vec3 body = deep * (0.25 + 0.75 * clamp(sunE * 3.0, 0.05, 1.0)) * (1.0 - night * 0.85);
-        vec3 col = mix(body, refl, F) + vec3(1.0, 0.85, 0.6) * spec * 60.0 * smoothstep(-0.02, 0.08, sunD.z);
+        vec3 col = mix(body, refl, F * 0.78) + vec3(1.0, 0.85, 0.6) * spec * 60.0 * smoothstep(-0.02, 0.08, sunD.z);
         // Aerial perspective: far water takes the colour of the sky at the horizon.
         vec3 hz = skyColor(normalize(vec3(dir.xy, 0.002)), false);
         col = mix(col, hz, smoothstep(0.0, fogFar, dist) * 0.85);
@@ -469,7 +493,8 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
 
 export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const seed = o.seed ?? 7;
-  const shape = makeShape(o.id, o.nearR, seed);
+  const shape = makeShape(o.id, o.nearR, seed, o.plateau ?? o.nearR);
+  const inner = (a: number) => shape.inner?.(a) ?? o.nearR / M;
   const far = new THREE.Group();
   const near = new THREE.Group();
   far.name = 'landscape-far';
@@ -480,25 +505,25 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const disposables: { dispose(): void }[] = [];
 
   // ---- far terrain: rings from the edge of the near ground to the horizon (closer rings are denser) ----
-  const r0 = (o.nearR / M) * 0.995, r1 = 24000;
+  const r1 = 24000;
   const NR = 150, NA = 256;
   const pos: number[] = [], col: number[] = [];
   const hs: number[][] = [];
   const c = new THREE.Color();
-  const radii: number[] = [];
-  for (let i = 0; i <= NR; i++) { const t = i / NR; radii.push(r0 * Math.pow(r1 / r0, t * t * 0.6 + t * 0.4)); }
+  // Ring radii per angle: from the edge of the near ground at that angle to the horizon (closer rings are denser).
+  const rad = (i: number, j: number) => { const r0 = inner((j / NA) * Math.PI * 2) * 0.995, t = i / NR; return r0 * Math.pow(r1 / r0, t * t * 0.6 + t * 0.4); };
   for (let i = 0; i <= NR; i++) {
     const row: number[] = [];
     for (let j = 0; j < NA; j++) {
-      const a = (j / NA) * Math.PI * 2, r = radii[i];
+      const a = (j / NA) * Math.PI * 2, r = rad(i, j);
       row.push(shape.h(Math.cos(a) * r, Math.sin(a) * r));
     }
     hs.push(row);
   }
   for (let i = 0; i <= NR; i++) for (let j = 0; j < NA; j++) {
-    const a = (j / NA) * Math.PI * 2, r = radii[i];
+    const a = (j / NA) * Math.PI * 2, r = rad(i, j);
     const u = Math.cos(a) * r, v = Math.sin(a) * r, h = hs[i][j];
-    const dr = i < NR ? radii[i + 1] - r : r - radii[i - 1];
+    const dr = i < NR ? rad(i + 1, j) - r : r - rad(i - 1, j);
     const slope = Math.min(1, Math.abs((i < NR ? hs[i + 1][j] : h) - h) / Math.max(0.5, dr) + Math.abs(hs[i][(j + 1) % NA] - h) / Math.max(0.5, (r * 2 * Math.PI) / NA));
     shape.color(u, v, h, slope, c);
     const p = W(u, v, h);
@@ -599,12 +624,28 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   };
   const nights: THREE.MeshStandardMaterial[] = [];
   const SIZES: Record<string, [number, number]> = { broad: [0.8, 1.5], olive: [0.8, 1.3], cypress: [0.75, 1.25], pine: [0.85, 1.4], conifer: [0.9, 1.7], palm: [0.85, 1.25], bush: [0.6, 1.4] };
-  for (const t of shape.trees) placeAll(t.kind, t.count, Math.max(t.r0, o.nearR / M + 2), t.r1, t.filter, SIZES[t.kind]);
+  for (const t of shape.trees) placeAll(t.kind, t.count, Math.max(t.r0, (o.plateau ?? o.nearR) / M + 2), t.r1, (u, v, h) => Math.hypot(u, v) > inner(Math.atan2(v, u)) + 2 && (!t.filter || t.filter(u, v, h)), SIZES[t.kind]);
   for (const hset of shape.houses ?? []) placeAll(hset.kind, hset.count, hset.r0, hset.r1, hset.filter, [0.85, 1.3], hset.kind === 'tower' ? 26 : 13);
 
   // ---- near ground: a textured disc at the project's ground level (the building stands in it) ----
-  const ngR = o.nearR;
-  const ng = new THREE.CircleGeometry(ngR, 96);
+  // A polar disc whose radius follows the near ground's edge at each angle (straight edge in front of water).
+  const NG = 160, NK = 28;
+  const gp: number[] = [0, 0, 0], gi: number[] = [];
+  for (let k = 1; k <= NK; k++) for (let j = 0; j < NG; j++) {
+    const a = (j / NG) * Math.PI * 2, t = Math.pow(k / NK, 0.75), r = inner(a) * M * t;
+    // Local angle a is measured from the view direction: turn to the world.
+    gp.push(Math.cos(a + ang) * r, Math.sin(a + ang) * r, 0);
+  }
+  for (let j = 0; j < NG; j++) gi.push(0, 1 + j, 1 + ((j + 1) % NG));
+  for (let k = 1; k < NK; k++) for (let j = 0; j < NG; j++) {
+    const a0 = 1 + (k - 1) * NG + j, b0 = 1 + (k - 1) * NG + ((j + 1) % NG), a1 = a0 + NG, b1 = b0 + NG;
+    gi.push(a0, a1, b1, a0, b1, b0);
+  }
+  const ng = new THREE.BufferGeometry();
+  ng.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+  ng.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(gp.length).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  ng.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((gp.length / 3) * 2).fill(0), 2));
+  ng.setIndex(gi);
   const uvs = ng.getAttribute('uv') as THREE.BufferAttribute;
   const pp = ng.getAttribute('position') as THREE.BufferAttribute;
   const tile = shape.nearTex === 'sand' ? 3500 : 2400;
@@ -615,16 +656,17 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
     // Large patches of lighter and darker ground break the repetition of the texture.
     const v = fbm(n2, pp.getX(i) / 9000, pp.getY(i) / 9000, 3) * 0.16;
     // The edge takes the colour of the far terrain, so the two meet without a visible seam.
-    const e = smooth(ngR * 0.72, ngR * 0.995, Math.hypot(pp.getX(i), pp.getY(i)));
     const a = Math.atan2(pp.getY(i), pp.getX(i)) - ang;
-    shape.color(Math.cos(a) * (ngR / M), Math.sin(a) * (ngR / M), 0, 0, c);
+    const edgeR = inner(a) * M;
+    const e = smooth(edgeR * 0.72, edgeR * 0.995, Math.hypot(pp.getX(i), pp.getY(i)));
+    shape.color(Math.cos(a) * (edgeR / M), Math.sin(a) * (edgeR / M), 0, 0, c);
     const base = new THREE.Color(1, 1, 1).multiplyScalar(1 + v);
     const edge = c.clone().multiplyScalar(1 / Math.max(0.05, (c.r + c.g + c.b) / 3 / 0.42));
     base.lerp(edge.multiplyScalar(0.9), e * 0.85);
     nc.push(base.r, base.g, base.b);
   }
   ng.setAttribute('color', new THREE.Float32BufferAttribute(nc, 3));
-  const nearMat = new THREE.MeshStandardMaterial({ map: groundTexture(shape.nearTex), vertexColors: true, roughness: 0.95, metalness: 0 });
+  const nearMat = withHoles(new THREE.MeshStandardMaterial({ map: groundTexture(shape.nearTex), vertexColors: true, roughness: 0.95, metalness: 0 }));
   const nearMesh = new THREE.Mesh(ng, nearMat);
   nearMesh.position.set(o.cx, o.cy, o.groundZ - 30);
   nearMesh.receiveShadow = true;

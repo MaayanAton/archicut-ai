@@ -6,6 +6,7 @@
 
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { FURNITURE4 } from './furniture4';
+import { FURNITURE6 } from './furniture6';
 import { sinkBowls, sinkParts, tapAt } from './fixtures';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
@@ -23,7 +24,7 @@ export type Part =
 export const partTop = (p: Part) => (p.t === 'slice' ? Math.max(p.t0, p.t1) : p.z1);
 export const partBottom = (p: Part) => (p.t === 'slice' ? Math.min(p.b0, p.b1) : p.z0);
 
-export type FurnCategory = 'living' | 'bedroom' | 'kitchen' | 'bath' | 'office' | 'decor' | 'lighting' | 'arch' | 'safe' | 'other';
+export type FurnCategory = 'living' | 'bedroom' | 'kitchen' | 'bath' | 'office' | 'decor' | 'lighting' | 'arch' | 'safe' | 'outdoor' | 'other';
 
 export const FURN_CATEGORIES: { id: FurnCategory; label: string }[] = [
   { id: 'living', label: 'סלון' },
@@ -35,6 +36,7 @@ export const FURN_CATEGORIES: { id: FurnCategory; label: string }[] = [
   { id: 'lighting', label: 'תאורה' },
   { id: 'arch', label: 'אלמנטים אדריכליים' },
   { id: 'safe', label: 'מרחב מוגן (להמחשה)' },
+  { id: 'outdoor', label: 'גינה, בריכה ומרפסת' },
   { id: 'other', label: 'אלמנטים נוספים' },
 ];
 
@@ -91,6 +93,8 @@ export interface FurnItem {
   opts?: FurnOpt[];
   /** Item is new in 5.0. */
   v5?: boolean;
+  /** Item is new in 6.0. */
+  v6?: boolean;
   /** 5.0: items of one family (taps, curtains) can be switched from the properties, with preview pictures. */
   family?: string;
   /** 5.0: switching within the family keeps the item's size (curtains fit their window) instead of the new defaults. */
@@ -226,7 +230,7 @@ const BASE_FURNITURE: FurnItem[] = [
 ];
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
-export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4];
+export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6];
 /** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
 export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
 

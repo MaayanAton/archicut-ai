@@ -180,7 +180,30 @@ export interface Opening extends ElExtra {
   leaf?: string;
   /** Preset the opening was made from (label in the interface). */
   preset?: string;
+  /** 6.0: kind of glass (clear, frosted, tinted, textured, coloured, reflective). Without it: clear. */
+  glassType?: GlassKind;
+  /** 6.0: insect screen on the outer face: fixed frame, sliding, pleated or roller. */
+  screen?: ScreenKind;
+  /** 6.0: how far the screen is drawn across the opening, 0 … 1 (default 1 = closed). */
+  screenClosed?: number;
+  /** 6.0: glazing divisions (vertical and horizontal bars inside the glass), 0 = none. */
+  divV?: number;
+  divH?: number;
+  /** 6.0: frame profile width, mm (default 50). */
+  frameW?: number;
+  /** 6.0: number of sliding or folding leaves (sliding doors and windows, folding doors). */
+  leaves?: number;
+  /** 6.0: the leaves fold (accordion glass wall) instead of sliding. A separate field (not a variant), so that 5.0
+   *  keeps it when it opens and saves the project. */
+  fold?: boolean;
 }
+
+/** 6.0: glass types. Stored as a word, so older versions ignore it and draw clear glass. */
+export type GlassKind = 'clear' | 'frosted' | 'tinted' | 'textured' | 'colored' | 'reflective';
+export const GLASS_KIND_LABELS: Record<GlassKind, string> = { clear: 'שקופה', frosted: 'חלבית', tinted: 'כהה', textured: 'מחוספסת', colored: 'צבעונית', reflective: 'רפלקטיבית' };
+/** 6.0: insect screens. */
+export type ScreenKind = 'fixed' | 'sliding' | 'pleated' | 'roller';
+export const SCREEN_LABELS: Record<ScreenKind, string> = { fixed: 'רשת קבועה', sliding: 'רשת הזזה', pleated: 'רשת נגללת בקפלים (פליסה)', roller: 'רשת גלילה' };
 
 export interface FloorFinish {
   material: string;
@@ -483,6 +506,73 @@ export interface BuildingData {
   floorZones?: FloorZone[];
   layers?: BLayer[];
   images?: CustomImage[];
+  /** 6.0: the visualisation settings of the project (landscape, time of day, light, quality of renders). */
+  viz?: VizData;
+  /** 6.0: saved camera views. */
+  cameras?: SavedCamera[];
+  /** 6.0: a plan image under the drawing (imported plan, scaled by a known dimension). */
+  underlay?: Underlay | null;
+  /** 6.0: design alternatives (copies of the finishes and furniture, compared and restored). */
+  alternatives?: DesignAlt[];
+}
+
+/** 6.0: visualisation settings saved with the project. All fields optional; missing = defaults. */
+export interface VizData {
+  landscape?: string;
+  /** Direction the landscape's main view faces, degrees in the plan (−90 = towards −Y, the bottom of the plan). */
+  viewDir?: number;
+  hour?: number;
+  day?: number;
+  lat?: number;
+  clouds?: number;
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  warmth?: number;
+  vignette?: number;
+  /** Lamps on in daylight too. */
+  lampsDay?: boolean;
+}
+
+/** 6.0: a saved camera: position, target and lens (mm, degrees). */
+export interface SavedCamera {
+  id: string;
+  name: string;
+  pos: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+  /** The time of day and landscape of the view, when saved with it. */
+  hour?: number;
+  landscape?: string;
+  /** Eye-level (walk) view. */
+  eye?: boolean;
+}
+
+/** 6.0: an imported plan image under the drawing. x, y = world position of the image's bottom-left corner (mm). */
+export interface Underlay {
+  imageId: string;
+  levelId: string;
+  x: number;
+  y: number;
+  /** mm per image pixel. */
+  scale: number;
+  /** Rotation, degrees counter-clockwise. */
+  rot: number;
+  opacity: number;
+  locked: boolean;
+  visible: boolean;
+  /** The image has been scaled by a known dimension (otherwise the scale is a guess shown as such). */
+  calibrated: boolean;
+}
+
+/** 6.0: a design alternative: the finishes and furniture of the project at the time it was saved. */
+export interface DesignAlt {
+  id: string;
+  name: string;
+  created: number;
+  style?: string;
+  data: Pick<BuildingData, 'walls' | 'rooms' | 'furniture' | 'floorZones' | 'openings'>;
+  thumb?: string;
 }
 
 export interface BLayer { id: string; name: string; visible: boolean; locked: boolean }

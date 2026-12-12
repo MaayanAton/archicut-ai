@@ -11,8 +11,9 @@ import { itemMats, matRepeat } from './mats';
 import { clothParts, softParts } from './generic';
 import { HOLE_SENSITIVE, LIVING, type Model } from './living';
 import { KITCHEN_BATH } from './kitchenbath';
+import { OUTDOOR } from './outdoor';
 
-const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH };
+const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...OUTDOOR };
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
