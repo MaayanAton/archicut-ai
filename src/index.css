@@ -502,3 +502,5 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .scatter6 { display: flex; flex-direction: column; gap: 8px; }
 .scatter6 > .btn { align-self: flex-start; }
 .scatter6 .scatter-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line, #e2e5ea); border-radius: 12px; background: rgba(58, 140, 60, 0.05); }
+.area-table.zoning td:first-child { white-space: nowrap; }
+.area-table.zoning .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.25); }

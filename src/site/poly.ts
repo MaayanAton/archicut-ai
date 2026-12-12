@@ -171,6 +171,15 @@ export function segmentQuads(pts: Vec2[], width: number): { quad: Vec2[]; a: Vec
   return out;
 }
 
+/** 6.0: a polyline moved sideways by d (mitred; positive to the left of its direction, as ribbon's first side). */
+export function offsetPath(pts: Vec2[], d: number): Vec2[] {
+  const n = pts.length;
+  if (Math.abs(d) < 0.5 || n < 2) return pts.slice();
+  const r = ribbon(pts, 2 * Math.abs(d));
+  if (r.length !== 2 * n) return pts.slice();
+  return d > 0 ? r.slice(0, n) : r.slice(n).reverse();
+}
+
 /** Polygon offset inwards by distance d (mitred). Works for simple polygons that are not too thin. */
 export function insetPolygon(pts: Vec2[], d: number): Vec2[] {
   const n = pts.length;

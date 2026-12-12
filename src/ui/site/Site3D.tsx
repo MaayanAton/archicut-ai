@@ -20,7 +20,11 @@ import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
-import { elementOutline } from '../../site/outline';
+import { elementOutline, elementPath } from '../../site/outline';
+import { closestOnSegment } from '../../site/poly';
+
+/** Streets and paths a walkthrough can start on. */
+const WALKWAYS = new Set(['road', 'street-shared', 'path', 'path-stepping']);
 import type { GroundHole } from '../../render6/groundHoles';
 
 /** Kinds whose ground is dug out (basins). */
@@ -473,9 +477,25 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       w.pitch = Math.atan2(dv.z, Math.hypot(dv.x, dv.y));
     } else {
       const dom = model.terrain.domain;
-      w.pos.set(dom.minX + (dom.maxX - dom.minX) * 0.5, dom.minY + 1500, 0);
+      // 6.0: start on the street or path nearest to the middle of the south edge, looking along it into the site;
+      // without any, at the south edge looking north (as before).
+      const from = v2(dom.minX + (dom.maxX - dom.minX) * 0.5, dom.minY + 1500);
+      const mid = v2((dom.minX + dom.maxX) / 2, (dom.minY + dom.maxY) / 2);
+      let best: { p: { x: number; y: number }; yaw: number; d: number } | null = null;
+      for (const it of model.items) {
+        if (!WALKWAYS.has(it.e.kind) || it.e.geom.type !== 'line') continue;
+        const path = elementPath(it.e);
+        for (let i = 0; i + 1 < path.length; i++) {
+          const c = closestOnSegment(from, path[i], path[i + 1]);
+          if (best && c.d >= best.d) continue;
+          let yaw = Math.atan2(path[i + 1].y - path[i].y, path[i + 1].x - path[i].x);
+          if (Math.cos(yaw) * (mid.x - c.q.x) + Math.sin(yaw) * (mid.y - c.q.y) < 0) yaw += Math.PI;
+          best = { p: c.q, yaw, d: c.d };
+        }
+      }
+      w.pos.set(best ? best.p.x : from.x, best ? best.p.y : from.y, 0);
       w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + eyeH;
-      w.yaw = Math.PI / 2;
+      w.yaw = best ? best.yaw : Math.PI / 2;
       w.pitch = -0.05;
     }
     setWalk(true);

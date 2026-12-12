@@ -10,6 +10,7 @@ import { buildSiteModel } from '../../site/section';
 import { contours as computeContours } from '../../site/terrain';
 import { rotateEl, selectionCenter, translateEl } from '../../site/edit';
 import { PlanEditor } from './PlanEditor';
+import { ZoningPanel } from './UrbanPanels';
 import { ActiveToolPanel, AreasPanel, LayersPanel, LibraryPanel, ModeToggle, PropertiesPanel, SettingsPanel, SitePanelAside } from './SitePanels';
 import { TerrainPanel } from './TerrainPanel';
 import { Site3D } from './Site3D';
@@ -109,6 +110,7 @@ export function SiteView({ project }: { project: SProject }) {
             <>
               <LibraryPanel />
               <AreasPanel project={project} />
+              <ZoningPanel project={project} />
               {ui.advanced && <LayersPanel project={project} setData={setData} />}
               <SettingsPanel project={project} model={model} setData={setData} />
               {hasLot && <button className="btn sm ghost" onClick={() => setLotDialog(true)}>{Icons.plus} מגרש מלבני נוסף במידות</button>}

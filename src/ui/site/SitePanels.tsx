@@ -22,6 +22,7 @@ import { fmtArea, fmtLevel, fmtM, mToStr } from '../../site/units';
 import { ZSOURCE_LABELS } from '../../site/terrain';
 import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
+import { UrbanGenerators } from './UrbanPanels';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
 import { provisionalScale } from './PlanEditor';
@@ -233,6 +234,7 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
         </div>
       )}
       {canScatterIn(e) && <ScatterPanel d={d} area={e} setData={setData} />}
+      <UrbanGenerators d={d} e={e} setData={setData} />
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}
       {g.type === 'point' && (
         <div className="grid3">
