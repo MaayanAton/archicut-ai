@@ -5,6 +5,8 @@
 // a walkthrough that stops at walls, and the render studio. Every quality mode shows the same model: only the look
 // changes, never sizes or positions.
 
+import { addStillToSheets, stillForSheet } from '../view3d/studioSheet';
+import { bItemSizeFor, bSheetArea } from '../../building/render/sheet';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -738,7 +740,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && (
           <div className="three-hint small top">

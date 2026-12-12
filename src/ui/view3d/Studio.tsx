@@ -34,7 +34,7 @@ function videoType(): { mime: string; ext: string } | null {
   return null;
 }
 
-export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], driver }: { eng: VizEngine; name: string; viz: VizState; setViz: (p: Partial<VizState>) => void; onClose: () => void; redraw: () => void; cams?: SavedCamera[]; driver?: PathDriver }) {
+export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], driver, onToSheet }: { eng: VizEngine; name: string; viz: VizState; setViz: (p: Partial<VizState>) => void; onClose: () => void; redraw: () => void; cams?: SavedCamera[]; driver?: PathDriver; onToSheet?: (url: string) => Promise<void> }) {
   const [size, setSize] = useState(1920);
   const [aspect, setAspect] = useState('16:9');
   const [fmt, setFmt] = useState<'png' | 'jpeg'>('png');
@@ -247,6 +247,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
             {res.kind === 'video' ? <video src={res.url} controls muted playsInline /> : <a href={res.url} target="_blank" rel="noreferrer"><img src={res.url} alt="התמונה שנוצרה" /></a>}
             <div className="small">{res.w}×{res.h} · {(res.ms / 1000).toFixed(1)} שנ׳{res.samples > 1 ? ` · ${res.samples} דגימות` : ''}</div>
             <a className="btn sm primary" href={res.url} download={res.name}>{Icons.download} {res.kind === 'video' ? 'הורדת הסרטון' : 'הורדת התמונה'}</a>
+            {res.kind === 'still' && onToSheet && <button className="btn sm" data-testid="studio-to-sheet" onClick={() => onToSheet(res.url)}>{Icons.sheet} הוספה לגיליון ההגשה</button>}
           </div>
         )}
       </div>

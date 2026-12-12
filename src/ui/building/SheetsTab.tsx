@@ -1,11 +1,13 @@
 // Submission sheets of a building project: an automatic first layout, items moved by dragging, each drawing at its
 // own scale, and export to PDF / SVG / PNG / print at the exact paper size. Drawings are never shrunk to fit.
 
+import { STUDIO_KEY } from '../view3d/studioSheet';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
-import { exportPdf, exportSvg, printSheet, sheetToCanvas } from '../../drawing/exporters';
+import { planTiles } from '../../drawing/tiles6';
+import { exportPdf, exportSvg, exportTiledPdf, printSheet, sheetToCanvas } from '../../drawing/exporters';
 import { downloadBlob, safeFileName } from '../../storage/storage';
 import { scaleLabel } from '../../drawing/page';
 import { Check, Seg, toast, confirmDialog } from '../common';
@@ -34,7 +36,7 @@ export function bModelKey(d: BuildingData) {
 export function bSnapshotFor(d: BuildingData, it: Extract<BSheetItem, { type: 'view3d' }>) {
   const px = (mm: number) => Math.round((mm / 25.4) * 200);
   const model = buildModel(d, 'proposed');
-  return renderBSnapshot(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp');
+  return renderBSnapshot(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich });
 }
 
 export function SheetsTab({ project, setData }: { project: BProject; setData: SetB }) {
@@ -138,13 +140,14 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
   const onUp = () => { dragRef.current = null; };
 
   const baseName = `${project.name} - ${sheet?.name ?? 'גיליון'}`;
-  const doExport = async (kind: 'pdf' | 'svg' | 'png' | 'print') => {
+  const doExport = async (kind: 'pdf' | 'svg' | 'png' | 'print' | 'tiles') => {
     if (!sheet) return;
     const clean = buildBSheet(d, sheet, { demo: project.demo });
     if (clean.problems.length && !(await confirmDialog('יש בעיות בגיליון', `${clean.problems.length} פריטים חורגים מהגיליון או חופפים. השרטוטים לא יוקטנו. להמשיך בכל זאת?`, 'המשך'))) return;
     setBusy(kind);
     try {
       if (kind === 'pdf') await exportPdf(clean.svg, clean.paper, baseName);
+      else if (kind === 'tiles') { const n = await exportTiledPdf(clean.svg, clean.paper, baseName); toast(`נוצר PDF של ${n} דפי A4 ועוד דף הרכבה. מדפיסים בגודל אמיתי (100%).`); }
       else if (kind === 'svg') exportSvg(clean.svg, baseName);
       else if (kind === 'print') printSheet(clean.svg, clean.paper);
       else {
@@ -249,9 +252,17 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
                       <MField label="רוחב" kind="n" unit="מ״מ" value={item.w} min={20} onChange={(v) => setItem(item.id, { w: v })} />
                       <MField label="גובה" kind="n" unit="מ״מ" value={item.h} min={20} onChange={(v) => setItem(item.id, { h: v })} />
                     </div>
-                    <Seg value={item.view} options={[{ v: 'iso', label: 'איזומטרי' }, { v: 'persp', label: 'פרספקטיבה' }]} onChange={(v) => setItem(item.id, { view: v })} ariaLabel="סוג המבט" />
-                    {item.imageKey !== key && <div className="notice warn">{Icons.warn}<span>המודל השתנה מאז הצילום.</span></div>}
-                    <button className="btn sm" onClick={() => { const img = bSnapshotFor(d, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
+                    {item.imageKey === STUDIO_KEY ? (
+                      <div className="notice info" data-testid="studio-image-note">{Icons.photo}<span>תמונת הדמיה מהסטודיו, מתוך הפרויקט. כדי לעדכן אותה אחרי שינוי, יוצרים תמונה חדשה בסטודיו (לשונית תלת־ממד) ומוסיפים אותה לגיליון.</span></div>
+                    ) : (
+                      <>
+                        <Seg value={item.view} options={[{ v: 'iso', label: 'איזומטרי' }, { v: 'persp', label: 'פרספקטיבה' }]} onChange={(v) => setItem(item.id, { view: v })} ariaLabel="סוג המבט" />
+                        <Check checked={!!item.rich} onChange={(v) => { const next = { ...item, rich: v || undefined }; setItem(item.id, { rich: v || undefined, image: bSnapshotFor(d, next), imageKey: key }); }}>מראה ריאליסטי (חומרים, אור וצל)</Check>
+                        {item.imageKey !== key && <div className="notice warn">{Icons.warn}<span>המודל השתנה מאז הצילום.</span></div>}
+                        <button className="btn sm" onClick={() => { const img = bSnapshotFor(d, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
+                        <span className="small muted">לתמונה ריאליסטית מלאה עם נוף, שמיים ותאורת שעה: סטודיו להדמיה בלשונית תלת־ממד, ואז "הוספה לגיליון ההגשה".</span>
+                      </>
+                    )}
                   </>
                 )}
                 {item.type === 'text' && (
@@ -285,7 +296,8 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
                 <button className="btn" disabled={!!busy} onClick={() => doExport('png')}>{busy === 'png' ? '…' : 'PNG'}</button>
                 <button className="btn" disabled={!!busy} onClick={() => doExport('print')} aria-label="הדפסה">{Icons.print}</button>
               </div>
-              <span className="small muted">הגיליון יוצא בגודל {sheet.paper} מדויק. בהדפסה בחרי "גודל בפועל / 100%". PNG נשמר ב-{PNG_DPI[sheet.paper]} DPI.</span>
+              {sheet.paper !== 'A4' && <button className="btn" disabled={!!busy} onClick={() => doExport('tiles')} data-testid="export-tiles">{Icons.print} {busy === 'tiles' ? 'מכין דפים…' : `הדפסה על דפי A4 להדבקה (${planTiles(paper).tiles.length} דפים)`}</button>}
+              <span className="small muted">הגיליון יוצא בגודל {sheet.paper} מדויק. בהדפסה בחרי "גודל בפועל / 100%". PNG נשמר ב-{PNG_DPI[sheet.paper]} DPI.{sheet.paper !== 'A4' ? ' בלי מדפסת גדולה: דפי A4 בגודל אמיתי עם רצועות הדבקה, קווי חיתוך, צלבי התאמה ודף הרכבה.' : ''}</span>
             </div>
           </>
         )}

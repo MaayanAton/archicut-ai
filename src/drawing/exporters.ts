@@ -6,6 +6,7 @@ import { downloadBlob, safeFileName } from '../storage/storage';
 import rubikRegularUrl from '../assets/fonts/Rubik_400Regular.ttf?url';
 import rubikBoldUrl from '../assets/fonts/Rubik_700Bold.ttf?url';
 import { pinSubscriptsForPdf, prepareRtlTextForPdf, replacePiForPdf } from './bidi';
+import { overviewMarks, planTiles, tileMarks, type TilePlan } from './tiles6';
 
 export const sheetMarkup = (svg: ReactNode) => renderToStaticMarkup(svg as React.ReactElement);
 
@@ -95,6 +96,73 @@ export async function buildPdf(svg: ReactNode, paper: { w: number; h: number }) 
     holder.remove();
   }
   return doc;
+}
+
+/**
+ * 6.0: the sheet at true size on A4 pages to tape together (see tiles6.ts): a first page with the whole sheet and the
+ * grid of pages, then one page per window with overlap strips, cut lines, registration crosses and a check bar.
+ */
+export async function buildTiledPdf(svg: ReactNode, paper: { w: number; h: number }, title: string): Promise<{ doc: { output(t: 'blob'): Blob }; plan: TilePlan }> {
+  const { jsPDF } = await import('jspdf');
+  await import('svg2pdf.js');
+  disableJsPdfBidi(jsPDF);
+  const t = planTiles(paper);
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape', compress: true });
+  doc.addFileToVFS('Rubik-Regular.ttf', await fontBase64(rubikRegularUrl));
+  doc.addFont('Rubik-Regular.ttf', 'Rubik', 'normal');
+  doc.addFileToVFS('Rubik-Bold.ttf', await fontBase64(rubikBoldUrl));
+  doc.addFont('Rubik-Bold.ttf', 'Rubik', 'bold');
+  doc.setFont('Rubik', 'normal');
+  const inner = sheetMarkup(svg).replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '');
+  // A picture (for example a studio image) is embedded only on the pages it reaches, not on every page.
+  const dropOutside = (el: SVGSVGElement, win: { x: number; y: number; w: number; h: number }) => {
+    const root = el.getScreenCTM();
+    if (!root) return;
+    const toPage = root.inverse();
+    for (const im of [...el.querySelectorAll('image')]) {
+      const m = im.getScreenCTM();
+      if (!m) continue;
+      const b = im.getBBox();
+      const k = toPage.multiply(m);
+      const pts = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) => new DOMPoint(x, y).matrixTransform(k));
+      const x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x)), y0 = Math.min(...pts.map((p) => p.y)), y1 = Math.max(...pts.map((p) => p.y));
+      if (x1 < win.x || x0 > win.x + win.w || y1 < win.y || y0 > win.y + win.h) im.remove();
+    }
+  };
+  const page = async (w: number, h: number, body: string, win?: { x: number; y: number; w: number; h: number }) => {
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:10px;height:10px;overflow:hidden';
+    holder.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">${body}</svg>`;
+    document.body.appendChild(holder);
+    try {
+      const el = holder.querySelector('svg')!;
+      if (win) dropOutside(el, win);
+      pinSubscriptsForPdf(el);
+      prepareRtlTextForPdf(el);
+      replacePiForPdf(el);
+      await doc.svg(el, { x: 0, y: 0, width: w, height: h });
+    } finally {
+      holder.remove();
+    }
+  };
+  // overview (landscape A4)
+  const OW = 297, OH = 210, k = Math.min((OW - 20) / paper.w, (OH - 36) / paper.h), ox = (OW - paper.w * k) / 2, oy = 22;
+  const head = `<text x="${OW - 10}" y="12" font-size="5" font-family="Rubik" font-weight="700" text-anchor="end">${title.replace(/&/g, '&amp;').replace(/</g, '&lt;')} – הדפסה בגודל אמיתי על ${t.tiles.length} דפי A4</text>`
+    + `<text x="${OW - 10}" y="18" font-size="3.2" font-family="Rubik" text-anchor="end">מדפיסים בגודל אמיתי (100%, בלי "התאמה לדף"), חותכים כל דף לאורך קו החיתוך ומדביקים על רצועת ההדבקה של הדף הקודם, כך שהצלבים מתלכדים.</text>`;
+  await page(OW, OH, `${head}<g transform="translate(${ox} ${oy}) scale(${k})"><rect width="${paper.w}" height="${paper.h}" fill="#fff" stroke="#999" stroke-width="${0.3 / k}"/>${inner}</g>${overviewMarks(t, paper, k, ox, oy)}`);
+  for (const tile of t.tiles) {
+    doc.addPage('a4', t.landscape ? 'landscape' : 'portrait');
+    const id = `tc${tile.n}`;
+    await page(t.pageW, t.pageH, `<defs><clipPath id="${id}"><rect x="${t.margin}" y="${t.margin}" width="${t.useW}" height="${t.useH}"/></clipPath></defs>`
+      + `<g clip-path="url(#${id})"><g transform="translate(${t.margin - tile.x0} ${t.margin - tile.y0})">${inner}</g></g>${tileMarks(t, tile, title)}`, { x: t.margin, y: t.margin, w: t.useW, h: t.useH });
+  }
+  return { doc, plan: t };
+}
+
+export async function exportTiledPdf(svg: ReactNode, paper: { w: number; h: number }, name: string): Promise<number> {
+  const { doc, plan } = await buildTiledPdf(svg, paper, name);
+  downloadBlob(doc.output('blob'), `${safeFileName(name)} - דפי A4.pdf`);
+  return plan.tiles.length;
 }
 
 /**

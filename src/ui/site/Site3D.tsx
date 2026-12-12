@@ -2,6 +2,8 @@
 // time of day, image-based light, soft shadows, lamps at dusk), with the quality modes, the time-of-day bar, saved
 // cameras and the render studio. The site's own terrain and elements are the same as in 5.0: only the look changes.
 
+import { addStillToSheets, stillForSheet } from '../view3d/studioSheet';
+import { itemSize, sheetArea } from '../../site/render/sheet';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -666,7 +668,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         <div className={`three-hint small ${compact ? '' : 'top'}`}>
           {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : `גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}

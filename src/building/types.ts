@@ -448,7 +448,8 @@ export const PLAN_KIND_LABELS: Record<PlanKind, string> = {
 export type BSheetItem =
   | { id: string; type: 'plan'; x: number; y: number; scale: number; levelId: string; plan: PlanKind; dims: boolean; title: string }
   | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string }
-  | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string }
+  /** 6.0: rich = the 6.0 materials and light; imageKey 'studio' = a studio image (kept as it is, not re-taken). */
+  | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string; rich?: boolean }
   | { id: string; type: 'legend'; x: number; y: number; title: string }
   | { id: string; type: 'north'; x: number; y: number; size: number }
   | { id: string; type: 'text'; x: number; y: number; text: string; size: number; bold: boolean }
