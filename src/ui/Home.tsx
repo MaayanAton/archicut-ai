@@ -7,6 +7,7 @@ import { confirmDialog, Dialog, fmtDate, NumberField, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
 import { ProjectThumb } from './thumbs';
+import { TemplatesDialog } from './Templates6';
 
 export const ACCEPT_UPLOAD = '.jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf';
 
@@ -46,6 +47,7 @@ export function Home() {
   const storageError = useStore((s) => s.storageError);
   const [newOpen, setNewOpen] = useState(false);
   const [openOpen, setOpenOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -138,6 +140,10 @@ export function Home() {
               <div className="ic">{Icons.folder}</div>
               <div><strong>פתיחת פרויקט קיים</strong><span>מהרשימה או מקובץ גיבוי</span></div>
             </button>
+            <button className="action-card" onClick={() => setTplOpen(true)}>
+              <div className="ic">{Icons.photo}</div>
+              <div><strong>תבניות והשראה</strong><span>בתים, דירה, חדרים, גינה, פארק, משעול ושכונה: פרויקטים מלאים שאפשר לשנות</span></div>
+            </button>
           </div>
           <input ref={uploadRef} type="file" accept={ACCEPT_UPLOAD} hidden onChange={(e) => { onUpload(e.target.files?.[0]); e.target.value = ''; }} />
           <input ref={importRef} type="file" accept=".archicut,application/json" hidden onChange={(e) => { onImport(e.target.files?.[0]); e.target.value = ''; }} />
@@ -167,8 +173,11 @@ export function Home() {
               </button>
             ))}
           </div>
+          <button className="btn" onClick={() => { setNewOpen(false); setTplOpen(true); }}>{Icons.photo} או התחלה מתבנית מוכנה…</button>
         </Dialog>
       )}
+
+      {tplOpen && <TemplatesDialog onClose={() => setTplOpen(false)} />}
 
       {openOpen && (
         <Dialog title="פתיחת פרויקט קיים" onClose={() => setOpenOpen(false)}>
