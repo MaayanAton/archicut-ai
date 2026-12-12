@@ -121,7 +121,27 @@ Decisions:
 - Tests: unit 223; e2e t_v6_urban (new lot, neighbourhood, table, undo/redo, street furniture, 3D, walk). run-all.sh
   runs t_v6_site and t_v6_urban.
 
+## Phase 5a (styles, furnishing, alternatives, templates) — commits 0deafa0, 0dbbe80
+
+- 14 styles (`building/styles6.ts`): floors (planks along the long side), wall surfaces through the 5.0 surface engine
+  (wet rooms get the wet finish, one accent wall behind the bed or sofa), ceilings (rustic beams), furniture
+  materials by slot role, curtains, light colour. Scope: one room, all rooms of a level, the whole house. Locked
+  walls and items are skipped. Walls, openings and sizes are never touched. One undo step.
+- Preview before / after rendered from the project (offscreen snapshot with focus on the rooms), then apply.
+  "Keep the current design as an alternative" is on by default.
+- Rule-based furnishing (`building/furnish6.ts`) for 12 room uses (by name or chosen): wall-hugging placement with
+  front clearances, door and window zones, curtains first, armchairs facing the sofa, dining sets, beds with night
+  stands, kitchen runs. Items carry `auto` so a re-run replaces only its own items. Missing items are reported.
+- Layout check: overlap, outside the room, door blocked, window blocked, narrow passage (fixed clearance table).
+  Labelled as a basic illustrative check.
+- Alternatives (max 12): name, picture, compare with the current design, restore (finishes and furniture only).
+- Template library (`document/templates6.ts`): 14 templates (5 houses incl. the seaside house, apartment, 3 rooms,
+  garden, park, lane, neighbourhood, compound). Home card "תבניות והשראה" opens a gallery; previews are rendered in
+  the browser from each template's data, one after another. Opening one makes an ordinary project with fresh ids.
+- Tests: unit 251 (v6design 12, building templates 8, site templates 5, registry 3); e2e t_v6_design 39/39 (added
+  to run-all.sh).
+
 ## Next
 
-Styles and auto-furnishing; plan import; sheets (render option, A4 tiling); 5.0 limits;
-templates; dark mode; landscape seam between near ground and far terrain; full regression; docs; PR.
+Draft wall detection from a calibrated background; sheets (render option, A4 tiling); 5.0 limits; dark mode;
+landscape seam between near ground and far terrain; full regression; upgrade/rollback; docs; PR.
