@@ -89,7 +89,24 @@ Decisions:
 - Fixed: the far terrain was wound clockwise and culled when seen from above (only water showed beyond the near
   ground); sand only along the shore; the sea reflects a higher (bluer) part of the sky at grazing angles.
 
+## Phase 3 (site, plants, water) — commits 0ef1825, 1ac39d4, c1357b0
+
+- Site 3D view on VizEngine: quality modes, time bar, landscape (park by default), environment panel, cameras,
+  studio with camera-path video, walkthrough (walk / run / bike, eye height follows the terrain), night lamps,
+  Esc / T / F keys. `viz` and `cameras` are saved in site projects (same sanitizers as buildings).
+- **Fix:** lamps were set in physical candela against a sun of 3.2, so every night view burned out. They now use
+  the renderer's light scale (`LAMP_I` in engine.ts).
+- Leafy plants (`render6/vegetation.ts`): clump crowns, conifer tiers, trunks with limbs, built inside the same
+  envelope as the plain shapes (unit tests check it). Plan and sections unchanged; performance mode keeps the 5.0
+  shapes. Foliage sways when the quality has wind.
+- Scatter plants (`site/scatter.ts`, `ui/site/ScatterPanel.tsx`): mixes or one plant, spacing, margin, size variation,
+  keep-off rules, green preview circles on the plan, one undo step, real editable elements. Poisson disk, seeded.
+- Water (`render6/water.ts`): one material for pools and site water, small moving ripples on top faces.
+- **Fix:** swimming pools in the site were hidden under the ground (4.0 bug); they are now dug out. Basins fully
+  inside a lot are cut with an exact triangulation (no saw-tooth edge).
+- Tests: unit 216; e2e t_v6_site 16/16; t_site 44, t_site_sheets 23, t_v4_site 16, t_v5 38 all pass.
+
 ## Next
 
-Site module on the engine; landscape seam between near ground and far terrain; vegetation scatter and terrain;
-urban mode; styles and auto-furnishing; plan import; sheets; tests; docs; PR.
+Urban mode (phase 4); styles and auto-furnishing; plan import; sheets (render option, A4 tiling); 5.0 limits;
+templates; dark mode; landscape seam between near ground and far terrain; full regression; docs; PR.
