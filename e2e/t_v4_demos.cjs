@@ -11,8 +11,9 @@ const aside = (page) => page.locator('aside').first();
 (async () => {
   const { browser, page, errors } = await start();
   page.setDefaultTimeout(15000);
-  const names = await page.locator('.proj-card .name').allInnerTexts();
-  check(names.slice(0, 4).every((n) => n.startsWith('הדגמה 4.0')), `the four 4.0 demos come first (${names.slice(0, 4).join(' | ')})`);
+  // 6.0: the newer 6.0 demos come before them.
+  const names = (await page.locator('.proj-card .name').allInnerTexts()).filter((n) => !n.startsWith('הדגמה 6.0'));
+  check(names.slice(0, 4).every((n) => n.startsWith('הדגמה 4.0')), `the four 4.0 demos come first after the 6.0 demos (${names.slice(0, 4).join(' | ')})`);
   check(['דירה מעוצבת', 'שיפוץ דירה קיימת', 'פארק ציבורי לדוגמה', 'היטלי נקודות'].every((n) => names.some((x) => x.includes(n))), 'the demos of versions 1–3 are still there');
 
   // ---- modern apartment with the study ממ״ד ----

@@ -55,7 +55,7 @@ export const QUALITY: Record<QualityMode, QualitySpec> = {
     detail: true, texPx: 1024, normalMaps: true, maxLamps: 12, windowLights: 8, bloom: true, landscapeDensity: 1, wind: true,
   },
   pro: {
-    label: 'רינדור מקצועי', hint: 'לצילום הסופי: כל השיפורים ברמה המרבית, ובסטודיו גם מעקב קרניים (Path Tracing) מתמשך.',
+    label: 'רינדור מקצועי', hint: 'לצילום הסופי: כל השיפורים ברמה המרבית, ובסטודיו גם רינדור מצטבר (עשרות תמונות מתמזגות לצללים רכים ולקצוות חלקים).',
     pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 5, ao: true, aoSamples: 24, aa: 'smaa', envSize: 512,
     detail: true, texPx: 1024, normalMaps: true, maxLamps: 16, windowLights: 12, bloom: true, landscapeDensity: 1, wind: true,
   },

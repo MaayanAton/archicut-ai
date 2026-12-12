@@ -89,7 +89,7 @@ export function daylight(alt: number): { sun: [number, number, number]; sunI: nu
 }
 
 export const fmtHour = (h: number) => {
-  const hh = Math.floor(((h % 24) + 24) % 24), mm = Math.round((h - Math.floor(h)) * 60) % 60;
+  const t = ((Math.round(h * 60) % 1440) + 1440) % 1440, hh = Math.floor(t / 60), mm = t % 60;
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 };
 

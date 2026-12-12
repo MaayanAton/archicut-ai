@@ -375,6 +375,9 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   } catch {
     return null;
   }
+  // The sheets keep the drawing-like 5.0 look whatever the 3D view's quality is (the look is switched back after).
+  const was = bV6.on;
+  setBuildingLook(false);
   try {
     renderer.setSize(pxW, pxH, false);
     renderer.setClearColor(0xffffff);
@@ -407,6 +410,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();
+    setBuildingLook(was);
   }
 }
 

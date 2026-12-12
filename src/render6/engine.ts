@@ -119,10 +119,14 @@ export class VizEngine {
   private lampKey = '';
   /** Light fittings on in daylight too (otherwise they light the scene from dusk on). */
   lampsDay = false;
+  /** The user's shadow switch (the quality mode may still turn shadows off). */
+  private shadowsWanted = true;
   /** Background when the landscape layer is off (orthographic views, white sheets). */
   plainBackground: THREE.Color | null = null;
   /** Called after the environment changed (the views redraw). */
   onChange: (() => void) | null = null;
+  /** True while a still or a panorama is being made: the views must not draw in between. */
+  busy = false;
 
   constructor(opts: { preserve?: boolean } = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: opts.preserve ?? true, powerPreference: 'high-performance' });
@@ -150,8 +154,8 @@ export class VizEngine {
     this.mode = mode;
     this.q = QUALITY[mode];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio));
-    this.renderer.shadowMap.enabled = this.q.shadows;
-    this.sun.castShadow = this.q.shadows;
+    this.renderer.shadowMap.enabled = this.q.shadows && this.shadowsWanted;
+    this.sun.castShadow = this.q.shadows && this.shadowsWanted;
     this.sun.shadow.mapSize.set(this.q.shadowMap, this.q.shadowMap);
     this.sun.shadow.radius = this.q.shadowRadius;
     this.sun.shadow.map?.dispose();
@@ -201,6 +205,27 @@ export class VizEngine {
     this.aaPass = this.q.aa === 'smaa' ? new SMAAPass() : this.q.aa === 'fxaa' ? new FXAAPass() : null;
     if (this.aaPass) this.composer.addPass(this.aaPass);
   }
+
+  /** Shadows on or off (within what the quality mode allows). */
+  setShadows(on: boolean) {
+    if (on === this.shadowsWanted) return;
+    this.shadowsWanted = on;
+    this.renderer.shadowMap.enabled = this.q.shadows && on;
+    this.sun.castShadow = this.q.shadows && on;
+    this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
+  }
+
+  private nearAt = new THREE.Vector3(Infinity, 0, 0);
+  /** After the camera moved a few metres: the window lights and lamps nearest to it are chosen again. */
+  refreshNear() {
+    if (this.camera.position.distanceTo(this.nearAt) < 1500) return;
+    this.nearAt.copy(this.camera.position);
+    this.updateWindowLights();
+    this.updateLamps();
+  }
+
+  /** Lamps on in daylight too. */
+  setLampsDay(on: boolean) { if (on !== this.lampsDay) { this.lampsDay = on; this.updateLamps(); } }
 
   // ------------------------------------------------------------ size, camera
 
@@ -466,6 +491,7 @@ export class VizEngine {
     this.renderer.setPixelRatio(1);
     const vig = (this.grade.uniforms.vignette as { value: number }).value;
     if (tile > 1) (this.grade.uniforms.vignette as { value: number }).value = 0;
+    this.busy = true;
     try {
       this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
@@ -482,6 +508,7 @@ export class VizEngine {
       this.resize(oldSize.w, oldSize.h);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
       cam.updateProjectionMatrix();
+      this.busy = false;
     }
     if (tile > 1 && vig > 0) {
       const grd = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
@@ -498,7 +525,7 @@ export class VizEngine {
    * and the sun over a small disc (soft, natural shadow edges), with the full quality of the current mode. Large
    * sizes are rendered in tiles. onProgress gets the number of frames done; the loop yields to the page between frames.
    */
-  async progressiveStill(w: number, h: number, samples: number, onProgress?: (k: number) => void): Promise<HTMLCanvasElement> {
+  async progressiveStill(w: number, h: number, samples: number, onProgress?: (k: number) => void, cancelled?: () => boolean): Promise<HTMLCanvasElement> {
     const cam = this.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera;
     const oldSize = { ...this.size };
     const oldPR = this.renderer.getPixelRatio();
@@ -523,6 +550,7 @@ export class VizEngine {
     const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
     this.renderer.setPixelRatio(1);
     let done = 0;
+    this.busy = true;
     try {
       this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
@@ -544,6 +572,7 @@ export class VizEngine {
           done++;
           onProgress?.(done);
           if (k % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+          if (cancelled?.()) throw new Error('cancelled');
         }
         const img = tg.createImageData(tw, th);
         for (let i = 0; i < acc.length; i++) img.data[i] = Math.round(acc[i] / samples);
@@ -557,6 +586,7 @@ export class VizEngine {
       this.resize(oldSize.w, oldSize.h);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
       cam.updateProjectionMatrix();
+      this.busy = false;
     }
     if (tile > 1 && vig > 0) {
       const grd = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
@@ -565,6 +595,76 @@ export class VizEngine {
       g.fillStyle = grd;
       g.fillRect(0, 0, w, h);
     }
+    return out;
+  }
+
+  /**
+   * A 360° panorama from the camera's position: six square views (with every effect of the current mode) joined into
+   * one equirectangular picture, 4·face × 2·face pixels, centred on the direction the camera looks at.
+   */
+  panorama(face: number): HTMLCanvasElement {
+    const old = this.camera as THREE.PerspectiveCamera;
+    const pos = old.position.clone();
+    const look = old.getWorldDirection(new THREE.Vector3());
+    const yaw0 = Math.atan2(look.y, look.x);
+    const oldSize = { ...this.size };
+    const oldPR = this.renderer.getPixelRatio();
+    const vig = (this.grade.uniforms.vignette as { value: number }).value;
+    const cam = new THREE.PerspectiveCamera(90, 1, (old as THREE.PerspectiveCamera).isPerspectiveCamera ? old.near : 20, 1e7);
+    cam.position.copy(pos);
+    const faces: { dir: THREE.Vector3; up: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; px: Uint8ClampedArray }[] = [];
+    const dirs: [number, number, number, number, number, number][] = [[1, 0, 0, 0, 0, 1], [-1, 0, 0, 0, 0, 1], [0, 1, 0, 0, 0, 1], [0, -1, 0, 0, 0, 1], [0, 0, 1, 0, 1, 0], [0, 0, -1, 0, 1, 0]];
+    const tmp = document.createElement('canvas');
+    tmp.width = face; tmp.height = face;
+    const tg = tmp.getContext('2d', { willReadFrequently: true })!;
+    this.busy = true;
+    this.renderer.setPixelRatio(1);
+    (this.grade.uniforms.vignette as { value: number }).value = 0;
+    try {
+      this.resize(face, face);
+      this.setCamera(cam);
+      for (const [dx, dy, dz, ux, uy, uz] of dirs) {
+        const dir = new THREE.Vector3(dx, dy, dz), up = new THREE.Vector3(ux, uy, uz);
+        cam.up.copy(up);
+        cam.lookAt(pos.clone().add(dir));
+        cam.updateMatrixWorld();
+        cam.updateProjectionMatrix();
+        this.render();
+        tg.clearRect(0, 0, face, face);
+        tg.drawImage(this.canvas, 0, 0, face, face, 0, 0, face, face);
+        // The camera's own axes (as Matrix4.lookAt builds them): z back, x right, y up.
+        const z = dir.clone().negate(), x = new THREE.Vector3().crossVectors(up, z).normalize(), y = new THREE.Vector3().crossVectors(z, x);
+        faces.push({ dir, up, x, y, px: tg.getImageData(0, 0, face, face).data });
+      }
+    } finally {
+      this.setCamera(old);
+      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      this.renderer.setPixelRatio(oldPR);
+      this.resize(oldSize.w, oldSize.h);
+      this.busy = false;
+    }
+    const W = face * 4, H = face * 2;
+    const out = document.createElement('canvas');
+    out.width = W; out.height = H;
+    const g = out.getContext('2d')!;
+    const img = g.createImageData(W, H);
+    const o = img.data;
+    for (let j = 0; j < H; j++) {
+      const phi = Math.PI / 2 - ((j + 0.5) / H) * Math.PI, cp = Math.cos(phi), sp = Math.sin(phi);
+      for (let i = 0; i < W; i++) {
+        // Right in the picture = turning right (clockwise seen from above).
+        const th = yaw0 - ((i + 0.5) / W - 0.5) * Math.PI * 2;
+        const dx = cp * Math.cos(th), dy = cp * Math.sin(th), dz = sp;
+        const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+        const f = faces[az >= ax && az >= ay ? (dz > 0 ? 4 : 5) : ax >= ay ? (dx > 0 ? 0 : 1) : (dy > 0 ? 2 : 3)];
+        const cz = dx * f.dir.x + dy * f.dir.y + dz * f.dir.z;
+        const u = (dx * f.x.x + dy * f.x.y + dz * f.x.z) / cz, v = (dx * f.y.x + dy * f.y.y + dz * f.y.z) / cz;
+        const px = Math.min(face - 1, Math.max(0, Math.floor(((u + 1) / 2) * face))), py = Math.min(face - 1, Math.max(0, Math.floor(((1 - v) / 2) * face)));
+        const si = (py * face + px) * 4, di = (j * W + i) * 4;
+        o[di] = f.px[si]; o[di + 1] = f.px[si + 1]; o[di + 2] = f.px[si + 2]; o[di + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
     return out;
   }
 

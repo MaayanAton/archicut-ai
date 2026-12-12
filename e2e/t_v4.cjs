@@ -269,9 +269,9 @@ async function pickMaterial(scope, query, label) {
   check(inkN > 0.05, `night mode draws the scene with its lights (${(inkN * 100).toFixed(0)}%)`);
   await page.screenshot({ path: 'shots/t-v4-night.png' });
   await page.getByText('מצב לילה (תאורה)').click();
-  await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('basic');
+  await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('performance');
   await page.waitForTimeout(1500);
-  check(await canvasInk(page, '[data-testid="bld-3d"]') > 0.05, 'basic 3D quality still draws the model');
+  check(await canvasInk(page, '[data-testid="bld-3d"]') > 0.05, 'the performance 3D quality (5.0 look) still draws the model');
   await page.screenshot({ path: 'shots/t-v4-3d.png' });
 
   // ---- sections: the arch and the cladding ----

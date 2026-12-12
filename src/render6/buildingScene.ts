@@ -10,7 +10,7 @@ import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
 import { v2 } from '../geometry/vec';
 import { detailGroup } from './models';
-import type { WindowLight } from './engine';
+import type { LampDef, WindowLight } from './engine';
 
 export interface SceneOpts {
   /** Detailed furniture models (high and professional quality). */
@@ -105,4 +105,48 @@ export function wallSegments(m: BuildingModel, levelId: string): { a: THREE.Vect
     // Doors, passages and glass doors down to the floor can be walked through (as if open); windows cannot.
     holes: wm.openings.filter((om) => om.o.sill < 150 && om.o.height > 1800 && (openingDef(om.o.kind).door || om.o.kind === 'vitrine' || om.o.variant === 'passage')).map((om) => [om.s0, om.s1] as [number, number]),
   }));
+}
+
+/** 1 when a point is inside a room (between its floor and its ceiling), else 0: inside, less sky light reaches. */
+export function interiorAt(m: BuildingModel, p: THREE.Vector3): number {
+  for (const lm of m.levels) {
+    const z0 = lm.level.elevation, z1 = z0 + lm.level.ceilingHeight;
+    if (p.z < z0 - 50 || p.z > z1 + 50) continue;
+    for (const r of lm.rooms) if (r.net && r.net.length >= 3 && pointInPoly(v2(p.x, p.y), r.net)) return 1;
+  }
+  return 0;
+}
+
+/** The light fittings of the shown levels, for the engine. */
+export function lampDefs(m: BuildingModel, levels: Set<string> | null): LampDef[] {
+  return m.lights
+    .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)))
+    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type }));
+}
+
+/**
+ * The walkthrough's step against the walls: from p, a move by (dx, dy) that stops at walls (a body radius of
+ * `body` mm) and slides along them. Doorways and glass doors down to the floor let the walker through.
+ */
+export function walkStep(segs: ReturnType<typeof wallSegments>, p: THREE.Vector2, dx: number, dy: number, body = 260): THREE.Vector2 {
+  const blocked = (x: number, y: number) => {
+    for (const s of segs) {
+      const ex = s.b.x - s.a.x, ey = s.b.y - s.a.y, L = Math.hypot(ex, ey);
+      if (L < 1) continue;
+      const ux = ex / L, uy = ey / L;
+      const t = (x - s.a.x) * ux + (y - s.a.y) * uy;
+      if (t < -body || t > L + body) continue;
+      const tc = Math.max(0, Math.min(L, t));
+      const dist = Math.hypot(x - (s.a.x + ux * tc), y - (s.a.y + uy * tc));
+      if (dist >= s.r + body) continue;
+      // Inside a doorway (with room for the body on both sides): free.
+      if (s.holes.some(([h0, h1]) => t > h0 + body * 0.6 && t < h1 - body * 0.6)) continue;
+      return true;
+    }
+    return false;
+  };
+  if (!blocked(p.x + dx, p.y + dy)) return new THREE.Vector2(p.x + dx, p.y + dy);
+  if (!blocked(p.x + dx, p.y)) return new THREE.Vector2(p.x + dx, p.y);
+  if (!blocked(p.x, p.y + dy)) return new THREE.Vector2(p.x, p.y + dy);
+  return p.clone();
 }

@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import type { Project, ProjectType } from './types';
-import { demoBuildingProjects, demoParkProject, demoProjects, demoV4Projects, newProject, uid } from './factory';
+import { demoBuildingProjects, demoParkProject, demoProjects, demoV4Projects, demoV6Projects, newProject, uid } from './factory';
 import * as storage from '../storage/storage';
 
 const HISTORY_LIMIT = 150;
@@ -103,6 +103,7 @@ export const useStore = create<State>((set, get) => {
           await storage.setMeta('seeded-site-demo', true);
           await storage.setMeta('seeded-building-demos', true);
           await storage.setMeta('seeded-v4-demos', true);
+          await storage.setMeta('seeded-v6-demos', true);
         } else {
           let added = false;
           if (!(await storage.getMeta('seeded-site-demo'))) {
@@ -121,6 +122,12 @@ export const useStore = create<State>((set, get) => {
             // Version 4.0 adds four study demos, once, in the same way. Existing projects are not touched.
             for (const p of demoV4Projects()) await storage.saveProject(p);
             await storage.setMeta('seeded-v4-demos', true);
+            added = true;
+          }
+          if (!(await storage.getMeta('seeded-v6-demos'))) {
+            // Version 6.0 adds its visualisation demos, once, in the same way. Existing projects are not touched.
+            for (const p of demoV6Projects()) await storage.saveProject(p);
+            await storage.setMeta('seeded-v6-demos', true);
             added = true;
           }
           if (added) projects = await storage.loadAllProjects();

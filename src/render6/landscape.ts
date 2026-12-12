@@ -149,7 +149,8 @@ function makeShape(id: LandscapeId, nearR: number, seed: number, plateau: number
           return hh;
         },
         color(u, v, h, slope, o) {
-          if (h < 1.5 && h > level - 1) { o.copy(PAL.sand).lerp(PAL.wetSand, smooth(0.5, level, h)); return; }
+          // Sand only along the shore (low land elsewhere is grass).
+          if (h < 1.5 && h > level - 1 && u > shore - (beach ? 90 : 25)) { o.copy(PAL.sand).lerp(PAL.wetSand, smooth(0.5, level, h)); return; }
           grassy(u, v, h, slope, o);
           if (id === 'med' || beach) o.lerp(PAL.dry, 0.35);
           if (slope > 0.6) o.copy(PAL.rock).lerp(PAL.rock2, fbm(n2, u / 20, v / 20, 2) * 0.5 + 0.5);
@@ -469,7 +470,9 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
         float k = mix(0.55, 0.08, calm);
         vec3 N = normalize(vec3(-(hx - h0) / e * k, -(hy - h0) / e * k, 1.0));
         vec3 R = reflect(dir, N);
-        R.z = abs(R.z);
+        // Wave facets tilted towards the viewer reflect the sky higher up (bluer than the haze at the horizon).
+        R.z = max(abs(R.z), 0.1 + 0.08 * calm);
+        R = normalize(R);
         float cosI = clamp(dot(-dir, N), 0.0, 1.0);
         float F = 0.02 + 0.98 * pow(1.0 - cosI, 5.0);
         vec3 refl = skyColor(R, false);
@@ -480,7 +483,7 @@ export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shall
         float spec = (pow(max(dot(R, sunD), 0.0), mix(900.0, 2400.0, calm)) * sharp + path * 0.05) * (1.0 - night);
         float sunE = max(0.0, sunD.z + 0.05);
         vec3 body = deep * (0.25 + 0.75 * clamp(sunE * 3.0, 0.05, 1.0)) * (1.0 - night * 0.85);
-        vec3 col = mix(body, refl, F * 0.78) + vec3(1.0, 0.85, 0.6) * spec * 60.0 * smoothstep(-0.02, 0.08, sunD.z);
+        vec3 col = mix(body, refl, F * 0.62) + vec3(1.0, 0.85, 0.6) * spec * 60.0 * smoothstep(-0.02, 0.08, sunD.z);
         // Aerial perspective: far water takes the colour of the sky at the horizon.
         vec3 hz = skyColor(normalize(vec3(dir.xy, 0.002)), false);
         col = mix(col, hz, smoothstep(0.0, fogFar, dist) * 0.85);
@@ -533,7 +536,8 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const idx: number[] = [];
   for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) {
     const a = i * NA + j, b = i * NA + ((j + 1) % NA), cc = (i + 1) * NA + j, d = (i + 1) * NA + ((j + 1) % NA);
-    idx.push(a, b, d, a, d, cc);
+    // Counter-clockwise seen from above (the terrain faces up; seen from below it is culled).
+    idx.push(a, d, b, a, cc, d);
   }
   const tg = new THREE.BufferGeometry();
   tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -556,7 +560,7 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
     waterZ = o.groundZ + shape.sea.level * M;
     const wg = new THREE.CircleGeometry(60000 * M, 96);
     const lake = o.id === 'lake' || o.id === 'river';
-    const wm = waterMaterial(sky, { deep: lake ? new THREE.Color(0.02, 0.06, 0.06) : new THREE.Color(0.01, 0.07, 0.11), scale: lake ? 2.5 : 5 });
+    const wm = waterMaterial(sky, { deep: lake ? new THREE.Color(0.02, 0.06, 0.06) : new THREE.Color(0.012, 0.085, 0.14), scale: lake ? 2.5 : 5 });
     (wm.uniforms.fogFar as { value: number }).value = shape.fog * M * 1.4;
     const water = new THREE.Mesh(wg, wm);
     water.position.set(o.cx, o.cy, waterZ);
