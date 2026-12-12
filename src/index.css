@@ -542,3 +542,58 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .tpl6-body .btn { align-self: flex-start; }
 .spin6 { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin6 0.9s linear infinite; vertical-align: -2px; }
 @keyframes spin6 { to { transform: rotate(360deg); } }
+
+/* ---------- 6.0 dark mode ----------
+   Only the app's own screens change. Plans, sections, sheets, prints and PDFs stay black on white paper, so what
+   is printed is what is seen. Tokens first, then the few places that had a fixed light colour. */
+:root[data-theme='dark'] {
+  --bg: #111418;
+  --surface: #1a1e24;
+  --surface-2: #232830;
+  --ink: #e8eaee;
+  --ink-2: #b9bfca;
+  --ink-3: #8d95a3;
+  --line: #2e343e;
+  --line-2: #3d4451;
+  --accent: #82a8ff;
+  --accent-2: #1c2943;
+  --accent-ink: #0c1424;
+  --warn: #f3b45c;
+  --warn-bg: #352810;
+  --danger: #ff9389;
+  --danger-bg: #3b1a17;
+  --ok: #72d6a0;
+  --ok-bg: #11301f;
+  --select: #ff8a3d;
+  --card: #1a1e24;
+  --paper: #f3f2ee;
+  --glass: rgba(26, 30, 36, 0.9);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+[data-theme='dark'] .btn:hover { border-color: #4b5361; }
+[data-theme='dark'] .btn.primary:hover { background: #a3bfff; }
+[data-theme='dark'] .btn.ghost:hover { background: rgba(255, 255, 255, 0.07); }
+[data-theme='dark'] .btn.danger { border-color: #6d2c27; }
+[data-theme='dark'] .btn.danger.solid { color: #1a0c0b; }
+[data-theme='dark'] .input.missing { border-color: #a87a1a; }
+[data-theme='dark'] .notice.warn { color: #f7d39c; }
+[data-theme='dark'] .notice.info { color: #c3d4fa; }
+[data-theme='dark'] .notice.ok { color: #aee8c7; }
+[data-theme='dark'] .notice.danger { color: #ffc4be; }
+[data-theme='dark'] .overlay { background: rgba(0, 0, 0, 0.62); }
+[data-theme='dark'] .dialog { border: 1px solid var(--line); }
+[data-theme='dark'] .toast { background: #2b313b; color: #f2f4f7; border: 1px solid #3b424e; }
+/* the drawing board stays paper, a little softer than white */
+[data-theme='dark'] .canvas-wrap { background: var(--paper); color: #1b2230; }
+[data-theme='dark'] .preview-wrap { background: #0c0e11; }
+[data-theme='dark'] .empty-stage, [data-theme='dark'] .bld-tables { background: var(--bg); }
+[data-theme='dark'] .canvas-label, [data-theme='dark'] .three-hint, [data-theme='dark'] .walk-opts, [data-theme='dark'] .viz-hud { background: var(--glass); color: var(--ink-2); border-color: rgba(255, 255, 255, 0.08); }
+[data-theme='dark'] .room-tag { background: var(--glass); color: var(--ink); }
+[data-theme='dark'] .three-stage, [data-theme='dark'] .three-stage.v6 { background: #1d232b; }
+[data-theme='dark'] .lg-tri { border-bottom-color: var(--ink); }
+[data-theme='dark'] .lg-circ { border-color: var(--ink); }
+[data-theme='dark'] .lg-cut { border-color: #000; }
+[data-theme='dark'] .note-demo { background: #33270f; color: #f3d3a2; }
+[data-theme='dark'] .swatch, [data-theme='dark'] .mat-thumb { border-color: rgba(255, 255, 255, 0.2); }
+[data-theme='dark'] .lib-item svg, [data-theme='dark'] .roof-form svg { background: var(--paper); border-radius: 6px; color: #1b2230; }

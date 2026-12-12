@@ -3,7 +3,7 @@ import { navigate } from '../App';
 import { useStore } from '../document/store';
 import { PROJECT_TYPE_LABELS, type Project, type ProjectType } from '../document/types';
 import { exportProjectsToFile, ImportError, parseProjectFile } from '../storage/storage';
-import { confirmDialog, Dialog, fmtDate, NumberField, toast } from './common';
+import { confirmDialog, Dialog, fmtDate, NumberField, ThemeButton, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
 import { ProjectThumb } from './thumbs';
@@ -115,6 +115,7 @@ export function Home() {
       <header className="topbar">
         <div className="brand"><Logo /> ArchiCut AI</div>
         <div className="spacer" />
+        <ThemeButton />
         <button className="btn ghost" onClick={() => projects.length ? exportProjectsToFile(projects, `ArchiCut-גיבוי-${new Date().toISOString().slice(0, 10)}`) : toast('אין פרויקטים לגיבוי')}>
           {Icons.download}<span className="hide-mobile">גיבוי כל הפרויקטים</span>
         </button>
