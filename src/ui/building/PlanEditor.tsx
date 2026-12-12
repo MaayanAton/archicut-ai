@@ -1,3 +1,4 @@
+import { renderDraft, useDraft6 } from './Detect6';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
@@ -50,6 +51,7 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
   const d = project.data;
   const level = levelOf(d, levelId);
   const ui = useBldUi();
+  const draft6 = useDraft6();
   const tool = ui.tool;
   const [draft, setDraft] = useState<Vec2[]>([]);
   const [hover, setHover] = useState<{ p: Vec2; kind: SnapKind } | null>(null);
@@ -327,6 +329,7 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
     }
     if (d.grid.show && d.grid.size * ctx.k >= 6) nodes.push(<g key="grid">{renderGrid(d.grid.size, ctx, vb)}</g>);
     nodes.push(<g key="plan">{renderBuildingPlan(d, model, levelId, ctx, { selected: selSet, furniture: true, ghost, sections: d.sections, dims: false, warn: warnSet })}</g>);
+    if (draft6.draft && draft6.levelId === levelId) nodes.push(<g key="draft6" pointerEvents="none">{renderDraft(draft6.draft, ctx)}</g>);
     // 5.0: chosen wall surfaces: a bold line along the face, only over the part of the side being designed.
     for (const r of ui.surf) {
       const wl = d.walls.find((x) => x.id === r.wallId);

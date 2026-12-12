@@ -20,6 +20,7 @@ import { levelOf, sortedLevels, type BuildingModel } from '../../building/model'
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { DetectSection } from './Detect6';
 import { SmartDesignPanel } from './Design6';
 import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
@@ -338,7 +339,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
       {!bg ? (
         <>
           <button className="btn sm" disabled={busy} onClick={() => ref.current?.click()}>{Icons.upload} {busy ? 'טוען…' : 'העלאת תוכנית (PDF, JPG, PNG)'}</button>
-          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אין זיהוי אוטומטי של קירות: השרטוט נעשה ידנית.</span>
+          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אחרי כיול קנה המידה אפשר גם לנסות זיהוי אוטומטי של טיוטת קירות, פתחים וחדרים, ולתקן אותה.</span>
         </>
       ) : (
         <>
@@ -351,6 +352,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
           <Check checked={bg.visible} onChange={(v) => setL({ background: { ...bg, visible: v } })}>הצגת הרקע</Check>
           <Check checked={level.bgLocked} onChange={(v) => setL({ bgLocked: v })}>נעילת שכבת המקור</Check>
           {adv && <div className="grid2"><MField label="מיקום X" value={level.bgOrigin.x} allowNegative onChange={(x) => !level.bgLocked && setL({ bgOrigin: v2(x, level.bgOrigin.y) })} /><MField label="מיקום Y" value={level.bgOrigin.y} allowNegative onChange={(y) => !level.bgLocked && setL({ bgOrigin: v2(level.bgOrigin.x, y) })} /></div>}
+          <DetectSection level={level} setData={setData} />
           <button className="btn sm ghost danger" disabled={level.bgLocked} onClick={async () => { if (await confirmDialog('הסרת הרקע', 'להסיר את תוכנית הרקע מהקומה? הקירות שנשרטטו נשארים.', 'הסרה', true)) setL({ background: null }); }}>{Icons.trash} הסרת הרקע</button>
         </>
       )}
