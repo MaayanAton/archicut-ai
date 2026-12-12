@@ -106,7 +106,22 @@ Decisions:
   inside a lot are cut with an exact triangulation (no saw-tooth edge).
 - Tests: unit 216; e2e t_v6_site 16/16; t_site 44, t_site_sheets 23, t_v4_site 16, t_v5 38 all pass.
 
+## Phase 4 (urban concept tools) — commit c55544d
+
+- New category "תכנון עירוני: רחובות, ייעודים ובינוי (6.0)": road (carriageway, raised sidewalks with a curb, lane
+  markings), shared street, crosswalk, building mass (floors × floor height, units by average size), six land-use
+  zones (residential, commercial, mixed, public, open space, road).
+- Plan drawing for all of them; 3D: roads with sidewalks and lane lines, building masses with floor bands and glass.
+  Height of a mass is exactly floors × floor height.
+- Generators (one undo step each, real editable elements): trees and lamps along a street, fill parking in an area,
+  small neighbourhood (main and side streets, plots, parks every N plots, two building bars per plot).
+- Zoning table: area and % per use, built area, FAR, units, items outside the lots.
+- Every urban panel carries the note: concept planning for illustration only, not an approved plan, not a
+  regulation, zoning or parking-standard check, not an engineering approval.
+- Tests: unit 223; e2e t_v6_urban (new lot, neighbourhood, table, undo/redo, street furniture, 3D, walk). run-all.sh
+  runs t_v6_site and t_v6_urban.
+
 ## Next
 
-Urban mode (phase 4); styles and auto-furnishing; plan import; sheets (render option, A4 tiling); 5.0 limits;
+Styles and auto-furnishing; plan import; sheets (render option, A4 tiling); 5.0 limits;
 templates; dark mode; landscape seam between near ground and far terrain; full regression; docs; PR.

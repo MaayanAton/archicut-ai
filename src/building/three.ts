@@ -368,7 +368,7 @@ export function groundMesh(d: BuildingData, box: THREE.Box3): THREE.Mesh {
 }
 
 /** Renders a still image of the building (for submission sheets). Returns a PNG data URL, or null without WebGL. */
-export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp'): string | null {
+export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number] } = {}): string | null {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -376,8 +376,9 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     return null;
   }
   // The sheets keep the drawing-like 5.0 look whatever the 3D view's quality is (the look is switched back after).
+  // 6.0: design previews (styles, alternatives) use the 6.0 materials.
   const was = bV6.on;
-  setBuildingLook(false);
+  setBuildingLook(!!extra.rich);
   try {
     renderer.setSize(pxW, pxH, false);
     renderer.setClearColor(0xffffff);
@@ -385,11 +386,19 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     const scene = new THREE.Scene();
     const solids = visibleSolids(model, o);
     for (const s of solids) scene.add(solidGroup(s).clone());
-    const { c, R, box } = solidsBounds(solids);
+    const sb = solidsBounds(solids);
+    const { box } = sb;
+    let { c, R } = sb;
+    // 6.0: a design preview frames the rooms (not the whole garden) from a steeper angle.
+    const fo = extra.focus;
+    if (fo) {
+      c = new THREE.Vector3((fo.minX + fo.maxX) / 2, (fo.minY + fo.maxY) / 2, (fo.z0 + fo.z1) / 2);
+      R = Math.max(2000, Math.hypot(fo.maxX - fo.minX, fo.maxY - fo.minY, fo.z1 - fo.z0) / 2);
+    }
     scene.add(groundMesh(d, box));
     setupLights(scene, c, R, { az: 210, alt: 50 }, true);
     const aspect = pxW / pxH;
-    const dir = presetDir(view);
+    const dir = extra.dir ? new THREE.Vector3(...extra.dir).normalize() : presetDir(view);
     let camera: THREE.Camera;
     if (!ortho) {
       const pc = new THREE.PerspectiveCamera(40, aspect, R / 100, R * 20);
@@ -406,7 +415,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
       camera = oc;
     }
     renderer.render(scene, camera);
-    return renderer.domElement.toDataURL('image/png');
+    return extra.jpeg ? renderer.domElement.toDataURL('image/jpeg', extra.jpeg) : renderer.domElement.toDataURL('image/png');
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();

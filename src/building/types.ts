@@ -235,6 +235,8 @@ export interface CeilingDesign {
   /** Direction of the beams, degrees. */
   beamDir: number;
   beamColor: string;
+  /** 6.0: made by a design style (the next style replaces it; a ceiling the user designed only gets a new colour). */
+  auto?: true;
 }
 
 /** 4.0: a part of a floor with its own finish (a rug of tiles in a parquet floor, a kitchen strip). */
@@ -387,6 +389,8 @@ export interface Furniture extends ElExtra {
   opt?: Record<string, number | string>;
   /** 5.0: the full finish of each slot (gloss, size, direction), used when its material is the slot's material. */
   fins?: (Finish | null)[];
+  /** 6.0: added by automatic furnishing (the run's id). "Furnish again" replaces only such items in the room. */
+  auto?: string;
 }
 
 export interface Column extends ElExtra {

@@ -20,6 +20,7 @@ import { levelOf, sortedLevels, type BuildingModel } from '../../building/model'
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { SmartDesignPanel } from './Design6';
 import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
@@ -725,6 +726,7 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
       <Check checked={r.showArea} onChange={(v) => upd(r.id, { showArea: v })}>הצגת השטח בתוכנית</Check>
       {r.safeRoom && <div className="note-demo" data-testid="safe-note">{SAFE_ROOM_NOTE}</div>}
       <RoomDesign r={r} project={project} model={model} setData={setData} adv={adv} />
+      {rm?.net && <SmartDesignPanel project={project} model={model} setData={setData} levelId={r.levelId} roomId={r.id} />}
       {d.renovation && <label className="field"><span>קיים במצב</span><Seg value={r.state} options={[{ v: 'all', label: 'בשניהם' }, { v: 'existing', label: 'קיים בלבד' }, { v: 'proposed', label: 'מוצע בלבד' }]} onChange={(v) => upd(r.id, { state: v })} ariaLabel="מצב החדר" /></label>}
     </>
   );

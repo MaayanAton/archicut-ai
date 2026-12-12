@@ -504,3 +504,27 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .scatter6 .scatter-body { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line, #e2e5ea); border-radius: 12px; background: rgba(58, 140, 60, 0.05); }
 .area-table.zoning td:first-child { white-space: nowrap; }
 .area-table.zoning .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.25); }
+
+/* 6.0 smart design: style cards, before / after, alternatives, layout issues */
+.style6-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.style6-card { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; font: inherit; color: var(--ink); text-align: start; transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s; }
+.style6-card:hover { border-color: var(--line-2); transform: translateY(-1px); }
+.style6-card[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-2); }
+.style6-card b { font-size: 13px; font-weight: 600; }
+.style6-sw { display: flex; gap: 3px; }
+.style6-sw > * { border-radius: 5px; overflow: hidden; }
+.sub6 { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px dashed var(--line-2); }
+.sub6 h4 { margin: 0; font-size: 13px; color: var(--ink-2); }
+.issues6 ul { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.alts6 { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.alts6 li { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.alt6-thumb { width: 96px; height: 60px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+.cmp6 { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.dialog:has(.cmp6) { width: min(92vw, 980px); max-width: min(92vw, 980px); }
+.cmp6-stage { position: relative; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--line); background: #fff; user-select: none; }
+.cmp6-stage img { display: block; width: 100%; height: auto; }
+.cmp6-top { position: absolute; inset: 0; }
+.cmp6-tag { position: absolute; top: 8px; padding: 2px 8px; border-radius: 99px; background: rgba(20, 24, 33, 0.72); color: #fff; font-size: 12px; }
+.cmp6-tag.right { right: 8px; }
+.cmp6-tag.left { left: 8px; }
+.cmp6-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-right: -1px; background: #fff; box-shadow: 0 0 4px rgba(0, 0, 0, 0.4); pointer-events: none; }
