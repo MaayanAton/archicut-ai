@@ -182,7 +182,7 @@ export class VizEngine {
     this.bokeh?.dispose();
     const w = Math.max(1, this.size.w), h = Math.max(1, this.size.h);
     const pr = this.renderer.getPixelRatio();
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.q.aa === 'none' ? 0 : 4 });
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.q.msaa });
     this.composer = new EffectComposer(this.renderer, rt);
     this.farPass = new RenderPass(this.far, this.farCam);
     this.mainPass = new RenderPass(this.scene, this.camera);
@@ -467,6 +467,9 @@ export class VizEngine {
     this.syncFar();
     this.sky.time.value = performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
+    // The colour grade pass only runs when a picture setting is not neutral (one full-screen pass less).
+    const g = this.grade.uniforms as Record<string, { value: number }>;
+    this.grade.enabled = ['brightness', 'contrast', 'saturation', 'warmth', 'vignette'].some((k) => Math.abs(g[k].value) > 1e-4);
     this.composer.render();
   }
 

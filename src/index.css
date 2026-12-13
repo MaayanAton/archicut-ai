@@ -597,3 +597,4 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 [data-theme='dark'] .note-demo { background: #33270f; color: #f3d3a2; }
 [data-theme='dark'] .swatch, [data-theme='dark'] .mat-thumb { border-color: rgba(255, 255, 255, 0.2); }
 [data-theme='dark'] .lib-item svg, [data-theme='dark'] .roof-form svg { background: var(--paper); border-radius: 6px; color: #1b2230; }
+.home-foot { margin-top: 28px; text-align: center; font-size: 12px; color: var(--ink-3); }

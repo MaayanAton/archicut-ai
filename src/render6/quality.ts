@@ -18,6 +18,8 @@ export interface QualitySpec {
   aoSamples: number;
   /** Anti-aliasing after the effects: none, FXAA (fast) or SMAA (sharper). The canvas itself is multisampled. */
   aa: 'none' | 'fxaa' | 'smaa';
+  /** Multisampling of the scene picture (0 = off: FXAA alone smooths the edges, much lighter for weak devices). */
+  msaa: number;
   /** Size of one face of the environment cube used for lighting and reflections, px. */
   envSize: number;
   /** Detailed 3D models of furniture (sofas with cushions, chairs with legs...). */
@@ -41,22 +43,22 @@ export interface QualitySpec {
 export const QUALITY: Record<QualityMode, QualitySpec> = {
   performance: {
     label: 'ביצועים', hint: 'מהיר: למחשבים חלשים ולפרויקטים גדולים. בלי צללים רכים ובלי עומק סביבתי.',
-    pixelRatio: 1, shadows: false, shadowMap: 1024, shadowRadius: 1, ao: false, aoSamples: 8, aa: 'fxaa', envSize: 128,
+    pixelRatio: 1, shadows: false, shadowMap: 1024, shadowRadius: 1, ao: false, aoSamples: 8, aa: 'fxaa', msaa: 0, envSize: 128,
     detail: false, texPx: 256, normalMaps: false, maxLamps: 4, windowLights: 0, bloom: false, landscapeDensity: 0.35, wind: false,
   },
   balanced: {
     label: 'מאוזן', hint: 'ברירת המחדל לעבודה שוטפת: צללים, חומרים עם תבליט ורהיטים מפורטים.',
-    pixelRatio: 1.5, shadows: true, shadowMap: 2048, shadowRadius: 3, ao: false, aoSamples: 8, aa: 'fxaa', envSize: 256,
+    pixelRatio: 1.5, shadows: true, shadowMap: 2048, shadowRadius: 3, ao: false, aoSamples: 8, aa: 'fxaa', msaa: 4, envSize: 256,
     detail: true, texPx: 512, normalMaps: true, maxLamps: 8, windowLights: 4, bloom: false, landscapeDensity: 0.7, wind: true,
   },
   high: {
     label: 'איכות גבוהה', hint: 'הדמיה איכותית: הצללה סביבתית (AO), צללים רכים ברזולוציה גבוהה, אור חלונות והשתקפויות.',
-    pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 4, ao: true, aoSamples: 16, aa: 'smaa', envSize: 512,
+    pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 4, ao: true, aoSamples: 16, aa: 'smaa', msaa: 4, envSize: 512,
     detail: true, texPx: 1024, normalMaps: true, maxLamps: 12, windowLights: 8, bloom: true, landscapeDensity: 1, wind: true,
   },
   pro: {
     label: 'רינדור מקצועי', hint: 'לצילום הסופי: כל השיפורים ברמה המרבית, ובסטודיו גם רינדור מצטבר (עשרות תמונות מתמזגות לצללים רכים ולקצוות חלקים).',
-    pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 5, ao: true, aoSamples: 24, aa: 'smaa', envSize: 512,
+    pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 5, ao: true, aoSamples: 24, aa: 'smaa', msaa: 4, envSize: 512,
     detail: true, texPx: 1024, normalMaps: true, maxLamps: 16, windowLights: 12, bloom: true, landscapeDensity: 1, wind: true,
   },
 };

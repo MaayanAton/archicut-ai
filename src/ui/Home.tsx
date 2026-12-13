@@ -3,6 +3,7 @@ import { navigate } from '../App';
 import { useStore } from '../document/store';
 import { PROJECT_TYPE_LABELS, type Project, type ProjectType } from '../document/types';
 import { exportProjectsToFile, ImportError, parseProjectFile } from '../storage/storage';
+import { APP_VERSION } from '../version';
 import { confirmDialog, Dialog, fmtDate, NumberField, ThemeButton, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
@@ -161,6 +162,7 @@ export function Home() {
           ) : (
             <ProjectGrid projects={projects} onRename={setRenaming} onRemove={remove} />
           )}
+          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה</p>
         </div>
       </main>
 
