@@ -141,7 +141,47 @@ Decisions:
 - Tests: unit 251 (v6design 12, building templates 8, site templates 5, registry 3); e2e t_v6_design 39/39 (added
   to run-all.sh).
 
+## Phase 5b (draft plan detection) — commit 8fed840
+
+- `building/detect6.ts`: local, free detection on a calibrated background image (no service, no network): Otsu
+  threshold, horizontal / vertical runs, merging across gaps, gaps classed as door, window or junction, ends joined,
+  short loose marks dropped, rooms from closed light areas. Sizes rounded to 10 mm.
+- Panel "טיוטה משוערת מהרקע" (after calibration only): draw a dashed orange draft over the image, then add it to the
+  plan as real walls, openings and rooms (one undo step, the new walls stay selected for checking) or discard it.
+  Every message says it is an estimate that must be checked; nothing is invented where the image shows nothing.
+- Limits: straight horizontal and vertical walls only, door swings are not read, windows are missed when walls are
+  drawn as two lines, text and furniture can create short pieces.
+- Tests: unit 6 (synthetic house: 6 walls, 1 window, 2 doors, 3 rooms); e2e t_v6_import (calibrate, detect, accept,
+  undo / redo, dado band).
+
+## Phase 6a (limits left from 5.0) — commit 1810dc8
+
+- Basins: a real bowl with a hole in the top for the basin, the double vanity and a new inset basin
+  (`basin-inset`, cuts its worktop) and a hanging vanity cabinet with a top.
+- Wall design over part of the height: "כל הגובה / עד גובה / מגובה ומעלה / רצועה" for the clicked surface, room part
+  or whole wall side; the bands are listed and can be removed. The other side of the wall and other rooms are not
+  touched.
+- Domes and vaults: corners share one thickness, so the steps between pieces went from 333–573 mm to under 1 mm
+  (faint shading lines remain on the vault).
+- Tests: unit 6 (fail on the old roofs.ts).
+
+## Phase 6b (submission sheets) — commits 484c15d, d368876
+
+- Studio "הוספה לגיליון ההגשה": the rendered image is kept as a JPEG in the sheet's 3D-view item, placed where it covers
+  nothing (or on a new A3 sheet "גיליון הדמיה"), and marked as a studio image so it is not re-taken.
+- Building 3D-view items can use the realistic look (6.0 materials, light and shadow).
+- "הדפסה על דפי A4 להדבקה" (A3–A1, building and site): an assembly page with the grid, then one A4 page per window
+  with glue strips, cut lines, registration crosses, page labels and a 50 mm check bar. Pictures are embedded only on
+  the pages they reach (15 pages with a studio image: about 3 s).
+- PDF text: percent and degree signs stay with their number in Hebrew sentences.
+- Tests: unit tiles6 3, studioSheet 3, bidi +1; e2e t_v6_sheets 9.
+
+## Phase 6c (dark look) — commit ded501b
+
+- Dark tokens, the switch in the home and project bars, kept per browser; light look unchanged. Drawings, sheets,
+  prints and PDFs stay on white paper. See `design-system.md`.
+- e2e t_v6_theme 16 (contrast measured: text 15.3:1, hints 5.5:1, accent 7.2:1).
+
 ## Next
 
-Draft wall detection from a calibrated background; sheets (render option, A4 tiling); 5.0 limits; dark mode;
-landscape seam between near ground and far terrain; full regression; upgrade/rollback; docs; PR.
+Full regression; upgrade / rollback 5.0 ↔ 6.0; offline file; metrics; guide and docs; PR (not merged).
