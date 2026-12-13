@@ -37,6 +37,8 @@ export class BuildingDataError extends Error {}
 
 const SHAPES = new Set(['rect', 'arch', 'segment', 'pointed', 'ellipse', 'round', 'oval']);
 const VARIANTS = new Set(['passage', 'barn', 'protected', 'deco', 'grid', 'niche', 'metal', 'pivot']);
+const GLASS_KINDS = new Set(['clear', 'frosted', 'tinted', 'textured', 'colored', 'reflective']);
+const SCREEN_KINDS = new Set(['fixed', 'sliding', 'pleated', 'roller']);
 const isStr = (x: unknown): x is string => typeof x === 'string';
 
 /** A finish with its 4.0 fields checked: fields of the wrong type are dropped, the 3.0 fields are kept as they are. */
@@ -109,6 +111,11 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('shape' in o && !SHAPES.has(o.shape as string)) delete o.shape;
       if ('variant' in o && !VARIANTS.has(o.variant as string)) delete o.variant;
       for (const k of ['rise', 'depth'] as const) if (k in o && !isNum(o[k])) delete o[k];
+      // 6.0 fields: kept only when valid.
+      if ('glassType' in o && !GLASS_KINDS.has(o.glassType as string)) delete o.glassType;
+      if ('screen' in o && !SCREEN_KINDS.has(o.screen as string)) delete o.screen;
+      for (const k of ['screenClosed', 'divV', 'divH', 'frameW', 'leaves'] as const) if (k in o && !isNum(o[k])) delete o[k];
+      if ('fold' in o && typeof o.fold !== 'boolean') delete o.fold;
       return o;
     }),
     rooms: keep(raw.rooms, (x) => onLevel(x) && isVec(x.seed), (x) => {
@@ -181,7 +188,39 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     const im = keep(raw.images, (x) => isStr(x.dataUrl) && /^data:image\/(png|jpeg|webp);base64,/.test(x.dataUrl), (x) => ({ id: String(x.id), name: isStr(x.name) ? x.name : 'תמונה', dataUrl: String(x.dataUrl), w: isNum(x.w) ? x.w : 0, h: isNum(x.h) ? x.h : 0 }));
     if (im.length) data.images = im; else delete data.images;
   }
+  // 6.0: view settings, saved cameras, the plan image under the drawing and design alternatives (all optional).
+  if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
+  if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
+  if ('underlay' in raw) {
+    const u = raw.underlay;
+    if (isObj(u) && isStr(u.imageId) && isStr(u.levelId) && isNum(u.x) && isNum(u.y) && isNum(u.scale) && u.scale > 0)
+      data.underlay = { imageId: u.imageId, levelId: u.levelId, x: u.x, y: u.y, scale: u.scale, rot: isNum(u.rot) ? u.rot : 0, opacity: isNum(u.opacity) ? Math.max(0.05, Math.min(1, u.opacity)) : 0.5, locked: u.locked === true, visible: u.visible !== false, calibrated: u.calibrated === true };
+    else delete data.underlay;
+  }
+  if ('alternatives' in raw) {
+    const al = keep(raw.alternatives, (x) => isStr(x.name) && isObj(x.data), (x) => x as unknown as NonNullable<BuildingData['alternatives']>[number]);
+    if (al.length) data.alternatives = al; else delete data.alternatives;
+  }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
   repairSinks(data);
   return { data, dropped };
+}
+
+/** 6.0: view settings of a project (building or site): plain values only. */
+export function cleanViz(v: unknown): BuildingData['viz'] | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) if ((isNum(x) || (isStr(x) && x.length <= 40) || typeof x === 'boolean') && k.length <= 30) out[k] = x;
+  return out as BuildingData['viz'];
+}
+
+/** 6.0: saved cameras of a project (building or site): position and target as three numbers, a sane lens. */
+export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']> {
+  const tri = (x: unknown): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(isNum);
+  const out: NonNullable<BuildingData['cameras']> = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !tri(x.pos) || !tri(x.target)) continue;
+    out.push({ ...(x as object), id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 } as NonNullable<BuildingData['cameras']>[number]);
+  }
+  return out;
 }

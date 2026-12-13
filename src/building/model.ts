@@ -18,14 +18,14 @@ import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom } from './roofs';
 import { furn, itemParts, partColor, type Part } from './furniture';
 
-export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp';
+export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen';
 
 /**
  * A solid piece. 4.0 adds optional texture fields: tex (a finish on all faces), sideTex (finishes of the two faces of
  * a wall, by the direction of their normal). Without them a piece keeps its plain 3.0 colour.
  */
 export type BPrim =
-  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain). */ open?: 'top' | 'bottom' | 'both' }
+  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain). */ open?: 'top' | 'bottom' | 'both'; /** 6.0: glass type of a glass piece. */ gt?: string }
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
@@ -129,8 +129,10 @@ function openingSolids(om: OpeningModel, base: number, t: number): BPrim[] {
   const variant = o.variant;
   // An arched passage or a niche is only a hole: no frame, no leaf.
   if (variant === 'passage' || variant === 'niche') return decoFrame(om, base, t, out);
-  const fw = variant === 'protected' ? 90 : 50; // frame width
-  const P = (poly: Vec2[], a: number, b: number, role: BRole, color: string) => out.push({ t: 'prism', poly, z0: flat(a), z1: flat(b), role, color });
+  const fw = variant === 'protected' ? 90 : Math.max(20, Math.min(150, o.frameW ?? 50)); // frame width (6.0: per opening)
+  // 6.0: glass pieces carry the opening's glass type (clear when not set).
+  const gt = o.glassType && o.glassType !== 'clear' ? { gt: o.glassType } : {};
+  const P = (poly: Vec2[], a: number, b: number, role: BRole, color: string) => out.push({ t: 'prism', poly, z0: flat(a), z1: flat(b), role, color, ...(role === 'glass' ? gt : {}) });
   const fd = Math.min(t, variant === 'protected' ? t : 80); // frame depth
   const leafColor = o.leaf ?? o.color, glassColor = o.glass ?? '#a9cde0';
   const curve = holeAt(o);
@@ -174,7 +176,24 @@ function openingSolids(om: OpeningModel, base: number, t: number): BPrim[] {
     P(rectPoly(A, u, n, mid - 40, i1, side * 25, side * 65), bot, top, 'leaf', leafColor);
   } else {
     // Windows: glass panes in the middle of the wall; sliding windows have two overlapping sashes.
-    if (def.style === 'window-sliding') {
+    const nLeaves = Math.max(0, Math.min(8, Math.round(o.leaves ?? 0)));
+    if (nLeaves >= 2 && (def.style === 'window-sliding' || o.fold)) {
+      // 6.0: several leaves. Sliding: sashes on alternating tracks, each with its own stiles. Folding: panels in one
+      // plane with a slight zig-zag and a stile at every fold.
+      const W = i1 - i0, step = W / nLeaves, sw = Math.min(45, fw);
+      for (let k = 0; k < nLeaves; k++) {
+        const a = i0 + k * step, b = i0 + (k + 1) * step;
+        const fold = !!o.fold;
+        const off = fold ? (k % 2 ? 6 : -6) : (k % 2 ? 15 : -15);
+        const ov = fold ? 0 : 25;
+        const sa = Math.max(i0, a - (k > 0 ? ov : 0)), sb = Math.min(i1, b + (k < nLeaves - 1 ? ov : 0));
+        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 6, off + 6), bot + sw, top - sw, 'glass', glassColor);
+        P(rectPoly(A, u, n, sa, sa + sw, off - 14, off + 14), bot, top, 'frame', o.color);
+        P(rectPoly(A, u, n, sb - sw, sb, off - 14, off + 14), bot, top, 'frame', o.color);
+        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), bot, bot + sw, 'frame', o.color);
+        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), top - sw, top, 'frame', o.color);
+      }
+    } else if (def.style === 'window-sliding' && nLeaves !== 1) {
       const mid = (i0 + i1) / 2;
       P(rectPoly(A, u, n, i0, mid + 30, -22, -8), bot, top, 'glass', glassColor);
       P(rectPoly(A, u, n, mid - 30, i1, 8, 22), bot, top, 'glass', glassColor);
@@ -183,14 +202,47 @@ function openingSolids(om: OpeningModel, base: number, t: number): BPrim[] {
       P(rectPoly(A, u, n, i0, i1, -10, 10), bot, top, 'glass', glassColor);
       if (def.style === 'window') P(rectPoly(A, u, n, (i0 + i1) / 2 - 25, (i0 + i1) / 2 + 25, -fd / 2, fd / 2), bot, top, 'frame', o.color);
     }
-    if (variant === 'grid') {
-      // Decorative glazing bars: a grid of thin bars in the glass plane.
-      const nx = Math.max(1, Math.round((i1 - i0) / 450)), nz = Math.max(1, Math.round((top - bot) / 450));
+    if (variant === 'grid' || (o.divV ?? 0) > 0 || (o.divH ?? 0) > 0) {
+      // Decorative glazing bars: a grid of thin bars in the glass plane (6.0: or the number of divisions asked for).
+      const nx = variant === 'grid' && !o.divV ? Math.max(1, Math.round((i1 - i0) / 450)) : Math.max(1, Math.round(o.divV ?? 0) + 1);
+      const nz = variant === 'grid' && !o.divH ? Math.max(1, Math.round((top - bot) / 450)) : Math.max(1, Math.round(o.divH ?? 0) + 1);
       for (let k = 1; k < nx; k++) { const x = i0 + ((i1 - i0) * k) / nx; P(rectPoly(A, u, n, x - 12, x + 12, -14, 14), bot, top, 'frame', o.color); }
       for (let k = 1; k < nz; k++) { const z = bot + ((top - bot) * k) / nz; P(rectPoly(A, u, n, i0, i1, -14, 14), z - 12, z + 12, 'frame', o.color); }
     }
   }
+  if (o.screen) screenSolids(om, t, i0, i1, bot, top, out);
   return decoFrame(om, base, t, out);
+}
+
+/**
+ * 6.0: an insect screen in the outer part of the opening's reveal (the face opposite the door's swing, which is the
+ * outside for openings drawn with the default side). Sliding and pleated screens close from the start of the opening,
+ * a roller screen from the top; screenClosed is the part of the opening covered (default 1 = closed).
+ */
+function screenSolids(om: OpeningModel, t: number, i0: number, i1: number, bot: number, top: number, out: BPrim[]) {
+  const { o, wall, u, n } = om;
+  const A = wall.a;
+  const side = o.side === 'L' ? -1 : 1;
+  const d0 = side * (t / 2 - 30), d1 = side * (t / 2 - 24);
+  const lo = Math.min(d0, d1), hi = Math.max(d0, d1);
+  const k = Math.max(0, Math.min(1, o.screenClosed ?? 1));
+  const P = (a: number, b: number, z0: number, z1: number, role: BRole, color: string, l = lo, h = hi) => { if (b - a > 1 && z1 - z0 > 1) out.push({ t: 'prism', poly: rectPoly(A, u, n, a, b, l, h), z0: flat(z0), z1: flat(z1), role, color }); };
+  const frame = '#5b6066', mesh = '#2c3135';
+  const fl = Math.min(lo, hi) - 8, fh = Math.max(lo, hi) + 8;
+  if (o.screen === 'roller') {
+    const zc = top - (top - bot) * k;
+    P(i0, i1, top - 90, top, 'frame', frame, fl - 20, fh + 20);
+    P(i0, i0 + 25, bot, top, 'frame', frame, fl, fh); P(i1 - 25, i1, bot, top, 'frame', frame, fl, fh);
+    P(i0 + 25, i1 - 25, zc, top - 90, 'screen', mesh);
+    P(i0 + 25, i1 - 25, zc - 30, zc, 'frame', frame, fl, fh);
+    return;
+  }
+  // Fixed, sliding and pleated: a frame around the mesh, which covers the part k of the width.
+  P(i0, i1, bot, bot + 25, 'frame', frame, fl, fh); P(i0, i1, top - 25, top, 'frame', frame, fl, fh);
+  P(i0, i0 + 25, bot, top, 'frame', frame, fl, fh); P(i1 - 25, i1, bot, top, 'frame', frame, fl, fh);
+  const e = o.screen === 'fixed' ? i1 - 25 : i0 + 25 + (i1 - i0 - 50) * k;
+  P(i0 + 25, e, bot + 25, top - 25, 'screen', mesh);
+  if (o.screen !== 'fixed' && k < 0.99) P(e, e + 30, bot + 25, top - 25, 'frame', frame, fl, fh);
 }
 
 /** Decorative frame (architrave) around an opening on both faces of the wall, for the 'deco' variant. */
@@ -233,7 +285,7 @@ function curvedOpening(om: OpeningModel, base: number, t: number, curve: (x: num
   const roundish = o.shape === 'round' || o.shape === 'oval';
   const S = (sa: number, sb: number, ta: number, tb: number, ba: number, bb: number, za: number, zb: number, role: BRole, color: string) => {
     if (Math.max(za, zb) - Math.min(ba, bb) < 1) return;
-    out.push({ t: 'prism', poly: rectPoly(A, u, n, sa, sb, ta, tb), z0: zPair(A, u, sa, sb, base + ba, base + bb), z1: zPair(A, u, sa, sb, base + za, base + zb), color, role });
+    out.push({ t: 'prism', poly: rectPoly(A, u, n, sa, sb, ta, tb), z0: zPair(A, u, sa, sb, base + ba, base + bb), z1: zPair(A, u, sa, sb, base + za, base + zb), color, role, ...(role === 'glass' && o.glassType && o.glassType !== 'clear' ? { gt: o.glassType } : {}) });
   };
   const half = (s1 - s0) / 2;
   // The frame: a band inside the curve (and the jambs up to the springing line of an arch).
@@ -284,6 +336,23 @@ function curvedOpening(om: OpeningModel, base: number, t: number, curve: (x: num
   return decoFrame(om, base, t, out);
 }
 
+/**
+ * 4.0 / 5.0: the finish of an item's part by its colour slot (1, 2, 3), when the slot has a material; otherwise the
+ * item keeps its plain 3.0 colour (undefined). 5.0: the slot's full finish (gloss, size) when it was edited, and a
+ * see-through fabric when the item has one. Exported for the detailed 3D models of 6.0.
+ */
+export function slotFinish(f: Furniture, c: Part['c'], color: string): FinishLike | undefined {
+  if (typeof c !== 'number') return undefined;
+  const item = furn(f.kind);
+  const m = f.mats?.[c - 1];
+  const fin = f.fins?.[c - 1];
+  let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
+  // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
+  const clear = f.opt?.clear;
+  if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
+  return t;
+}
+
 function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const item = furn(f.kind);
   const z = levelZ + f.elev;
@@ -293,16 +362,7 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const lampColor = lampOn ? lightColor(f.light?.temp) : '#d9d5cc';
   // 4.0: materials of the parts by slot (1, 2, 3). Without mats the item keeps its plain 3.0 colours.
   // 5.0: the slot's full finish (gloss, size) when it was edited, and a see-through fabric when the item has one.
-  const texOf = (c: Part['c'], color: string): FinishLike | undefined => {
-    if (typeof c !== 'number') return undefined;
-    const m = f.mats?.[c - 1];
-    const fin = f.fins?.[c - 1];
-    let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
-    // The fabric's transparency (0..90 %) when it was set; otherwise the fabric material's own.
-    const clear = f.opt?.clear;
-    if (item.sheerSlot === c && typeof clear === 'number') t = { ...(t ?? richFinish('cu-cotton', color)), opacity: Math.max(0.1, Math.min(1, 1 - clear / 100)) };
-    return t;
-  };
+  const texOf = (c: Part['c'], color: string): FinishLike | undefined => slotFinish(f, c, color);
   /** 5.0: wood grain and stone slabs run along the long side of each part (and turn with the item). */
   const grainOf = (p: Part, tex: FinishLike | undefined): { grain: number } | {} => {
     if (!tex || !DIRECTIONAL.test(mat(tex.material).pattern)) return {};

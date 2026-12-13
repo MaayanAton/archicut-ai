@@ -4,7 +4,7 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import type { SiteData, SiteElement, MaterialId } from './types';
 import { MATERIALS, lib, prm } from './library';
-import { centroid, insetPolygon, localToWorld, rectAround, segmentQuads, sub, dot, norm, rotatePt } from './poly';
+import { centroid, insetPolygon, localToWorld, offsetPath, rectAround, ribbon, segmentQuads, sub, dot, norm, rotatePt } from './poly';
 import { elementOutline, elementPath } from './outline';
 import type { TerrainModel } from './terrain';
 import type { FinishLike } from '../materials/finish';
@@ -87,6 +87,7 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
       }
       return out;
     }
+    if (e.kind === 'road') { roadSolids(e, groundAt, out); return out; }
     for (const q of segmentQuads(elementPath(e), w)) {
       const bottom = linAlong(q.a, q.b, groundAt(q.a), groundAt(q.b));
       if (e.kind === 'water-channel') {
@@ -108,6 +109,17 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
     if (poly.length < 3) return out;
     if (e.kind === 'deck' || e.kind === 'bed') {
       P(poly, base, base + prm(e, 'h'));
+    } else if (e.kind === 'massing') {
+      // 6.0: a building mass in floors: a slab line, a solid spandrel and a glazed band on every floor (the same
+      // outline all the way up, so the plan, the sections and the height stay exact).
+      const floors = Math.max(1, Math.round(prm(e, 'floors'))), fh = Math.max(1000, prm(e, 'floorH'));
+      for (let k = 0; k < floors; k++) {
+        const z = base + k * fh;
+        P(poly, z, z + 250, 'solid', darkerHex(col, 0.14));
+        P(poly, z + 250, z + 1000, 'solid', col);
+        P(poly, z + 1000, z + fh - 200, 'solid', '#8fa7b8', 'glass');
+        P(poly, z + fh - 200, z + fh, 'solid', col);
+      }
     } else if (e.kind === 'building') {
       const h = prm(e, 'h'), wall = Math.min(prm(e, 'wall'), 5000), roof = Math.min(prm(e, 'roof'), h / 2);
       const inner = insetPolygon(poly, wall);
@@ -339,4 +351,58 @@ export function primTop(pr: Prim, at?: Vec2): number {
   if (pr.t === 'prism') { const pts = pr.poly; return Math.max(...pts.map((q) => linAt(pr.z1, at ?? q))); }
   if (pr.t === 'ell') return pr.zc + pr.rz;
   return pr.z1;
+}
+
+/** 6.0: a darker shade of a colour (for slab lines). */
+function darkerHex(hex: string, k: number): string {
+  const v = parseInt(hex.replace('#', ''), 16);
+  if (!Number.isFinite(v)) return hex;
+  const f = (c: number) => Math.max(0, Math.round(c * (1 - k)));
+  return `#${[(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) => f(c).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * 6.0: a street: the carriageway is draped on the ground (asphalt), lane lines are thin white strips on it, and the
+ * sidewalks are raised by the curb height on both sides, each segment following the ground at its ends.
+ */
+function roadSolids(e: SiteElement, groundAt: (q: Vec2) => number, out: ElementSolids) {
+  const path = elementPath(e);
+  if (path.length < 2) return;
+  const w = prm(e, 'width'), sw = prm(e, 'sidewalk'), curb = prm(e, 'curbH'), lanes = Math.max(1, Math.round(prm(e, 'lanes')));
+  const id = e.id;
+  out.surfaces.push({ id, poly: ribbon(path, w), color: e.color, material: e.material, thick: 80, kind: 'road', ...(e.finish ? { tex: e.finish } : {}) });
+  const n = path.length;
+  if (sw > 0) {
+    const full = ribbon(path, w + 2 * sw), inner = ribbon(path, w);
+    if (full.length === 2 * n && inner.length === 2 * n) {
+      const fl = full.slice(0, n), fr = full.slice(n).reverse(), il = inner.slice(0, n), ir = inner.slice(n).reverse();
+      for (let i = 0; i < n - 1; i++) {
+        const bottom = linAlong(path[i], path[i + 1], groundAt(path[i]), groundAt(path[i + 1]));
+        for (const quad of [[fl[i], fl[i + 1], il[i + 1], il[i]], [ir[i], ir[i + 1], fr[i + 1], fr[i]]]) {
+          out.prims.push({ t: 'prism', id, role: 'solid', color: MATERIALS.paving.color, material: 'paving', poly: quad, z0: shift(bottom, -100), z1: shift(bottom, curb) });
+        }
+      }
+    }
+  }
+  // Lane lines: dashed between lanes of one direction, a solid pair in the middle of a two-way street with 4+ lanes.
+  for (let k = 1; k < lanes; k++) {
+    const off = -w / 2 + (w * k) / lanes;
+    const line = offsetPath(path, off);
+    const solid = lanes >= 4 && k === lanes / 2;
+    const dash = 3000, period = solid ? 0 : 9000;
+    let S = 0;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1], L2 = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L2 < 1) continue;
+      const u = v2((b.x - a.x) / L2, (b.y - a.y) / L2), ang = (Math.atan2(u.y, u.x) * 180) / Math.PI;
+      const pieces: [number, number][] = [];
+      if (solid) pieces.push([0, L2]);
+      else for (let q = Math.floor(S / period) * period; q < S + L2; q += period) { const s0 = Math.max(q, S) - S, s1 = Math.min(q + dash, S + L2) - S; if (s1 - s0 > 50) pieces.push([s0, s1]); }
+      for (const [s0, s1] of pieces) {
+        const c = v2(a.x + u.x * (s0 + s1) / 2, a.y + u.y * (s0 + s1) / 2), z = groundAt(c);
+        out.prims.push({ t: 'prism', id, role: 'solid', color: '#f4f4f0', material: 'paving', poly: rectAround(c, s1 - s0, 120, ang), z0: flat(z + 4), z1: flat(z + 14) });
+      }
+      S += L2;
+    }
+  }
 }

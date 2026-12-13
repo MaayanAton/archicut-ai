@@ -5,7 +5,7 @@
 
 import type { FurnItem, Part, PartColor } from './furniture';
 import { gateParts, type ArchShape } from '../library/arch';
-import { mapParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type SinkSpec, type TapStyle } from './fixtures';
+import { basinOutline, basinParts, mapParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type SinkSpec, type TapStyle } from './fixtures';
 import { curtainOpts, curtainParts, CURTAIN_DEFAULTS, type CurtainStyle } from './curtains';
 
 /** 5.0: finishes offered for taps (chrome, matte black, gold, copper, brushed nickel...). */
@@ -154,6 +154,10 @@ function curvedStair(w: number, d: number, h: number, steps: number): Part[] {
   return out;
 }
 
+/** 6.0: the two oval bowls of a double vanity, and the bowl of a basin set into a worktop. */
+const doubleBowls = (w: number, d: number) => [-1, 1].map((k) => basinOutline((k * w) / 4, -20, Math.max(60, Math.min(w / 4 - 70, 220)), Math.max(60, Math.min(d / 2 - 90, 160))));
+const insetBowl = (w: number, d: number) => basinOutline(0, -15, Math.max(60, w / 2 - 30), Math.max(60, d / 2 - 60));
+
 type Ex = Partial<FurnItem>;
 const I = (kind: string, label: string, cat: FurnItem['cat'], sub: string, keywords: string, [w, d, h]: [number, number, number], elev: number, [color, color2, color3]: [string, string, string?], material: string, parts: FurnItem['parts'], ex: Ex = {}): FurnItem =>
   ({ kind, label, cat, sub, keywords, w, d, h, elev, color, color2, ...(color3 ? { color3 } : {}), material, parts, v4: true, mount: 'floor', ...ex });
@@ -277,7 +281,11 @@ export const FURNITURE4: FurnItem[] = [
     return out;
   }, { rooms: ['bath'] }),
   I('toilet-wall', 'אסלה תלויה', 'bath', 'אסלות', 'אסלה תלויה סמויה', [370, 540, 800], 0, ['#fafafa', '#e6e6e3'], 'ceramic-white', (w, d, h) => [box(-w / 2 - 100, d / 2 - 150, w / 2 + 100, d / 2, 0, h + 300, 2), cyl(0, -d / 2 + w / 2, w / 2, 230, 420, 1), box(-w / 2, -d / 2 + w / 2, w / 2, d / 2 - 150, 230, 420, 1), box(-80, d / 2 - 152, 80, d / 2 - 150, h + 100, h + 260, 'metal')], { rooms: ['bath'], slots: ['אסלה', 'קיר גבס'], note: 'מסגרת סמויה בקיר בהמחשה.' }),
-  I('basin-double', 'כיור כפול עם ארון', 'bath', 'כיורים', 'כיור כפול ארון אמבטיה', [1400, 500, 850], 0, ['#a9784a', '#fafafa', '#c9a55a'], 'wood', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 300, h - 30, 1), box(-w / 2, -d / 2, w / 2, d / 2, h - 30, h, 2), cyl(-w / 4, -20, 170, h, h + 3, 'light'), cyl(w / 4, -20, 170, h, h + 3, 'light'), cyl(-w / 4, d / 2 - 50, 18, h, h + 220, 3), cyl(w / 4, d / 2 - 50, 18, h, h + 220, 3)], { rooms: ['bath'], slots: ['ארון', 'משטח', 'ברזים'], mats: ['walnut', 'ceramic-white', 'brass'], lines: (w, d) => doorLines(w, d, 4) }),
+  I('basin-double', 'כיור כפול עם ארון', 'bath', 'כיורים', 'כיור כפול ארון אמבטיה', [1400, 500, 850], 0, ['#a9784a', '#fafafa', '#c9a55a'], 'wood', (w, d, h) => { const hs = doubleBowls(w, d); const R: [number, number][] = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]; return [{ t: 'poly', pts: R, holes: hs, z0: 300, z1: h - 30, c: 1 }, { t: 'poly', pts: R, holes: hs, z0: h - 30, z1: h, c: 2 }, ...hs.flatMap((o) => basinParts(o, h, 150, 2)), cyl(-w / 4, d / 2 - 50, 18, h, h + 220, 3), cyl(w / 4, d / 2 - 50, 18, h, h + 220, 3)]; }, { rooms: ['bath'], slots: ['ארון', 'משטח', 'ברזים'], mats: ['walnut', 'ceramic-white', 'brass'], lines: (w, d) => doorLines(w, d, 4) }),
+  // 6.0: a bathroom vanity with a worktop, and a basin that is set into any worktop and cuts it out (like the kitchen sink)
+  I('vanity-cabinet', 'ארון כיור תלוי עם משטח', 'bath', 'כיורים', 'ארון כיור אמבטיה משטח תלוי', [900, 500, 850], 0, ['#a9784a', '#ece9e4', '#c9a55a'], 'wood', (w, d, h) => [box(-w / 2, -d / 2 + 15, w / 2, d / 2, 330, h - 30, 1), box(-w / 2, -d / 2, w / 2, d / 2, h - 30, h, 2), ...[-w / 4, w / 4].map((x) => box(x - 60, -d / 2, x + 60, -d / 2 + 15, h - 110, h - 90, 3))], { rooms: ['bath'], slots: ['ארון', 'משטח', 'ידיות'], mats: ['walnut', 'sl-quartz-white', 'brass'], lines: (w, d) => doorLines(w, d, 2) }),
+  I('basin-inset', 'כיור רחצה שקוע במשטח', 'bath', 'כיורים', 'כיור רחצה שקוע משטח אמבטיה', [560, 420, 10], 850, ['#fafafa', '#d9dde1'], 'ceramic-white', (w, d) => { const o = insetBowl(w, d); return [{ t: 'poly', pts: basinOutline(0, -15, w / 2 - 15, d / 2 - 45), holes: [o], z0: 0, z1: 4, c: 1 }, ...basinParts(o, 0, 160, 1), ...tapAt('basin', 0, d / 2 - 30, 4, 2)]; },
+    { rooms: ['bath'], mount: 'surface', slots: ['כיור', 'ברז'], mats: ['ceramic-white', 'chrome'], cutout: (w, d) => ({ holes: [insetBowl(w, d)], depth: 170 }) }),
   I('mirror-round', 'מראה עגולה', 'bath', 'מראות', 'מראה עגולה', [700, 30, 700], 1050, ['#c9dde6', '#c9a55a'], 'glass', (w, d) => [...vdisk(0, w / 2, w / 2, -d / 2, d / 2 - 5, 2), ...vdisk(0, w / 2, w / 2 - 25, -d / 2 - 2, -d / 2 + 2, 'glass')], { rooms: ['bath', 'hall', 'bedroom'], mount: 'wall', slots: ['מראה', 'מסגרת'], mats: [null, 'brass'] }),
   I('mirror-lit', 'מראה מוארת', 'bath', 'מראות', 'מראה מוארת לד', [900, 40, 800], 1000, ['#c9dde6', '#fff3c8'], 'glass', (w, d, h) => [box(-w / 2, -d / 2 + 10, w / 2, d / 2, 0, h, 'lamp'), box(-w / 2 + 30, -d / 2, w / 2 - 30, -d / 2 + 10, 30, h - 30, 'glass')], { rooms: ['bath'], mount: 'wall', light: { type: 'strip', z: 400, power: 0.25 } }),
   I('towel-rail', 'מתלה מגבות', 'bath', 'אביזרים', 'מתלה מגבות סולם', [550, 80, 900], 600, ['#d9dde1', '#d9dde1'], 'chrome', (w, d, h) => [bc(-w / 2 + 15, 0, 30, d, 0, h, 1), bc(w / 2 - 15, 0, 30, d, 0, h, 1), ...[0.1, 0.3, 0.5, 0.7, 0.9].map((t) => box(-w / 2, -15, w / 2, 15, h * t, h * t + 22, 1))], { rooms: ['bath'], mount: 'wall', mats: ['chrome'] }),

@@ -8,7 +8,8 @@ import { Dimension } from '../../drawing/dimension';
 import { addPt, emptyBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import type { SiteData, SiteElement, SiteSection } from '../types';
 import { lib, prm } from '../library';
-import { centroid, insetPolygon, localToWorld, polyArea, rotatePt, sub, norm, perpL, mul, add } from '../poly';
+import { centroid, insetPolygon, localToWorld, offsetPath, polyArea, ribbon, rotatePt, sub, norm, perpL, mul, add } from '../poly';
+import { USE_OF, isZoning } from '../urbanLib';
 import { elementOutline, elementPath, pointSize } from '../outline';
 import type { SiteModel } from '../section';
 import type { Contour, TerrainModel } from '../terrain';
@@ -125,8 +126,9 @@ const TOPO_KINDS = new Set(['lot', 'terrace', 'wall', 'stairs', 'ramp', 'dim', '
 const ORDER: Record<string, number> = {
   zone: 0, terrace: 1, lawn: 2, planting: 2, gravel: 3, plaza: 3, seating: 3, sport: 3, path: 4, pond: 5, bed: 6, deck: 6,
   building: 7, wall: 8, fence: 8, hedge: 8, lot: 20, dim: 30, text: 31,
+  road: 4, 'street-shared': 4, crosswalk: 4.5, massing: 7,
 };
-const orderOf = (e: SiteElement) => ORDER[e.kind] ?? (lib(e.kind).category === 'plants' ? 15 : 10);
+const orderOf = (e: SiteElement) => ORDER[e.kind] ?? (isZoning(e.kind) ? 0 : lib(e.kind).category === 'plants' ? 15 : 10);
 
 export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts: PlanOpts = {}): ReactNode {
   const bw = ctx.bw;
@@ -169,6 +171,42 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       node = <path d={pathD(pts, ctx, true)} fill={bw ? 'none' : '#7a4fb0'} fillOpacity={0.05} stroke={bw ? '#444' : '#7a4fb0'} strokeWidth={lw(0.3)} strokeDasharray={`${lw(2)} ${lw(1)}`} />;
       labels.push(<Txt key={`zl${key}`} p={centroid(pts)} ctx={ctx} size={2.8} color={bw ? '#222' : '#5a3590'} bold bg>{e.name || 'אזור'}</Txt>);
       if (opts.areaLabels !== false) labels.push(<Txt key={`za${key}`} p={v2(centroid(pts).x, centroid(pts).y - 4 * ctx.pu / ctx.k)} ctx={ctx} size={2.2} color={bw ? '#333' : '#5a3590'} bg>{fmtArea(polyArea(pts))}</Txt>);
+    } else if (isZoning(e.kind) && g.type === 'area') {
+      // 6.0: land use in its plan colour, with its name and area.
+      const pts = elementOutline(e);
+      const u = USE_OF.get(e.kind);
+      const col = u?.color ?? e.color;
+      node = <path d={pathD(pts, ctx, true)} fill={bw ? 'none' : col} fillOpacity={0.38} stroke={bw ? '#444' : darker(col, false)} strokeWidth={lw(0.35)} />;
+      labels.push(<Txt key={`ul${key}`} p={centroid(pts)} ctx={ctx} size={2.6} color="#222" bold bg>{e.name || u?.short || 'ייעוד'}</Txt>);
+      if (opts.areaLabels !== false) labels.push(<Txt key={`ua${key}`} p={v2(centroid(pts).x, centroid(pts).y - 4 * ctx.pu / ctx.k)} ctx={ctx} size={2.1} color="#333" bg>{fmtArea(polyArea(pts))}</Txt>);
+    } else if (e.kind === 'massing' && g.type === 'area') {
+      // 6.0: building mass: filled footprint, heavy outline, floors and built area.
+      const pts = elementOutline(e);
+      const floors = Math.max(1, Math.round(prm(e, 'floors')));
+      node = (
+        <g>
+          <path d={pathD(pts, ctx, true)} fill={bw ? '#d6d6d6' : tone(e.color, false, 0)} stroke="#111" strokeWidth={lw(0.5)} />
+          <path d={pathD(insetPolygon(pts, 600), ctx, true)} fill="none" stroke={bw ? '#666' : '#8b8378'} strokeWidth={lw(0.15)} />
+        </g>
+      );
+      labels.push(<Txt key={`ml${key}`} p={centroid(pts)} ctx={ctx} size={2.4} color="#111" bold bg>{`${e.name ? `${e.name} · ` : ''}${floors} קומות`}</Txt>);
+      if (opts.areaLabels !== false) labels.push(<Txt key={`ma${key}`} p={v2(centroid(pts).x, centroid(pts).y - 4 * ctx.pu / ctx.k)} ctx={ctx} size={2} color="#333" bg>{`${fmtArea(polyArea(pts) * floors)} בנוי`}</Txt>);
+    } else if (g.type === 'line' && e.kind === 'road') {
+      // 6.0: street: sidewalks, carriageway, curb lines and lane lines.
+      const path = elementPath(e);
+      const w = prm(e, 'width'), sw = prm(e, 'sidewalk'), lanes = Math.max(1, Math.round(prm(e, 'lanes')));
+      const carriage = ribbon(path, w);
+      node = (
+        <g>
+          <path d={pathD(elementOutline(e), ctx, true)} fill={tone('#ddd3c2', bw, 0.2)} stroke={bw ? '#444' : '#8d8576'} strokeWidth={lw(0.25)} />
+          <path d={pathD(carriage, ctx, true)} fill={bw ? '#bdbdbd' : tone(e.color, false, 0.35)} stroke={bw ? '#222' : '#333'} strokeWidth={lw(sw > 0 ? 0.35 : 0.2)} />
+          {Array.from({ length: lanes - 1 }, (_, k) => {
+            const off = -w / 2 + (w * (k + 1)) / lanes;
+            const solid = lanes >= 4 && k + 1 === lanes / 2;
+            return <path key={k} d={pathD(offsetPath(path, off), ctx, false)} fill="none" stroke={bw ? '#fff' : '#fafafa'} strokeWidth={lw(0.3)} strokeDasharray={solid ? undefined : `${3000 * ctx.k} ${6000 * ctx.k}`} />;
+          })}
+        </g>
+      );
     } else if (g.type === 'area' && (L.surface || e.kind === 'pond' || e.kind === 'pool' || e.kind === 'pool-kids' || e.kind === 'deck' || e.kind === 'bed' || e.kind === 'terrace')) {
       const pts = elementOutline(e);
       const water = e.kind === 'pond' || e.kind === 'pool' || e.kind === 'pool-kids';

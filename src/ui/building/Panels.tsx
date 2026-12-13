@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
@@ -14,12 +14,14 @@ import { ImageEditDialog } from '../drawing/ImageEditDialog';
 import { MField } from '../site/fields';
 import {
   LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, STAIR_SHAPE_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
-  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
+  OPENING_SHAPE_LABELS, GLASS_KIND_LABELS, SCREEN_LABELS, type GlassKind, type ScreenKind, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { DetectSection } from './Detect6';
+import { SmartDesignPanel } from './Design6';
 import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
@@ -337,7 +339,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
       {!bg ? (
         <>
           <button className="btn sm" disabled={busy} onClick={() => ref.current?.click()}>{Icons.upload} {busy ? 'טוען…' : 'העלאת תוכנית (PDF, JPG, PNG)'}</button>
-          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אין זיהוי אוטומטי של קירות: השרטוט נעשה ידנית.</span>
+          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אחרי כיול קנה המידה אפשר גם לנסות זיהוי אוטומטי של טיוטת קירות, פתחים וחדרים, ולתקן אותה.</span>
         </>
       ) : (
         <>
@@ -350,6 +352,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
           <Check checked={bg.visible} onChange={(v) => setL({ background: { ...bg, visible: v } })}>הצגת הרקע</Check>
           <Check checked={level.bgLocked} onChange={(v) => setL({ bgLocked: v })}>נעילת שכבת המקור</Check>
           {adv && <div className="grid2"><MField label="מיקום X" value={level.bgOrigin.x} allowNegative onChange={(x) => !level.bgLocked && setL({ bgOrigin: v2(x, level.bgOrigin.y) })} /><MField label="מיקום Y" value={level.bgOrigin.y} allowNegative onChange={(y) => !level.bgLocked && setL({ bgOrigin: v2(level.bgOrigin.x, y) })} /></div>}
+          <DetectSection level={level} setData={setData} />
           <button className="btn sm ghost danger" disabled={level.bgLocked} onClick={async () => { if (await confirmDialog('הסרת הרקע', 'להסיר את תוכנית הרקע מהקומה? הקירות שנשרטטו נשארים.', 'הסרה', true)) setL({ background: null }); }}>{Icons.trash} הסרת הרקע</button>
         </>
       )}
@@ -608,7 +611,9 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
         <select className="input" value={o.preset ?? ''} aria-label="עיצוב מוכן לפתח" onChange={(e) => {
           const pr = OPENING_PRESETS.find((x) => x.id === e.target.value);
           if (!pr) return;
-          change({ kind: pr.kind, preset: pr.id, shape: pr.shape && pr.shape !== 'rect' ? pr.shape : undefined, variant: pr.variant, rise: pr.rise, depth: pr.depth, width: pr.w, height: pr.h, sill: pr.sill, color: pr.color ?? o.color, leaf: pr.leaf, glass: pr.glass });
+          change({ kind: pr.kind, preset: pr.id, shape: pr.shape && pr.shape !== 'rect' ? pr.shape : undefined, variant: pr.variant, rise: pr.rise, depth: pr.depth, width: pr.w, height: pr.h, sill: pr.sill, color: pr.color ?? o.color, leaf: pr.leaf, glass: pr.glass,
+            // 6.0: glass, screen, leaves and divisions of the design (cleared when the design has none).
+            glassType: pr.glassType, screen: pr.screen, screenClosed: pr.screenClosed, divV: pr.divV, divH: pr.divH, leaves: pr.leaves, frameW: pr.frameW, fold: pr.fold });
         }}>
           <option value="">{o.preset ? '' : 'בחרי עיצוב…'}</option>
           {(['דלתות', 'חלונות', 'מעברים ונישות'] as const).map((g) => <optgroup key={g} label={g}>{OPENING_PRESETS.filter((x) => x.group === g).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</optgroup>)}
@@ -639,8 +644,73 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
       <div className="grid2"><MatSelect label="חומר מסגרת" use="object" value={o.material} onChange={(m) => change({ material: m })} /></div>
       <ColorField label="צבע המסגרת" value={o.color} projectId={project.id} onChange={(c, r) => change({ color: c }, r)} />
       {o.variant !== 'passage' && o.variant !== 'niche' && (adv || o.leaf) && <ColorField label={def.glass || !def.door ? 'צבע הכנף / הזכוכית' : 'צבע הכנף'} value={(def.glass || !def.door ? o.glass : o.leaf) ?? (def.glass || !def.door ? '#a9cde0' : o.color)} projectId={project.id} onChange={(c, r) => change(def.glass || !def.door ? { glass: c } : { leaf: c }, r)} />}
+      {def.glass && o.variant !== 'passage' && o.variant !== 'niche' && <Glazing6 o={o} def={def} change={change} />}
       <Measures items={[['ראש הפתח', fmtM(o.sill + o.height)], ['גובה הקיר', fmtM(wh)], ['אורך הקיר', fmtM(L)]]} />
     </>
+  );
+}
+
+/** 6.0: glass type, profile width, leaves (sliding or folding), glazing bars and the insect screen of a glazed opening. */
+function Glazing6({ o, def, change }: { o: Opening; def: ReturnType<typeof openingDef>; change: (p: Partial<Opening>, record?: boolean) => void }) {
+  const [demo, setDemo] = useState(false);
+  const multi = def.style === 'window-sliding';
+  const closed = o.screenClosed ?? 1;
+  // Opening and closing demonstration of the screen: it runs once (about 4 seconds) and ends where it began.
+  useEffect(() => {
+    if (!demo) return;
+    const start = performance.now(), from = closed;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / 4000);
+      const v = k < 0.5 ? 1 - k * 2 : (k - 0.5) * 2;
+      change({ screenClosed: Math.round((k >= 1 ? from : v * (from || 1)) * 100) / 100 }, false);
+      if (k < 1) raf = requestAnimationFrame(step); else setDemo(false);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [demo]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="glazing6" data-testid="glazing6">
+      <h3 style={{ marginTop: 6 }}>זכוכית, כנפות ורשת (6.0)</h3>
+      <label className="field"><span>סוג הזכוכית</span>
+        <select className="input" value={o.glassType ?? 'clear'} aria-label="סוג הזכוכית" onChange={(e) => change({ glassType: e.target.value === 'clear' ? undefined : (e.target.value as GlassKind) })}>
+          {(Object.keys(GLASS_KIND_LABELS) as GlassKind[]).map((k) => <option key={k} value={k}>{GLASS_KIND_LABELS[k]}</option>)}
+        </select>
+      </label>
+      <div className="grid2">
+        <MField label="רוחב הפרופיל" value={o.frameW ?? 50} min={20} max={150} onChange={(v) => change({ frameW: v === 50 ? undefined : v })} />
+        {multi && <label className="field"><span>מספר כנפות</span>
+          <select className="input" value={o.leaves ?? (def.style === 'window-sliding' ? 2 : 1)} aria-label="מספר כנפות" onChange={(e) => change({ leaves: Number(e.target.value) })}>
+            {[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>}
+        <label className="field"><span>חלוקות אנכיות</span>
+          <select className="input" value={o.divV ?? 0} aria-label="חלוקות אנכיות" onChange={(e) => change({ divV: Number(e.target.value) || undefined })}>{[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+        </label>
+        <label className="field"><span>חלוקות אופקיות</span>
+          <select className="input" value={o.divH ?? 0} aria-label="חלוקות אופקיות" onChange={(e) => change({ divH: Number(e.target.value) || undefined })}>{[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+        </label>
+      </div>
+      {o.kind === 'vitrine' && <Check checked={!!o.fold} onChange={(v) => change({ fold: v || undefined, leaves: v ? Math.max(3, o.leaves ?? 4) : o.leaves })}>כנפות מתקפלות (קיר זכוכית מתקפל)</Check>}
+      <label className="field"><span>רשת נגד יתושים</span>
+        <select className="input" value={o.screen ?? ''} aria-label="רשת נגד יתושים" onChange={(e) => change({ screen: (e.target.value || undefined) as ScreenKind | undefined })}>
+          <option value="">ללא רשת</option>
+          {(Object.keys(SCREEN_LABELS) as ScreenKind[]).map((k) => <option key={k} value={k}>{SCREEN_LABELS[k]}</option>)}
+        </select>
+      </label>
+      {o.screen && o.screen !== 'fixed' && (
+        <>
+          <label className="field"><span>הרשת סגורה</span>
+            <div className="row" style={{ gap: 8 }}>
+              <input type="range" min={0} max={100} step={5} value={Math.round(closed * 100)} aria-label="כמה הרשת סגורה" onChange={(e) => change({ screenClosed: Number(e.target.value) / 100 }, false)} style={{ flex: 1 }} />
+              <output style={{ minWidth: '3em' }}>{Math.round(closed * 100)}%</output>
+            </div>
+          </label>
+          <button className="btn sm" disabled={demo} onClick={() => setDemo(true)}>הדגמת פתיחה וסגירה של הרשת</button>
+        </>
+      )}
+      <span className="small muted">הזכוכית, הכנפות והרשת מופיעות בתוכנית, בתלת־ממד, בחתכים ובחזיתות. רשת נגללת או מוזזת נפתחת מתחילת הפתח (גלילה: מלמעלה).</span>
+    </div>
   );
 }
 
@@ -658,6 +728,7 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
       <Check checked={r.showArea} onChange={(v) => upd(r.id, { showArea: v })}>הצגת השטח בתוכנית</Check>
       {r.safeRoom && <div className="note-demo" data-testid="safe-note">{SAFE_ROOM_NOTE}</div>}
       <RoomDesign r={r} project={project} model={model} setData={setData} adv={adv} />
+      {rm?.net && <SmartDesignPanel project={project} model={model} setData={setData} levelId={r.levelId} roomId={r.id} />}
       {d.renovation && <label className="field"><span>קיים במצב</span><Seg value={r.state} options={[{ v: 'all', label: 'בשניהם' }, { v: 'existing', label: 'קיים בלבד' }, { v: 'proposed', label: 'מוצע בלבד' }]} onChange={(v) => upd(r.id, { state: v })} ariaLabel="מצב החדר" /></label>}
     </>
   );

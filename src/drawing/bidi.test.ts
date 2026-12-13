@@ -27,3 +27,11 @@ describe('visual order for right-to-left text in PDF', () => {
     expect(toVisual('שטח 50 מ״מ²')).toBe(`²${rev('מ״מ')} 50 ${rev('שטח')}`);
   });
 });
+
+describe('percent and degree signs', () => {
+  it('keep their place after the number', () => {
+    expect(toVisual('הדפסה (100%)')).toBe('(100%) הספדה');
+    expect(toVisual('זווית 45°')).toBe('45° תיווז');
+    expect(toVisual('אחוז % בלבד')).toBe('דבלב % זוחא');
+  });
+});

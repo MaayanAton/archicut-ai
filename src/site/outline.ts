@@ -39,7 +39,8 @@ export function elementOutline(e: SiteElement): Vec2[] {
     return s.round ? circlePoly(g.p, s.w / 2) : rectAround(g.p, s.w, s.d, g.rot);
   }
   if (g.type === 'line') {
-    const w = prm(e, 'width');
+    // 6.0: a street's footprint includes its sidewalks.
+    const w = prm(e, 'width') + (e.kind === 'road' ? 2 * prm(e, 'sidewalk') : 0);
     const path = elementPath(e);
     return w > 0 ? ribbon(path, w) : path;
   }

@@ -10,16 +10,57 @@ import type { BuildingData, FloorFinish } from './types';
 import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
-import { finishMaterial, finishRepeat } from '../materials/three';
+import { finishMaterial, finishRepeat, setV6 } from '../materials/three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { normalMapOf, plasterNormal, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
+import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
+
+// ---------------------------------------------------------------- 6.0 look
+
+/**
+ * 6.0: the realistic look (physically based materials, smooth curved surfaces, relief maps, thin glass). Off, the
+ * 5.0 look is kept exactly (used by the "performance" quality and by older views). Geometry is the same either way.
+ */
+export const bV6 = { on: false };
+export function setBuildingLook(on: boolean) {
+  if (bV6.on === on) return;
+  bV6.on = on;
+  setV6({ on });
+  matCache.clear();
+  floorMatCache.clear();
+  clearGroupCache();
+}
+
+/** Repeat of the fine plaster relief on plain walls, mm. */
+const PLASTER_REP = 900;
+
+function v6Material(color: string, role: string, gt?: string): THREE.Material {
+  if (role === 'glass') return thinGlass((gt as GlassType) || 'clear', color);
+  if (role === 'railing') return thinGlass('clear', color);
+  if (role === 'screen') return screenMaterial(color);
+  if (role === 'lamp') return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.4 });
+  if (role === 'metal') return new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.9 });
+  const plaster = role === 'wall' || role === 'ceiling' || role === 'column' || role === 'beam' || role === 'slab';
+  const m = new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: role === 'frame' ? 0.42 : role === 'leaf' ? 0.5 : role === 'roof' ? 0.82 : role === 'stair' ? 0.6 : role === 'furniture' ? 0.62 : 0.9,
+    metalness: role === 'frame' ? 0.35 : 0,
+    clearcoat: role === 'leaf' ? 0.25 : 0,
+  });
+  if (plaster) { const nm = plasterNormal(); if (nm) { m.normalMap = nm; m.normalScale.set(0.35, 0.35); m.userData.rep = PLASTER_REP; } }
+  return m;
+}
 
 // ---------------------------------------------------------------- materials
 
 const matCache = new Map<string, THREE.Material>();
-export function bMaterial(color: string, role: string): THREE.Material {
-  const key = `${color}|${role}`;
+export function bMaterial(color: string, role: string, gt?: string): THREE.Material {
+  const key = `${color}|${role}|${gt ?? ''}`;
   let m = matCache.get(key);
+  if (!m && bV6.on) { m = v6Material(color, role, gt); matCache.set(key, m); }
   if (!m) {
-    if (role === 'glass' || role === 'railing')
+    if (role === 'screen') m = new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
+    else if (role === 'glass' || role === 'railing')
       m = new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.1, transparent: true, opacity: role === 'glass' ? 0.32 : 0.45, depthWrite: false, side: THREE.DoubleSide });
     else if (role === 'metal') m = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 });
     else if (role === 'lamp') m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 });
@@ -78,13 +119,20 @@ function floorMaterial(f: FloorFinish): THREE.Material {
   if (!tex) return bMaterial(f.color, 'finish');
   const key = `${f.material}|${f.color}|${f.tileW}|${f.tileH}`;
   let m = floorMatCache.get(key);
+  if (!m && bV6.on) {
+    const pm = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.55, metalness: 0, clearcoat: 0.15 });
+    const nm = normalMapOf(tex);
+    if (nm) { pm.normalMap = nm; pm.normalScale.set(0.6, 0.6); }
+    m = pm;
+    floorMatCache.set(key, m);
+  }
   if (!m) { m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0 }); floorMatCache.set(key, m); }
   return m;
 }
 
 // ---------------------------------------------------------------- geometry
 
-interface Buckets { add(color: string, role: string, pos: number[], uv?: number[], floor?: FloorFinish, tex?: FinishLike): void }
+interface Buckets { add(color: string, role: string, pos: number[], uv?: number[], floor?: FloorFinish, tex?: FinishLike, gt?: string): void }
 
 /** Key of a 4.0 finish's material (everything but the texture angle, which lives in the texture coordinates). */
 const finishKey = (f: FinishLike) => [f.material, f.color, f.color2, f.tw ?? f.tileW, f.th ?? f.tileH, f.layout, f.grout, f.groutW, f.rough, f.metal, f.opacity, f.img].join('|');
@@ -135,8 +183,8 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
     const tw = pr.floor.tileW || 1000, th = pr.floor.tileH || 1000;
     for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push((q.x * ca - q.y * sa) / tw, (q.x * sa + q.y * ca) / th);
     out.add(pr.color, 'finish', top, uv, pr.floor);
-  } else out.add(pr.color, pr.role, top);
-  if (!texAll) out.add(pr.color, pr.role, caps);
+  } else out.add(pr.color, pr.role, top, undefined, undefined, undefined, pr.gt);
+  if (!texAll) out.add(pr.color, pr.role, caps, undefined, undefined, undefined, pr.gt);
   // Sides: outer ring counter-clockwise, holes clockwise, so every side faces out of the solid.
   let off = 0;
   for (const ring of [poly, ...holes]) {
@@ -165,7 +213,7 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
         const tS = pr.grain !== undefined && Math.max(zt[ip], zt[iq]) - Math.min(zb[ip], zb[iq]) > len * 1.15 ? { ...tex, angle: (tex.angle ?? 0) + 90 } : tex;
         const [a1, b1] = uvOf(tS, sp, zb[ip]), [a2, b2] = uvOf(tS, sq, zb[iq]), [a3, b3] = uvOf(tS, sq, zt[iq]), [a4, b4] = uvOf(tS, sp, zt[ip]);
         out.add(color, pr.role, quad, [a1, b1, a2, b2, a3, b3, a1, b1, a3, b3, a4, b4], undefined, tex);
-      } else out.add(color, pr.role, quad);
+      } else out.add(color, pr.role, quad, undefined, undefined, undefined, pr.gt);
     }
     off += n;
   }
@@ -181,11 +229,11 @@ export function solidGroup(s: BSolid): THREE.Group {
   if (hit) return hit;
   const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string }>();
   const out: Buckets = {
-    add(color, role, pos, uv, floor, tex) {
-      const k = tex ? `T|${finishKey(tex)}` : floor ? `F|${floor.material}|${color}|${floor.tileW}|${floor.tileH}` : `${color}|${role}`;
+    add(color, role, pos, uv, floor, tex, gt) {
+      const k = tex ? `T|${finishKey(tex)}` : floor ? `F|${floor.material}|${color}|${floor.tileW}|${floor.tileH}` : `${color}|${role}|${gt ?? ''}`;
       let b = buckets.get(k);
       if (!b) {
-        const mat = tex ? finishMaterial(tex) : floor ? floorMaterial(floor) : bMaterial(color, role);
+        const mat = tex ? finishMaterial(tex) : floor ? floorMaterial(floor) : bMaterial(color, role, gt);
         const clearTex = tex && (mat as THREE.MeshStandardMaterial).transparent;
         b = { mat, pos: [], uv: floor || tex ? [] : null, role: clearTex ? 'glass' : role };
         buckets.set(k, b);
@@ -200,7 +248,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     else {
       const h = pr.z1 - pr.z0;
       if (h <= 0 || pr.r <= 0) continue;
-      const g = new THREE.CylinderGeometry(pr.r, pr.r, h, 20).toNonIndexed();
+      const g = new THREE.CylinderGeometry(pr.r, pr.r, h, bV6.on ? 40 : 20).toNonIndexed();
       g.rotateX(Math.PI / 2);
       g.translate(pr.c.x, pr.c.y, pr.z0 + h / 2);
       if (pr.tex) {
@@ -220,13 +268,23 @@ export function solidGroup(s: BSolid): THREE.Group {
   group.userData.levelId = s.levelId;
   for (const b of buckets.values()) {
     if (!b.pos.length) continue;
-    const g = new THREE.BufferGeometry();
+    let g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
     if (b.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-    g.computeVertexNormals();
+    if (bV6.on) {
+      // 6.0: curved surfaces (domes, vaults, arches, columns, curtains) are shaded smoothly across their facets;
+      // edges sharper than 35° (wall corners, reveals) stay crisp. Plain surfaces get texture coordinates for the
+      // fine plaster relief.
+      if (!b.uv && (b.mat as THREE.MeshPhysicalMaterial).normalMap) {
+        g.computeVertexNormals();
+        boxUVmm(g, (b.mat.userData.rep as number) ?? PLASTER_REP);
+      }
+      const sm = toCreasedNormals(g, THREE.MathUtils.degToRad(35));
+      if (sm !== g) { g.dispose(); g = sm; }
+    } else g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, b.mat);
     mesh.userData.id = s.id;
-    const clear = b.role === 'glass' || b.role === 'railing';
+    const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen';
     mesh.castShadow = !clear;
     mesh.receiveShadow = !clear;
     if (clear) mesh.renderOrder = 2;
@@ -235,6 +293,19 @@ export function solidGroup(s: BSolid): THREE.Group {
   if (groupCache.size > 4000) { for (const [k, g] of groupCache) { groupCache.delete(k); g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); if (groupCache.size < 2500) break; } }
   groupCache.set(key, group);
   return group;
+}
+
+/** Box-projected texture coordinates in mm / rep (each face takes the two axes it is most parallel to). */
+function boxUVmm(g: THREE.BufferGeometry, rep: number) {
+  const p = g.getAttribute('position') as THREE.BufferAttribute, n = g.getAttribute('normal') as THREE.BufferAttribute;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const [u, v] = az >= ax && az >= ay ? [x, y] : ax >= ay ? [y, z] : [x, z];
+    uv[i * 2] = u / rep; uv[i * 2 + 1] = v / rep;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
 // ---------------------------------------------------------------- filtering, bounds, snapshot
@@ -287,7 +358,9 @@ export function groundMesh(d: BuildingData, box: THREE.Box3): THREE.Mesh {
   const pad = Math.max(size.x, size.y) * 0.6 + 4000;
   const c = box.getCenter(new THREE.Vector3());
   const g = new THREE.PlaneGeometry(size.x + pad * 2, size.y + pad * 2);
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#dfe5d6', roughness: 1 }));
+  // 6.0: the ground is cut open over sunken pools (setGroundHoles is called with the project's pools).
+  setGroundHoles(holesOf(d));
+  const m = new THREE.Mesh(g, withHoles(new THREE.MeshStandardMaterial({ color: '#dfe5d6', roughness: 1 })));
   m.position.set(c.x, c.y, d.groundLevel - 30);
   m.receiveShadow = true;
   m.userData.ground = true;
@@ -295,13 +368,17 @@ export function groundMesh(d: BuildingData, box: THREE.Box3): THREE.Mesh {
 }
 
 /** Renders a still image of the building (for submission sheets). Returns a PNG data URL, or null without WebGL. */
-export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp'): string | null {
+export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number] } = {}): string | null {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   } catch {
     return null;
   }
+  // The sheets keep the drawing-like 5.0 look whatever the 3D view's quality is (the look is switched back after).
+  // 6.0: design previews (styles, alternatives) use the 6.0 materials.
+  const was = bV6.on;
+  setBuildingLook(!!extra.rich);
   try {
     renderer.setSize(pxW, pxH, false);
     renderer.setClearColor(0xffffff);
@@ -309,11 +386,19 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     const scene = new THREE.Scene();
     const solids = visibleSolids(model, o);
     for (const s of solids) scene.add(solidGroup(s).clone());
-    const { c, R, box } = solidsBounds(solids);
+    const sb = solidsBounds(solids);
+    const { box } = sb;
+    let { c, R } = sb;
+    // 6.0: a design preview frames the rooms (not the whole garden) from a steeper angle.
+    const fo = extra.focus;
+    if (fo) {
+      c = new THREE.Vector3((fo.minX + fo.maxX) / 2, (fo.minY + fo.maxY) / 2, (fo.z0 + fo.z1) / 2);
+      R = Math.max(2000, Math.hypot(fo.maxX - fo.minX, fo.maxY - fo.minY, fo.z1 - fo.z0) / 2);
+    }
     scene.add(groundMesh(d, box));
     setupLights(scene, c, R, { az: 210, alt: 50 }, true);
     const aspect = pxW / pxH;
-    const dir = presetDir(view);
+    const dir = extra.dir ? new THREE.Vector3(...extra.dir).normalize() : presetDir(view);
     let camera: THREE.Camera;
     if (!ortho) {
       const pc = new THREE.PerspectiveCamera(40, aspect, R / 100, R * 20);
@@ -330,10 +415,11 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
       camera = oc;
     }
     renderer.render(scene, camera);
-    return renderer.domElement.toDataURL('image/png');
+    return extra.jpeg ? renderer.domElement.toDataURL('image/jpeg', extra.jpeg) : renderer.domElement.toDataURL('image/png');
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();
+    setBuildingLook(was);
   }
 }
 

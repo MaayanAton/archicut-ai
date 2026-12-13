@@ -1,46 +1,60 @@
 // Synchronised 3D view of the building: built from the same model as the plan, sections and tables.
 // Selecting here selects in the plan; dragging a selected piece of furniture (or a column / stair) moves it in the plan too.
+// 6.0: drawn by the visualisation engine (sky, landscape, sun for the time of day, image-based light, soft shadows,
+// window light, lamps, ambient occlusion, detailed furniture), with saved cameras, a dollhouse view with room labels,
+// a walkthrough that stops at walls, and the render studio. Every quality mode shows the same model: only the look
+// changes, never sizes or positions.
 
-import { useEffect, useRef, useState } from 'react';
+import { addStillToSheets, stillForSheet } from '../view3d/studioSheet';
+import { bItemSizeFor, bSheetArea } from '../../building/render/sheet';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '../../document/store';
+import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import { v2 } from '../../geometry/vec';
-import { Check, Seg } from '../common';
+import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import type { BuildingModel } from '../../building/model';
 import { levelOf, sortedLevels } from '../../building/model';
 import { findEl, translateIds } from '../../building/edit';
-import { clearGroupCache, groundMesh, presetDir, setupLights, solidGroup, solidsBounds, visibleSolids, type ViewPreset } from '../../building/three';
+import { presetDir, setBuildingLook, solidsBounds, visibleSolids, type ViewPreset } from '../../building/three';
 import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../materials/three';
-import type { BuildingData } from '../../building/types';
+import type { BuildingData, SavedCamera } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
 import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
 import { wallLength } from '../../building/openings';
+import { VizEngine } from '../../render6/engine';
+import { AutoQuality } from '../../render6/quality';
+import { nearRadius } from '../../render6/landscape';
+import { holesOf, setGroundHoles } from '../../render6/groundHoles';
+import { interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { Studio, type PathDriver } from '../view3d/Studio';
+import { fmtHour } from '../../render6/sun';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
+interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number }
+
 interface St {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
+  eng: VizEngine;
   persp: THREE.PerspectiveCamera;
   ortho: THREE.OrthographicCamera;
   camera: THREE.Camera;
   controls: OrbitControls;
   content: THREE.Group;
-  ground: THREE.Mesh | null;
-  lights: THREE.Object3D[];
-  /** 4.0: lights of the light fittings (night mode). */
-  lamps: THREE.Object3D[];
   selBox: THREE.Box3Helper | null;
   /** 5.0: highlight of the chosen wall surfaces. */
   surfMarks: THREE.Group | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
   updateWalk?: () => void;
+  tween: Tween | null;
+  auto: AutoQuality | null;
 }
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
@@ -57,15 +71,20 @@ export type LevelShow = 'all' | 'upto' | 'only';
 /** Elements that can be dragged in 3D (on the floor plane). */
 const DRAGGABLE = new Set(['furniture', 'column', 'stair']);
 
+/** Walking speeds, m/s. */
+const SPEEDS = [{ v: 0.7, label: 'איטי' }, { v: 1.4, label: 'רגיל' }, { v: 3, label: 'מהיר' }];
+
+type Panel = null | 'env' | 'cams' | 'studio';
+
 export function Building3D({ project, model, setData, levelId, compact = false }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string; compact?: boolean }) {
   const d = project.data;
   const host = useRef<HTMLDivElement>(null);
+  const tagsRef = useRef<HTMLDivElement>(null);
   const st = useRef<St | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [proj, setProj] = useState<'persp' | 'ortho'>('persp');
-  const [preset, setPreset] = useState<ViewPreset>('iso');
+  const [preset, setPreset] = useState<ViewPreset | 'doll' | 'cam'>('iso');
   const [shadows, setShadows] = useState(true);
-  const [sun, setSun] = useState({ az: 210, alt: 50 });
   const [walk, setWalk] = useState(false);
   const [levelShow, setLevelShow] = useState<LevelShow>('all');
   const [roofs, setRoofs] = useState(true);
@@ -73,8 +92,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [furniture, setFurniture] = useState(true);
   const [cut, setCut] = useState(false);
   const [night, setNight] = useState(false);
-  const [quality, setQuality] = useState<'basic' | 'high'>(() => { try { return localStorage.getItem('archicut-3d-quality') === 'basic' ? 'basic' : 'high'; } catch { return 'high'; } });
+  const [labels, setLabels] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [fly, setFly] = useState(false);
+  const [speed, setSpeed] = useState(1.4);
+  const [eyeH, setEyeH] = useState(1600);
+  const [q, chooseQ, autoMove] = useQualityChoice();
   const [qKey, setQKey] = useState(0);
+  const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false));
   const sel = useBldUi((s) => s.sel);
   const dataRef = useRef(d);
   dataRef.current = d;
@@ -84,44 +109,47 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   modelRef.current = model;
   /** The first content of a new 3D view frames the camera (also after the view is set up again). */
   const fitted = useRef(false);
-  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0 });
+  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0, fly: false, speed: 1.4, last: 0 });
+  walkRef.current.fly = fly;
+  walkRef.current.speed = speed;
+  const segsRef = useRef<ReturnType<typeof wallSegments>>([]);
+  const tagList = useRef<ReturnType<typeof roomLabels>>([]);
+  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   const level = levelOf(d, levelId);
   const sorted = sortedLevels(d);
   const shownLevels = levelShow === 'all' ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
   // With a horizontal cut, the levels above the active one are hidden (their floors would cover the cut).
   const levelsForView = cut ? new Set(sorted.filter((l) => l.elevation <= level.elevation + 1 && (levelShow !== 'only' || l.id === levelId)).map((l) => l.id)) : shownLevels;
-  const opts = { levels: levelsForView, roofs: roofs && !cut, ceilings: ceilings && !cut, furniture, cutZ: cut ? level.elevation + 1200 : undefined };
+  // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality.
+  const opts = { levels: levelsForView, roofs: (roofs || walk) && !cut, ceilings: (ceilings || walk) && !cut, furniture, cutZ: cut ? level.elevation + 1200 : undefined };
 
   // ---------- renderer, once ----------
   useEffect(() => {
     const el = host.current!;
-    let renderer: THREE.WebGLRenderer;
+    let eng: VizEngine;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      eng = new VizEngine();
     } catch {
       setError('המכשיר לא תומך בתצוגה תלת־ממדית (WebGL). התוכנית, החתכים, הטבלאות והגיליונות ממשיכים לעבוד.');
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setClearColor(0xeef1f4);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    el.appendChild(renderer.domElement);
-    const scene = new THREE.Scene();
+    const canvas = eng.canvas;
+    el.appendChild(canvas);
     const persp = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group();
-    scene.add(content);
-    const s: St = { renderer, scene, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, ground: null, lights: [], lamps: [], selBox: null, surfMarks: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 } };
+    eng.scene.add(content);
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, auto: null };
     let frame = 0;
     // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
-    // tap flicker and vanish into the worktop when seen from a few metres away).
+    // tap flicker and vanish into the worktop when seen from a few metres away). 6.0: it reaches the edge of the
+    // near landscape ground (the far layer has its own range).
     const fitClip = () => {
       const { c, R } = s.bounds;
-      const reach = R * 2.5 + 12000; // the building and the ground plane around it
+      const reach = Math.max(R * 2.5 + 12000, nearRadius(R) * 1.05 + R);
       const cam = s.camera;
       const dist = cam.position.distanceTo(c);
       if (cam === persp) {
@@ -136,11 +164,45 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         ortho.updateProjectionMatrix();
       }
     };
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; fitClip(); renderer.render(scene, s.camera); }); };
+    let lastFrame = 0;
+    const plain = new THREE.Color(0xeef1f4);
+    const draw = (now: number) => {
+      frame = 0;
+      // A still or a panorama is being made: the view waits.
+      if (eng.busy) return;
+      fitClip();
+      if (eng.camera !== s.camera) eng.setCamera(s.camera);
+      eng.plainBackground = s.camera === ortho ? plain : null;
+      eng.interior = s.camera === persp ? interiorAt(modelRef.current, persp.position) : 0;
+      eng.refreshNear();
+      eng.render();
+      placeTags();
+      // Automatic quality: frame times while the view keeps moving (a pause between interactions is not counted).
+      if (s.auto) { if (now - lastFrame > 150) s.auto.pause(); s.auto.frame(now); }
+      lastFrame = now;
+    };
+    s.render = () => { if (frame) return; frame = requestAnimationFrame(draw); };
     st.current = s;
 
+    // Room names and areas over the dollhouse view.
+    const placeTags = () => {
+      const box = tagsRef.current;
+      if (!box) return;
+      const kids = box.children as HTMLCollectionOf<HTMLElement>;
+      const w = el.clientWidth, h = el.clientHeight;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < kids.length; i++) {
+        const t = tagList.current[i];
+        if (!t) { kids[i].style.display = 'none'; continue; }
+        v.copy(t.p).project(s.camera);
+        const vis = v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
+        kids[i].style.display = vis ? '' : 'none';
+        if (vis) kids[i].style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+      }
+    };
+
     const ray = new THREE.Raycaster();
-    const ndc = (ev: PointerEvent) => { const r = renderer.domElement.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
+    const ndc = (ev: PointerEvent) => { const r = canvas.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
     /** 5.0: every element under the pointer, nearest first (one entry per element), with the first hit's point. */
     const pickAll = (ev: PointerEvent): { ids: string[]; hits: THREE.Intersection[] } => {
       ray.setFromCamera(ndc(ev), s.camera);
@@ -156,6 +218,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     let lastClick: { x: number; y: number } | null = null;
     let down: { x: number; y: number; id: string | null; ids: string[]; hits: THREE.Intersection[]; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
+      s.tween = null;
       if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
       const { ids, hits } = pickAll(ev);
       const id = ids[0] ?? null;
@@ -171,7 +234,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         if (ray.ray.intersectPlane(plane, start)) {
           down.drag = { plane, start, orig: dd, ids: movable, moved: false };
           s.controls.enabled = false;
-          renderer.domElement.setPointerCapture(ev.pointerId);
+          canvas.setPointerCapture(ev.pointerId);
         }
       }
     };
@@ -218,15 +281,16 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       }
       down = null;
     };
-    renderer.domElement.addEventListener('pointerdown', onDown);
-    renderer.domElement.addEventListener('pointermove', onMove);
-    renderer.domElement.addEventListener('pointerup', onUp);
-    renderer.domElement.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onUp);
 
-    const controls = new OrbitControls(persp, renderer.domElement);
+    const controls = new OrbitControls(persp, canvas);
     controls.enableDamping = false;
     controls.screenSpacePanning = true;
     controls.addEventListener('change', s.render);
+    controls.addEventListener('start', () => { s.tween = null; });
     s.controls = controls;
 
     s.updateWalk = () => {
@@ -238,25 +302,49 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       s.render();
     };
 
-    let raf = 0;
-    const tick = () => {
+    let raf = 0, lastAnim = 0;
+    const tick = (now: number) => {
       const w = walkRef.current;
+      const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
+      w.last = now;
       if (w.on && w.keys.size) {
-        const speed = 40; // mm per frame ≈ 2.4 km/h at 60 fps
+        const step = w.speed * 1000 * dt;
         const f = new THREE.Vector3(Math.cos(w.yaw), Math.sin(w.yaw), 0), r = new THREE.Vector3(Math.sin(w.yaw), -Math.cos(w.yaw), 0);
-        if (w.keys.has('f')) w.pos.addScaledVector(f, speed);
-        if (w.keys.has('b')) w.pos.addScaledVector(f, -speed);
-        if (w.keys.has('r')) w.pos.addScaledVector(r, speed);
-        if (w.keys.has('l')) w.pos.addScaledVector(r, -speed);
-        if (w.keys.has('tl')) w.yaw += 0.03;
-        if (w.keys.has('tr')) w.yaw -= 0.03;
+        const mv = new THREE.Vector3();
+        if (w.keys.has('f')) mv.addScaledVector(f, step);
+        if (w.keys.has('b')) mv.addScaledVector(f, -step);
+        if (w.keys.has('r')) mv.addScaledVector(r, step);
+        if (w.keys.has('l')) mv.addScaledVector(r, -step);
+        if (w.keys.has('tl')) w.yaw += 1.8 * dt;
+        if (w.keys.has('tr')) w.yaw -= 1.8 * dt;
+        if (w.fly) {
+          w.pos.add(mv);
+          if (w.keys.has('u')) w.z += step;
+          if (w.keys.has('d')) w.z -= step;
+        } else if (mv.lengthSq() > 0) {
+          // Walls stop the walker; it slides along them and passes through doorways.
+          const p = walkStep(segsRef.current, new THREE.Vector2(w.pos.x, w.pos.y), mv.x, mv.y);
+          w.pos.x = p.x; w.pos.y = p.y;
+        }
         w.pos.z = w.z;
         s.updateWalk?.();
       }
+      // Smooth camera moves (presets, saved cameras, the dollhouse view).
+      const tw = s.tween;
+      if (tw) {
+        const k = Math.min(1, (now - tw.start) / tw.dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        s.camera.position.lerpVectors(tw.p0, tw.p1, e);
+        s.controls.target.lerpVectors(tw.t0, tw.t1, e);
+        s.controls.update();
+        if (k >= 1) s.tween = null;
+        s.render();
+      }
+      // Moving water and wind: a calm 30 frames a second, only while the page is visible.
+      if (eng.animated && !document.hidden && now - lastAnim > 33) { lastAnim = now; s.render(); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const keyMap: Record<string, string> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr' };
+    const keyMap: Record<string, string> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', KeyR: 'u', PageUp: 'u', KeyF: 'd', PageDown: 'd' };
     const kd = (e: KeyboardEvent) => { if (!walkRef.current.on) return; const k = keyMap[e.code]; if (k) { walkRef.current.keys.add(k); e.preventDefault(); e.stopPropagation(); } };
     const ku = (e: KeyboardEvent) => { const k = keyMap[e.code]; if (k) walkRef.current.keys.delete(k); };
     window.addEventListener('keydown', kd, true);
@@ -266,7 +354,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
       if (!w || !h) return;
-      renderer.setSize(w, h, false);
+      eng.resize(w, h);
       persp.aspect = w / h;
       persp.updateProjectionMatrix();
       const r = s.bounds.R * 0.8 * Math.max(1, h / w);
@@ -283,113 +371,84 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       window.removeEventListener('keydown', kd, true);
       window.removeEventListener('keyup', ku);
       controls.dispose();
-      renderer.dispose();
+      eng.scene.remove(content);
+      eng.dispose();
       el.innerHTML = '';
       st.current = null;
       fitted.current = false;
     };
   }, [project.id, setData]);
 
-  // ---------- 4.0: custom images, texture quality ----------
+  // ---------- 4.0: custom images ----------
   useEffect(() => { setCustomImages(d.images); }, [d.images]);
   useEffect(() => onTextureLoaded(() => st.current?.render()), []);
+
+  // ---------- 6.0: quality mode (the look of materials follows it; the automatic mode watches the frame rate) ----------
   useEffect(() => {
-    setTextureQuality(quality);
-    try { localStorage.setItem('archicut-3d-quality', quality); } catch { /* private mode */ }
     const s = st.current;
-    if (s) s.renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio, 2) : 1);
-  }, [quality]);
+    if (!s) return;
+    setBuildingLook(q.mode !== 'performance');
+    setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    s.eng.setQuality(q.mode);
+    s.auto = q.choice === 'auto' ? new AutoQuality((m) => autoMove(m), q.mode) : null;
+    setQKey((k) => k + 1);
+  }, [q.mode, q.choice, project.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- content ----------
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
   useEffect(() => {
     const s = st.current;
-    if (!s) return;
+    if (!s || !qKey) return;
     const solids = visibleSolids(model, opts);
+    const q6 = s.eng.q;
+    const so = { detail: q6.detail && !cut, wind: q6.wind, texKey: String(q6.texPx) };
     const keep = new Set<THREE.Object3D>();
-    for (const so of solids) {
-      const g = solidGroup(so);
+    for (const x of solids) {
+      const g = solidObject(d, x, so);
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }
     for (const c of s.content.children.slice()) if (!keep.has(c)) s.content.remove(c);
+    // Curtains that move gently in the wind keep the view redrawing (balanced quality and above).
+    let windy = false;
+    if (so.wind) s.content.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData; if (!windy && (u?.cloth || u?.moving)) windy = true; });
+    s.eng.windy = windy;
     const all = visibleSolids(model, { levels: null, roofs: true, ceilings: true, furniture: true });
     const b = solidsBounds(all.length ? all : solids);
     const boundsChanged = !fitted.current || b.c.distanceTo(s.bounds.c) > 500 || Math.abs(b.R - s.bounds.R) > 500;
     s.bounds = { c: b.c, R: b.R };
-    if (s.ground) { s.scene.remove(s.ground); s.ground.geometry.dispose(); }
-    s.ground = groundMesh(d, b.box);
-    s.scene.add(s.ground);
-    if (boundsChanged || !s.lights.length) {
-      for (const l of s.lights) s.scene.remove(l);
-      const before = s.scene.children.length;
-      setupLights(s.scene, b.c, b.R, sun, shadows);
-      s.lights = s.scene.children.slice(before);
-    }
-    if (!fitted.current) { fitted.current = true; applyPreset('iso'); }
+    setGroundHoles(holesOf(d));
+    s.eng.setBounds(b.c, b.R, d.groundLevel, b.box);
+    s.eng.setWindows(windowLights(model, opts.levels));
+    s.eng.setLamps(lampDefs(model, opts.levels));
+    segsRef.current = wallSegments(model, levelId);
+    tagList.current = roomLabels(model, opts.levels);
+    if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();
-  }, [model, optsKey, d.groundLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, optsKey, d.groundLevel, levelId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Lights and shadows.
+  // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    for (const l of s.lights) s.scene.remove(l);
-    const before = s.scene.children.length;
-    setupLights(s.scene, s.bounds.c, s.bounds.R, sun, shadows && !night);
-    s.lights = s.scene.children.slice(before);
-    s.renderer.shadowMap.enabled = shadows && !night;
-    s.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
+    s.eng.setEnv(envOf(viz, d.north ?? 0, night));
+    s.eng.setLampsDay(viz.lampsDay);
     s.render();
-  }, [sun, shadows, night]);
-
-  // 4.0: night mode: the daylight is dimmed and the light fittings that are on light the scene (at most 12 lights,
-  // the active level first, so the view stays fast). Decorative fittings only glow.
-  const lampKey = night ? model.lights.map((l) => `${l.id}|${l.x}|${l.y}|${l.z}|${l.color}|${l.power}|${l.type}|${l.decorative}`).join(';') : '';
-  useEffect(() => {
-    const s = st.current;
-    if (!s) return;
-    for (const l of s.lamps) s.scene.remove(l);
-    s.lamps = [];
-    for (const l of s.lights) {
-      const L = l as THREE.Light;
-      if ((L as THREE.HemisphereLight).isHemisphereLight) L.intensity = night ? 0.16 : 1.25;
-      else if ((L as THREE.DirectionalLight).isDirectionalLight) L.intensity = night ? 0.06 : 2.0;
-    }
-    s.renderer.setClearColor(night ? 0x1c2330 : 0xeef1f4);
-    if (night) {
-      const list = model.lights.filter((l) => !l.decorative).sort((a, b) => Number(b.levelId === levelId) - Number(a.levelId === levelId) || b.power - a.power).slice(0, 12);
-      for (const l of list) {
-        const col = new THREE.Color(l.color);
-        if (l.type === 'spot') {
-          const sp = new THREE.SpotLight(col, 3.2 * l.power, 6000, Math.PI / 3.2, 0.6, 0);
-          sp.position.set(l.x, l.y, l.z);
-          sp.target.position.set(l.x, l.y, l.z - 1000);
-          s.scene.add(sp, sp.target);
-          s.lamps.push(sp, sp.target);
-        } else {
-          const pl = new THREE.PointLight(col, (l.type === 'strip' ? 1.6 : 2.4) * l.power, l.type === 'strip' ? 3200 : 5200, 0);
-          pl.position.set(l.x, l.y, l.z);
-          s.scene.add(pl);
-          s.lamps.push(pl);
-        }
-      }
-    }
-    s.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
-    s.render();
-  }, [lampKey, night, levelId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viz, night, d.north, qKey]);
+  useEffect(() => { st.current?.eng.setShadows(shadows); st.current?.render(); }, [shadows, qKey]);
 
   // Selection box.
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    if (s.selBox) { s.scene.remove(s.selBox); s.selBox = null; }
+    if (s.selBox) { s.eng.scene.remove(s.selBox); s.selBox = null; }
     const groups = s.content.children.filter((g) => sel.includes(g.userData.id));
     if (groups.length) {
       const box = new THREE.Box3();
       for (const g of groups) box.expandByObject(g);
       s.selBox = new THREE.Box3Helper(box, new THREE.Color(0xe8590c));
-      s.scene.add(s.selBox);
+      (s.selBox.material as THREE.LineBasicMaterial).toneMapped = false;
+      s.eng.scene.add(s.selBox);
     }
     s.render();
   }, [sel, model, optsKey]);
@@ -399,75 +458,220 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    if (s.surfMarks) { s.scene.remove(s.surfMarks); s.surfMarks.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); s.surfMarks = null; }
+    if (s.surfMarks) { s.eng.scene.remove(s.surfMarks); s.surfMarks.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); s.surfMarks = null; }
     if (s.selBox) s.selBox.visible = !surf.length;
     const g = surfaceMarks(d, model, surf);
-    if (g) { s.surfMarks = g; s.scene.add(g); }
+    if (g) { s.surfMarks = g; s.eng.scene.add(g); }
     s.render();
   }, [surf, sel, model, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const applyPreset = (v: ViewPreset, which = proj) => {
+  // Room labels (dollhouse view).
+  const tags = useMemo(() => (labels && !walk ? roomLabels(model, opts.levels) : []), [model, labels, walk, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { tagList.current = tags; st.current?.render(); }, [tags]);
+
+  /** Moves the camera smoothly (or at once) to a position looking at a target. */
+  const moveTo = (pos: THREE.Vector3, target: THREE.Vector3, smooth: boolean) => {
+    const s = st.current;
+    if (!s) return;
+    if (smooth && s.camera === s.persp) {
+      s.tween = { p0: s.camera.position.clone(), p1: pos.clone(), t0: s.controls.target.clone(), t1: target.clone(), start: performance.now(), dur: 650 };
+    } else {
+      s.tween = null;
+      s.camera.position.copy(pos);
+      s.controls.target.copy(target);
+      s.controls.update();
+    }
+    s.render();
+  };
+
+  const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
     setPreset(v);
     const { c, R } = s.bounds;
     const dir = presetDir(v);
     const cam = which === 'persp' ? s.persp : s.ortho;
+    const switched = s.camera !== cam;
     s.camera = cam;
     s.controls.object = cam;
     const el = host.current!;
     if (which === 'persp') {
+      if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
       const aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
       const half = Math.min(THREE.MathUtils.degToRad(22.5), Math.atan(Math.tan(THREE.MathUtils.degToRad(22.5)) * aspect));
-      cam.position.copy(c).addScaledVector(dir, (R * 0.85) / Math.sin(half));
+      moveTo(c.clone().addScaledVector(dir, (R * 0.85) / Math.sin(half)), c, smooth && !switched);
     } else {
-      cam.position.copy(c).addScaledVector(dir, R * 4);
       s.ortho.zoom = 1;
       const w = el.clientWidth || 1, h = el.clientHeight || 1;
       const r = R * 0.8 * Math.max(1, h / w);
       s.ortho.left = (-r * w) / h; s.ortho.right = (r * w) / h; s.ortho.top = r; s.ortho.bottom = -r;
       s.ortho.updateProjectionMatrix();
+      moveTo(c.clone().addScaledVector(dir, R * 4), c, false);
     }
-    s.controls.target.copy(c);
-    s.controls.update();
-    s.render();
   };
 
-  const stopWalk = () => { walkRef.current.on = false; setWalk(false); if (st.current) st.current.controls.enabled = true; };
-  const startWalk = () => {
+  /** 6.0: the dollhouse view: no roof and no ceilings, seen from above at an angle, with room names and areas. */
+  const dollhouse = () => {
+    const s = st.current;
+    if (!s) return;
+    if (walk) stopWalk();
+    setRoofs(false); setCeilings(false); setCut(false); setLabels(true);
+    setProj('persp');
+    const { c, R } = s.bounds;
+    const switched = s.camera !== s.persp;
+    s.camera = s.persp;
+    s.controls.object = s.persp;
+    const dir = new THREE.Vector3(-0.55, -0.75, 1.15).normalize();
+    const lvl = levelOf(dataRef.current, levelRef.current);
+    const t = new THREE.Vector3(c.x, c.y, lvl.elevation + 600);
+    moveTo(t.clone().addScaledVector(dir, R * 2.1), t, !switched);
+    setPreset('doll');
+  };
+
+  const stopWalk = () => { walkRef.current.on = false; walkRef.current.keys.clear(); setWalk(false); if (st.current) st.current.controls.enabled = true; };
+  const startWalk = (at?: { pos: THREE.Vector3; target: THREE.Vector3 }) => {
     const s = st.current;
     if (!s) return;
     const w = walkRef.current;
-    if (walk) { stopWalk(); applyPreset(preset, proj); return; }
+    if (walk && !at) { stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
+    s.tween = null;
     s.camera = s.persp;
+    s.controls.object = s.persp;
     s.controls.enabled = false;
     w.on = true;
-    // Start in the largest room of the active level (else the middle of the level), eyes 1.60 m above its floor.
-    const lm = model.levels.find((l) => l.level.id === levelId);
-    const room = lm?.rooms.filter((r) => r.net).sort((a, b) => b.area - a.area)[0];
-    const c = room ? room.center : v2(s.bounds.c.x, s.bounds.c.y);
-    w.z = level.elevation + 1600;
-    w.pos.set(c.x, c.y, w.z);
-    w.yaw = Math.PI / 2;
-    w.pitch = -0.08;
+    if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
+    if (at) {
+      w.pos.copy(at.pos);
+      w.z = at.pos.z;
+      const dv = at.target.clone().sub(at.pos);
+      w.yaw = Math.atan2(dv.y, dv.x);
+      w.pitch = Math.atan2(dv.z, Math.hypot(dv.x, dv.y));
+    } else {
+      // Start in the largest room of the active level (else the middle of the level), eyes 1.60 m above its floor.
+      const lm = model.levels.find((l) => l.level.id === levelId);
+      const room = lm?.rooms.filter((r) => r.net).sort((a, b) => b.area - a.area)[0];
+      const c = room ? room.center : v2(s.bounds.c.x, s.bounds.c.y);
+      w.z = level.elevation + eyeH;
+      w.pos.set(c.x, c.y, w.z);
+      w.yaw = Math.PI / 2;
+      w.pitch = -0.08;
+    }
     setWalk(true);
+    setLabels(false);
     s.updateWalk?.();
   };
+  // A new eye height moves the walker at once.
+  useEffect(() => {
+    const w = walkRef.current;
+    if (!w.on || w.fly) return;
+    w.z = level.elevation + eyeH;
+    w.pos.z = w.z;
+    st.current?.updateWalk?.();
+  }, [eyeH]); // eslint-disable-line react-hooks/exhaustive-deps
   const hold = (k: string) => ({
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); walkRef.current.keys.add(k); },
     onPointerUp: () => walkRef.current.keys.delete(k),
     onPointerLeave: () => walkRef.current.keys.delete(k),
   });
 
+  // 6.0: keyboard: T = top view, Esc leaves the walkthrough (only in the full 3D tab).
+  useEffect(() => {
+    if (compact) return;
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
+      if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  });
+
+  // ---------- saved cameras ----------
+  const cams = d.cameras ?? [];
+  const currentView = (): Omit<SavedCamera, 'id' | 'name'> | null => {
+    const s = st.current;
+    if (!s || s.camera !== s.persp) return null;
+    const p = s.persp.position;
+    const tg = walkRef.current.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const r = (x: number) => Math.round(x);
+    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), hour: viz.hour, landscape: viz.landscape, ...(walkRef.current.on ? { eye: true } : {}) };
+  };
+  const saveCam = () => {
+    const v = currentView();
+    if (!v) { toast('אפשר לשמור מבט בפרספקטיבה בלבד.'); return; }
+    let n = cams.length + 1;
+    while (cams.some((c) => c.name === `מבט ${n}`)) n++;
+    setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), { id: uid(), name: `מבט ${n}`, ...v }] }));
+    toast(`המבט נשמר בשם "מבט ${n}"`);
+  };
+  const goCam = (c: SavedCamera) => {
+    const s = st.current;
+    if (!s) return;
+    const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
+    if (c.hour !== undefined || c.landscape) setViz({ ...(c.hour !== undefined ? { hour: c.hour } : {}), ...(c.landscape ? { landscape: c.landscape as typeof viz.landscape } : {}) });
+    setNight(false);
+    if (c.eye) { startWalk({ pos, target }); if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); } setPreset('cam'); return; }
+    if (walk) stopWalk();
+    // A view without the roof is kept as it was saved (dollhouse).
+    if (/ללא גג/.test(c.name)) { setRoofs(false); setCeilings(false); }
+    setProj('persp');
+    const switched = s.camera !== s.persp;
+    s.camera = s.persp;
+    s.controls.object = s.persp;
+    if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); }
+    moveTo(pos, target, !switched);
+    setPreset('cam');
+  };
+
+  /** The studio's camera path drives the perspective camera and gives the view back as it was. */
+  const driver: PathDriver = {
+    begin() {
+      const s = st.current;
+      if (!s) return;
+      s.tween = null;
+      const p = s.persp;
+      saved.current = { cam: s.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, target: s.controls.target.clone() };
+      s.camera = p;
+      s.eng.setCamera(p);
+      s.eng.plainBackground = null;
+      p.near = 40; p.far = 4e5;
+    },
+    set(pos, target, fov) {
+      const p = st.current?.persp;
+      if (!p) return;
+      p.position.copy(pos);
+      p.up.set(0, 0, 1);
+      p.lookAt(target);
+      p.fov = fov;
+      p.updateMatrixWorld();
+      st.current!.eng.interior = interiorAt(modelRef.current, pos);
+    },
+    end() {
+      const s = st.current, sv = saved.current;
+      if (!s || !sv) return;
+      s.camera = sv.cam;
+      s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
+      s.controls.target.copy(sv.target);
+      if (!walkRef.current.on) s.controls.update(); else s.updateWalk?.();
+      saved.current = null;
+      s.render();
+    },
+  };
+
   const selEl = sel.length === 1 ? findEl(d, sel[0]) : null;
+  const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
 
   return (
-    <div className="stage-col three-stage">
+    <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset, v); }} ariaLabel="סוג הטלה" />
-          <Seg value={preset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
+          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" />
+          <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
+          <button className={`btn sm ${preset === 'doll' ? 'active' : ''}`} aria-pressed={preset === 'doll'} onClick={dollhouse} title="מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם">{Icons.dollhouse} בית בובות</button>
+          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={() => startWalk()}>{Icons.walk} סיור בגובה העיניים</button>
           <select className="input level-pick" value={levelShow} onChange={(e) => setLevelShow(e.target.value as LevelShow)} aria-label="קומות בתצוגה">
             <option value="all">כל הקומות</option>
             <option value="upto">עד הקומה הפעילה</option>
@@ -477,19 +681,20 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           <Check checked={ceilings} onChange={setCeilings}>תקרות</Check>
           <Check checked={furniture} onChange={setFurniture}>ריהוט</Check>
           <Check checked={cut} onChange={setCut}>חתך אופקי (1.20 מ׳)</Check>
-          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={startWalk}>{Icons.walk} סיור בגובה העיניים</button>
+          <Check checked={labels} onChange={setLabels}>שמות חדרים</Check>
           <Check checked={shadows} onChange={setShadows}>צללים</Check>
           <Check checked={night} onChange={setNight}>מצב לילה (תאורה)</Check>
-          <select className="input level-pick" value={quality} onChange={(e) => { setQuality(e.target.value as 'basic' | 'high'); clearGroupCache(); setQKey((k) => k + 1); }} aria-label="איכות תלת־ממד">
-            <option value="high">איכות גבוהה</option>
-            <option value="basic">איכות בסיסית (מהיר)</option>
-          </select>
-          <label className="sun"><span className="small">כיוון שמש</span><input type="range" min={0} max={359} value={sun.az} aria-label="כיוון השמש" onChange={(e) => setSun({ ...sun, az: Number(e.target.value) })} /></label>
-          <label className="sun"><span className="small">גובה שמש</span><input type="range" min={5} max={89} value={sun.alt} aria-label="גובה השמש" onChange={(e) => setSun({ ...sun, alt: Number(e.target.value) })} /></label>
+          <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
+          <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
+          <button className={`btn sm primary ${panel === 'studio' ? 'active' : ''}`} aria-pressed={panel === 'studio'} onClick={() => setPanel(panel === 'studio' ? null : 'studio')}>{Icons.photo} סטודיו להדמיה</button>
         </div>
       )}
       <div className="three-wrap">
         <div className="three-host" ref={host} data-testid="bld-3d" />
+        <div className="room-tags" ref={tagsRef} aria-hidden={!tags.length}>
+          {tags.map((t) => <div key={t.id} className="room-tag"><b>{t.name || 'חדר'}</b><span>{t.area.toFixed(1)} מ״ר</span></div>)}
+        </div>
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור">
@@ -499,11 +704,47 @@ export function Building3D({ project, model, setData, levelId, compact = false }
             <button className="btn icon" aria-label="צעד שמאלה" {...hold('l')}>◀</button>
             <button className="btn icon" aria-label="אחורה" {...hold('b')}>▼</button>
             <button className="btn icon" aria-label="צעד ימינה" {...hold('r')}>▶</button>
+            {fly && <><button className="btn icon" aria-label="למעלה" {...hold('u')}>⤒</button><span /><button className="btn icon" aria-label="למטה" {...hold('d')}>⤓</button></>}
           </div>
         )}
+        {walk && !compact && (
+          <div className="walk-opts" role="group" aria-label="הגדרות הסיור">
+            <Seg value={speed} options={SPEEDS.map((x) => ({ v: x.v, label: x.label }))} onChange={setSpeed} ariaLabel="מהירות הליכה" />
+            <label className="env-row tight"><span>גובה העיניים</span>
+              <input type="range" min={900} max={2000} step={10} value={eyeH} aria-label="גובה העיניים" onChange={(e) => setEyeH(Number(e.target.value))} />
+              <output>{(eyeH / 1000).toFixed(2)} מ׳</output>
+            </label>
+            <Check checked={fly} onChange={(v) => { setFly(v); if (!v) { const w = walkRef.current; w.z = level.elevation + eyeH; w.pos.z = w.z; st.current?.updateWalk?.(); } }}>מצב מעוף</Check>
+          </div>
+        )}
+        {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'cams' && (
+          <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>מצלמות שמורות</strong>
+              <button className="btn ghost icon sm" onClick={() => setPanel(null)} aria-label="סגירת המצלמות">{Icons.close}</button>
+            </div>
+            <button className="btn sm primary" onClick={saveCam}>{Icons.plus} שמירת המבט הנוכחי</button>
+            {!cams.length && <p className="small muted">עדיין אין מבטים שמורים. כוונו את המבט ולחצו "שמירת המבט הנוכחי". מבט שנשמר בסיור ייפתח בגובה העיניים.</p>}
+            <ul className="cam-list">
+              {cams.map((c) => (
+                <li key={c.id}>
+                  <button className="btn sm" onClick={() => goCam(c)} title="מעבר חלק אל המבט">{c.eye ? Icons.walk : Icons.camera}</button>
+                  <input className="input" value={c.name} aria-label="שם המבט" onChange={(e) => setData((dd) => ({ ...dd, cameras: (dd.cameras ?? []).map((x) => (x.id === c.id ? { ...x, name: e.target.value } : x)) }), false)} />
+                  <span className="small muted">{c.hour !== undefined ? fmtHour(c.hour) : ''}</span>
+                  <button className="btn ghost icon sm" aria-label={`מחיקת ${c.name}`} onClick={() => setData((dd) => ({ ...dd, cameras: (dd.cameras ?? []).filter((x) => x.id !== c.id) }))}>{Icons.trash}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!compact && panel === 'studio' && st.current && (
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+        )}
         {!compact && (
-          <div className="three-hint small">
-            {walk ? `סיור ב${level.name}: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים 1.60 מ׳ מעל הרצפה. אין התנגשות בקירות.` : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה'}
+          <div className="three-hint small top">
+            {walk ? `סיור ב${level.name}: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות${fly ? ', R/F למעלה ולמטה' : ''}. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הרצפה. ${fly ? 'במצב מעוף אין התנגשות.' : 'הקירות עוצרים את ההליכה; דלתות ופתחים עד הרצפה פתוחים למעבר.'} Esc ליציאה.` : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה · T: מבט על'}
             {selEl && !walk && <> · נבחר: {EL_LABELS[selEl.type]}</>}
           </div>
         )}
@@ -530,8 +771,8 @@ function surfaceFromHit(m: BuildingModel, w: BuildingData['walls'][number], hit:
 function surfaceMarks(d: BuildingData, m: BuildingModel, refs: SurfRef[]): THREE.Group | null {
   if (!refs.length) return null;
   const g = new THREE.Group();
-  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const edge = new THREE.LineBasicMaterial({ color: 0xe8590c });
+  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false });
+  const edge = new THREE.LineBasicMaterial({ color: 0xe8590c, toneMapped: false });
   for (const r of refs) {
     const w = d.walls.find((x) => x.id === r.wallId);
     const wm = m.levels.flatMap((l) => l.walls).find((x) => x.w.id === r.wallId);

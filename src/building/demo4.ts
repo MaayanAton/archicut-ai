@@ -23,7 +23,7 @@ const floor = (m: string, o: Partial<FloorFinish> = {}): FloorFinish => ({ ...ri
 const ceiling = (m: string, o: Partial<CeilingDesign> = {}): CeilingDesign => ({ finish: richWall(m), drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#7a5233', ...o });
 
 /** The 4.0 builder: designed openings, wall zones, floor zones and finishes of whole rooms. */
-class B4 extends B {
+export class B4 extends B {
   /** An opening of a designed preset centred at p on the nearest wall; doors swing towards `toward`. */
   preset(p: Vec2, presetId: string, o: { toward?: Vec2; hinge?: 'start' | 'end'; level?: string } & Partial<Opening> = {}): Opening {
     const { toward, hinge, level, ...rest } = o;

@@ -3,13 +3,16 @@
 // simple material categories and the list of the wall's surfaces. Shift + click adds surfaces (on any wall) to
 // design them together; by default only the chosen surface changes.
 
+import { useState } from 'react';
 import type { Project } from '../../document/types';
-import { toast } from '../common';
+import { Seg, toast } from '../common';
+import { Icons } from '../icons';
+import { MField } from '../site/fields';
 import { FinishThumb, MaterialPicker, type QuickCat } from '../materials/MaterialPicker';
 import type { FinishLike } from '../../materials/finish';
 import type { BuildingData, Wall } from '../../building/types';
 import type { BuildingModel } from '../../building/model';
-import { applySurfaceFinish, clearSurfaceFinish, findSurface, sameSurf, surfaceLabel, toggleSurf, wallSurfaces, type SurfRef, type WallSurface } from '../../building/surfaces';
+import { applySurfaceFinish, clearSurfaceFinish, findSurface, sameSurf, surfaceLabel, toggleSurf, wallSurfaces, type SurfBand, type SurfRef, type WallSurface } from '../../building/surfaces';
 import { fmtM } from '../../site/units';
 import type { SetB } from './PlanEditor';
 import { useBldUi } from './bldUi';
@@ -55,7 +58,13 @@ export function SurfacePanel({ w, project, model, setData, adv }: { w: Wall; pro
     const next = toggleSurf(ui.surf, r);
     ui.select([...new Set([...next.map((x) => x.wallId), w.id])], next);
   };
-  const apply = (f: FinishLike, record = true) => setData((dd) => applySurfaceFinish(dd, model, refs, f), record);
+  // 6.0: the design can cover only part of the height (a dado, a band, the part above a height).
+  const [hMode, setHMode] = useState<'full' | 'below' | 'above' | 'band'>('full');
+  const [h1, setH1] = useState(1200), [h2, setH2] = useState(2100);
+  const band: SurfBand | null = hMode === 'full' ? null : hMode === 'below' ? { z0: 0, z1: h1 } : hMode === 'above' ? { z0: h1, z1: null } : { z0: Math.min(h1, h2), z1: Math.max(h1, h2) };
+  const apply = (f: FinishLike, record = true) => setData((dd) => applySurfaceFinish(dd, model, refs, f, band), record);
+  const bands = cur ? (cur.w.zones ?? []).filter((z) => z.side === cur.ref.side && !(z.z0 <= 0 && z.z1 === null) && (z.seg ? z.room === cur.ref.room : cur.s.whole && z.s0 === null && z.s1 === null)) : [];
+  const dropBand = (id: string) => setData((dd) => ({ ...dd, walls: dd.walls.map((x) => (x.id === cur?.w.id ? { ...x, zones: (x.zones ?? []).filter((z) => z.id !== id) } : x)) }));
   const applyTo = (targets: SurfRef[], what: string) => {
     if (!cur || !targets.length) return;
     setData((dd) => applySurfaceFinish(dd, model, targets, cur.s.finish));
@@ -76,6 +85,31 @@ export function SurfacePanel({ w, project, model, setData, adv }: { w: Wall; pro
         </div>
       ) : (
         <span className="small muted">בחרי משטח: לחיצה על הקיר בתלת־ממד או בתוכנית (בצד הרצוי של הקיר), או מהרשימה שמתחת.</span>
+      )}
+      {cur && (
+        <div className="field" data-testid="surface-height">
+          <span>גובה העיצוב</span>
+          <Seg value={hMode} onChange={setHMode} ariaLabel="גובה העיצוב" options={[{ v: 'full', label: 'כל הגובה' }, { v: 'below', label: 'עד גובה' }, { v: 'above', label: 'מגובה ומעלה' }, { v: 'band', label: 'רצועה' }]} />
+          {hMode !== 'full' && (
+            <div className="grid2">
+              <MField label={hMode === 'band' ? 'מגובה' : hMode === 'below' ? 'עד גובה' : 'מגובה'} value={h1} min={0} onChange={(v) => setH1(v)} />
+              {hMode === 'band' && <MField label="עד גובה" value={h2} min={0} onChange={(v) => setH2(v)} />}
+            </div>
+          )}
+          {hMode !== 'full' && <span className="small muted">החומר שייבחר יוחל רק בגובה הזה, ורק על המשטח שנבחר. שאר הקיר נשאר כמו שהוא.</span>}
+        </div>
+      )}
+      {bands.length > 0 && (
+        <div className="surf-list" data-testid="surface-bands">
+          <span className="small muted">עיצוב בגובה חלקי במשטח הזה:</span>
+          {bands.map((z) => (
+            <div key={z.id} className="surf-row" data-testid="surface-band">
+              <FinishThumb f={z.finish} size={22} />
+              <span>{z.name ?? `${z.z0}–${z.z1 ?? 'למעלה'}`}</span>
+              <button type="button" className="btn sm ghost icon danger" aria-label={`הסרת ${z.name ?? 'הרצועה'}`} onClick={() => dropBand(z.id)}>{Icons.trash}</button>
+            </div>
+          ))}
+        </div>
       )}
       {cur && (
         <MaterialPicker key={live.map((x) => keyOf(x.ref)).join(',')} label={live.length > 1 ? 'חומר לכל המשטחים שנבחרו' : 'חומר המשטח'} value={cur.s.finish} use="wall" projectId={project.id} adv={adv} open quick={WALL_QUICK}

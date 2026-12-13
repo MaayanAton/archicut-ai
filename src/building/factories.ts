@@ -70,6 +70,9 @@ export function presetOpening(id: string, wallId: string, pr: OpeningPreset, pos
     ...base, color: pr.color ?? base.color, preset: pr.id,
     ...(pr.shape && pr.shape !== 'rect' ? { shape: pr.shape } : {}), ...(pr.variant ? { variant: pr.variant } : {}), ...(pr.rise ? { rise: pr.rise } : {}),
     ...(pr.leaf ? { leaf: pr.leaf } : {}), ...(pr.glass ? { glass: pr.glass } : {}), ...(pr.depth ? { depth: pr.depth } : {}),
+    // 6.0 options (glass type, screen, divisions, leaves, frame width).
+    ...(pr.glassType ? { glassType: pr.glassType } : {}), ...(pr.screen ? { screen: pr.screen } : {}), ...(pr.screenClosed !== undefined ? { screenClosed: pr.screenClosed } : {}),
+    ...(pr.divV ? { divV: pr.divV } : {}), ...(pr.divH ? { divH: pr.divH } : {}), ...(pr.leaves ? { leaves: pr.leaves } : {}), ...(pr.frameW ? { frameW: pr.frameW } : {}), ...(pr.fold ? { fold: true } : {}),
   };
 }
 

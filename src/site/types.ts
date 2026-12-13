@@ -150,4 +150,8 @@ export interface SiteData {
   snap: { points: boolean; lines: boolean };
   /** Direction of north on the plan, degrees from +Y (0 = up), counter-clockwise. */
   north: number;
+  /** 6.0: landscape, time of day and picture settings of the 3D view (optional). */
+  viz?: import('../building/types').VizData;
+  /** 6.0: saved cameras of the 3D view (optional). */
+  cameras?: import('../building/types').SavedCamera[];
 }

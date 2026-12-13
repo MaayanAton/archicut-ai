@@ -83,6 +83,27 @@ export function sinkParts(s: SinkSpec): Part[] {
   return out;
 }
 
+// ---------------------------------------------------------------- wash basins (6.0)
+
+/** Outline of a wash-basin bowl in a top: an oval, or a rounded rectangle (counter-clockwise). */
+export function basinOutline(cx: number, cy: number, rx: number, ry: number, shape: 'oval' | 'rect' = 'oval'): P2[] {
+  return shape === 'oval' ? ellipse(cx, cy, rx, ry, 32) : rrect(cx - rx, cy - ry, cx + rx, cy + ry, Math.min(rx, ry) * 0.35, 5);
+}
+
+/**
+ * 6.0: a ceramic bowl going down from the top surface z: its wall, its bottom and a drain. The top it sits in must
+ * have the outline as a hole (the basin items do it themselves; a basin set into a worktop cuts it out).
+ */
+export function basinParts(outline: P2[], z: number, depth = 150, c: PartColor = 1): Part[] {
+  const t = 8, ins = inset(outline, t);
+  const xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1]);
+  return [
+    { t: 'poly', pts: outline, holes: [ins], z0: z - depth, z1: z, c },
+    { t: 'poly', pts: ins, z0: z - depth - t, z1: z - depth, c },
+    cyl((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 22, z - depth, z - depth + 1.5, 'metal'),
+  ];
+}
+
 // ---------------------------------------------------------------- taps
 
 export type TapStyle = 'modern' | 'arc' | 'pullout' | 'minimal' | 'classic' | 'square' | 'round' | 'basin' | 'bath-wall' | 'bath-floor';

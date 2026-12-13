@@ -208,13 +208,18 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
     }
   };
   /** A triangle of a curved surface (frame coordinates and heights above the eaves). */
-  const tri = (A: [number, number, number], B: [number, number, number], C: [number, number, number], z0 = base) => {
+  /** A triangle of the roof surface with its thickness; th gives the vertical thickness at each corner (6.0: then
+   *  neighbouring triangles share the top corners exactly, and a curved roof is shaded smoothly). */
+  const tri = (A: [number, number, number], B: [number, number, number], C: [number, number, number], z0 = base, th?: [number, number, number]) => {
     const pl = plane3(A, B, C);
     const tv = t * Math.sqrt(1 + Math.min(16, pl.ka * pl.ka + pl.kb * pl.kb));
     const lin = linOf(f, pl, z0);
-    prims.push({ poly: [W(A[0], A[1]), W(B[0], B[1]), W(C[0], C[1])], z0: lin, z1: { ...lin, c: lin.c + tv }, part: 'roof' });
-    top = Math.max(top, z0 + Math.max(A[2], B[2], C[2]) + tv);
+    const z1 = th ? linOf(f, plane3([A[0], A[1], A[2] + th[0]], [B[0], B[1], B[2] + th[1]], [C[0], C[1], C[2] + th[2]]), z0) : { ...lin, c: lin.c + tv };
+    prims.push({ poly: [W(A[0], A[1]), W(B[0], B[1]), W(C[0], C[1])], z0: lin, z1, part: 'roof' });
+    top = Math.max(top, z0 + Math.max(A[2] + (th?.[0] ?? tv), B[2] + (th?.[1] ?? tv), C[2] + (th?.[2] ?? tv)));
   };
+  /** Vertical thickness of a layer t on a surface of slope s (rise over run), as the flat parts use. */
+  const tvOf = (s: number) => t * Math.sqrt(1 + Math.min(16, s * s));
   /** Height of the roof above the eaves at a point on the wall line (for gable walls). */
   let zWall: ((pa: number, pb: number) => number) | null = null;
   let creases: number[] = [];
@@ -289,10 +294,12 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
         const ph = (k / K) * (Math.PI / 2), q = (i * 2 * Math.PI) / n;
         return [um + A * Math.cos(ph) * Math.cos(q), vm + B * Math.cos(ph) * Math.sin(q), H * Math.sin(ph)];
       };
+      // slope of the dome surface at ring k (the same all round): |dz/dr| = (H / R) · cot(φ)
+      const thk = (k: number) => { const ph = (k / K) * (Math.PI / 2); return tvOf(k >= K ? 0 : (H / Math.min(A, B)) / Math.tan(Math.max(1e-3, ph))); };
       for (let k = 0; k < K; k++) for (let i = 0; i < n; i++) {
         const a = pt(k, i), b = pt(k, i + 1), c = pt(k + 1, i + 1), dd = pt(k + 1, i);
-        tri(a, b, c, zb);
-        if (k < K - 1) tri(a, c, dd, zb);
+        tri(a, b, c, zb, [thk(k), thk(k), thk(k + 1)]);
+        if (k < K - 1) tri(a, c, dd, zb, [thk(k), thk(k + 1), thk(k + 1)]);
       }
       for (let i = 0; i < 4; i++) { const q = pt(0, (i * n) / 4); lines.push([W(um, vm), W(q[0], q[1])]); }
       break;
@@ -306,13 +313,16 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
       const zArc = (pb: number) => { const x = Math.min(Math.abs(pb - vm), Rr); return Math.sqrt(Rr * Rr - x * x) - (Rr - H); };
       const N = 18;
       const bs = Array.from({ length: N + 1 }, (_, i) => V0 + ((V1 - V0) * i) / N);
+      // 6.0: the thickness at each strip edge follows the arc's slope there, so neighbouring strips share their top
+      // edges and the vault is shaded smoothly (it used to show its strips).
+      const thAt = (pb: number) => { const x = Math.min(Math.abs(pb - vm), Rr * 0.999); return tvOf(x / Math.sqrt(Rr * Rr - x * x)); };
       for (let i = 0; i < N; i++) {
         const ba = bs[i], bb = bs[i + 1], za = zArc(ba), zb2 = zArc(bb);
         const pl: Plane = { c: za - ((zb2 - za) / (bb - ba)) * ba, ka: 0, kb: (zb2 - za) / (bb - ba) };
-        const tv = t * Math.sqrt(1 + Math.min(16, pl.kb * pl.kb));
-        const lin = linOf(f, pl, base);
-        prims.push({ poly: [W(U0, ba), W(U1, ba), W(U1, bb), W(U0, bb)], z0: lin, z1: { ...lin, c: lin.c + tv }, part: 'roof' });
-        top = Math.max(top, base + Math.max(za, zb2) + tv);
+        const ta = za + thAt(ba), tb = zb2 + thAt(bb);
+        const plT: Plane = { c: ta - ((tb - ta) / (bb - ba)) * ba, ka: 0, kb: (tb - ta) / (bb - ba) };
+        prims.push({ poly: [W(U0, ba), W(U1, ba), W(U1, bb), W(U0, bb)], z0: linOf(f, pl, base), z1: linOf(f, plT, base), part: 'roof' });
+        top = Math.max(top, base + Math.max(ta, tb));
       }
       lines.push([W(U0, vm), W(U1, vm)]);
       zWall = (_pa, pb) => zArc(pb);

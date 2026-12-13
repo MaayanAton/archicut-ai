@@ -4,10 +4,11 @@
 
 import type { MaterialId, SiteElement, SiteGeom, SiteLayer } from './types';
 import { LIBRARY4 } from './library4';
+import { URBAN_LIBRARY } from './urbanLib';
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
 
-export type CategoryId = 'site' | 'surface' | 'plants' | 'furniture' | 'built' | 'play' | 'leisure' | 'annot';
+export type CategoryId = 'site' | 'surface' | 'plants' | 'furniture' | 'built' | 'play' | 'leisure' | 'urban' | 'annot';
 
 export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'site', label: 'מגרש ואזורים' },
@@ -17,6 +18,7 @@ export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'play', label: 'משחק וספורט' },
   { id: 'leisure', label: 'מים, הצללה ופנאי' },
   { id: 'built', label: 'מבנים, גדרות ושערים' },
+  { id: 'urban', label: 'תכנון עירוני: רחובות, ייעודים ובינוי (6.0)' },
   { id: 'annot', label: 'מידות וטקסט' },
 ];
 
@@ -164,6 +166,8 @@ export const LIBRARY: LibItem[] = [
   { kind: 'text', label: 'טקסט', category: 'annot', geom: 'point', layer: 'annot', material: 'none', footprint: 'rect', params: { size: 3.5 }, fields: [{ key: 'size', label: 'גובה אותיות בדף (מ״מ)', unit: 'n', min: 1, max: 40 }], desc: 'כיתוב בתוכנית.', solid: false },
   // ----- 4.0 -----
   ...LIBRARY4,
+  // ----- 6.0 -----
+  ...URBAN_LIBRARY,
 ];
 
 const BY_KIND = new Map(LIBRARY.map((l) => [l.kind, l]));

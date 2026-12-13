@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Icons } from './icons';
+import { getTheme, setTheme, type Theme } from './theme6';
 
 /** Parses user input. Accepts comma as decimal separator. Empty -> null. */
 export function parseNum(s: string): number | null | 'invalid' {
@@ -155,3 +156,15 @@ export function UiLayer() {
 
 export const fmtDate = (ms: number) =>
   new Date(ms).toLocaleDateString('he-IL', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** 6.0: switch between the light and the dark look of the app (drawings stay on white paper). */
+export function ThemeButton() {
+  const [t, setT] = useState<Theme>(getTheme);
+  const next: Theme = t === 'dark' ? 'light' : 'dark';
+  const label = next === 'dark' ? 'מעבר למצב כהה' : 'מעבר למצב בהיר';
+  return (
+    <button className="btn ghost icon" aria-label={label} title={label} aria-pressed={t === 'dark'} data-testid="theme-toggle" onClick={() => { setTheme(next); setT(next); }}>
+      {t === 'dark' ? Icons.sun : Icons.moon}
+    </button>
+  );
+}

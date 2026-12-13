@@ -8,6 +8,8 @@
 const HEBREW = /[֐-׿יִ-ﭏ]/;
 // Strong or number-like left-to-right characters: Latin, digits, Greek (π), superscript digits.
 const LTR = /[A-Za-z0-9À-ɏͰ-Ͽ²³¹⁰-⁹₀-₉]/;
+const ET = /[%‰°$₪€#]/;
+const DIGIT = /[0-9]/;
 const MIRROR: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<' };
 
 export const hasHebrew = (s: string) => HEBREW.test(s);
@@ -16,6 +18,14 @@ export const hasHebrew = (s: string) => HEBREW.test(s);
 export function toVisual(s: string): string {
   const chars = [...s];
   const types = chars.map((c) => (HEBREW.test(c) ? 'R' : LTR.test(c) ? 'L' : 'N'));
+  // A percent, degree or currency sign next to a number stays with the number ("100%", "45°", "₪20").
+  for (let i = 0; i < chars.length; i++) {
+    if (!ET.test(chars[i])) continue;
+    let j = i;
+    while (j < chars.length && ET.test(chars[j])) j++;
+    if ((i > 0 && DIGIT.test(chars[i - 1])) || (j < chars.length && DIGIT.test(chars[j]))) for (let k = i; k < j; k++) types[k] = 'L';
+    i = j - 1;
+  }
   // Neutral characters take the direction of their neighbours when both sides agree, otherwise the paragraph's (R).
   for (let i = 0; i < types.length; i++) {
     if (types[i] !== 'N') continue;

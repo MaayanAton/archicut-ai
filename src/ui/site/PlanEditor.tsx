@@ -363,6 +363,13 @@ export function PlanEditor({ project, model, contours, mode, setData }: Props) {
       const a = T(drag.start), b = T(drag.cur);
       out.push(<rect key="mq" x={Math.min(a.x, b.x)} y={Math.min(a.y, b.y)} width={Math.abs(a.x - b.x)} height={Math.abs(a.y - b.y)} fill="rgba(232,89,12,0.07)" stroke={SELECT_COLOR} strokeDasharray="5 3" />);
     }
+    if (ui.scatterPreview) {
+      // 6.0: where the scatter would put the plants (dashed circles of their crown size).
+      ui.scatterPreview.forEach((c, i) => {
+        const q = T(c.p), e = T(v2(c.p.x + c.r, c.p.y));
+        out.push(<circle key={`sc${i}`} cx={q.x} cy={q.y} r={Math.max(2, Math.hypot(e.x - q.x, e.y - q.y))} fill="rgba(58,140,60,0.18)" stroke="#2f7a32" strokeWidth={1.2} strokeDasharray="3 2" />);
+      });
+    }
     if (ui.measure) {
       const m = ui.measure;
       const a = T(m.a), b = T(m.b);

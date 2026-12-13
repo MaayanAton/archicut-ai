@@ -24,6 +24,7 @@ import { TablesTab } from './TablesTab';
 import { Building3D } from './Building3D';
 import { SectionsTab } from './SectionsTab';
 import { SheetsTab } from './SheetsTab';
+import { SmartDesignPanel } from './Design6';
 import { useBldUi, type BTab, type BTool } from './bldUi';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -184,6 +185,7 @@ export function BuildingView({ project }: { project: BProject }) {
               <RenovationPanel project={project} setData={setData} />
               <BackgroundPanel project={project} setData={setData} />
               <HouseWallsPanel project={project} model={model} levelId={levelId} setData={setData} adv={ui.advanced} />
+              <SmartDesignPanel project={project} model={model} setData={setData} levelId={levelId} />
               <div className="panel-section">
                 <h3>{Icons.house} תבניות לימודיות (4.0)</h3>
                 <button className="btn sm" onClick={() => setSafe(true)}>ממ״ד לימודי (להמחשה בלבד)</button>
@@ -202,6 +204,7 @@ export function BuildingView({ project }: { project: BProject }) {
             <>
               <div className="notice info">{Icons.info}<span>המודל נבנה אוטומטית מהתוכנית. לחיצה על רצפה פותחת את הריצוף של החדר; לחיצה על קיר פותחת את עיצוב הצד של הקיר שלחצת עליו; לחיצה נוספת באותה נקודה בוחרת את מה שמתחת. גרירת רהיט נבחר מזיזה אותו גם בתוכנית.</span></div>
               <FloorsPanel project={project} model={model} levelId={levelId} />
+              <SmartDesignPanel project={project} model={model} setData={setData} levelId={levelId} />
             </>
           )}
           <LevelsPanel project={project} setData={setData} />
