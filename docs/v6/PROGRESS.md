@@ -182,6 +182,19 @@ Decisions:
   prints and PDFs stay on white paper. See `design-system.md`.
 - e2e t_v6_theme 16 (contrast measured: text 15.3:1, hints 5.5:1, accent 7.2:1).
 
+## Phase 6d (release checks and docs) — commits 2bebbea, 2a07888 and the docs commit
+
+- Version label "גרסה 6.0" on the home screen (package.json 6.0.0).
+- Performance mode: no multisampling, and the colour grade pass runs only when a grade is set (software orbit
+  11.3 → 13.7 fps).
+- Seaside demo: the kitchen camera now looks into the kitchen (it faced a side wall).
+- Full browser regression: 514 checks in 24 suites, all pass; unit 270; ruler 99.991 mm.
+- Upgrade / rollback 5.0 ↔ 6.0 in one browser profile: 70/70 (16 projects made by 5.0 stay byte-for-byte equal;
+  6.0 fields survive a save by 5.0). Script and result: `verification-6.0/` in the project files.
+- Offline single file: 0 external requests. Metrics: see `TECHNICAL.md`.
+- 5.0 backups checked (branches, bundle, site archive) and untouched.
+- Docs: `docs/guide-he.md` (1.0–6.0), `docs/chatgpt-tutor-he.md`, `CHANGELOG.md`, `docs/v6/TECHNICAL.md`, README.
+
 ## Next
 
-Full regression; upgrade / rollback 5.0 ↔ 6.0; offline file; metrics; guide and docs; PR (not merged).
+PR to main, not merged. Merge and publish only on the user's explicit approval.
