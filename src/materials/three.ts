@@ -12,6 +12,12 @@ import { normalMapOf, reliefOf, thinGlass } from '../render6/pbr';
  */
 export const v6 = { on: false, normalMaps: true, texPx: 512, sceneEnv: false };
 export function setV6(o: Partial<typeof v6>) { Object.assign(v6, o); }
+/** 6.1: runs `fn` with the materials of the final render (relief, fine textures), whatever the working quality is. */
+export function inFinalMaterials<T>(fn: () => T): T {
+  const keep = { ...v6 };
+  setV6({ on: true, normalMaps: true, texPx: 1024, sceneEnv: true });
+  try { return fn(); } finally { setV6(keep); }
+}
 
 const texCache = new Map<string, THREE.Texture>();
 const matCache = new Map<string, THREE.Material>();

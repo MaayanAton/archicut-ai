@@ -4,6 +4,7 @@ import { useStore } from '../document/store';
 import { PROJECT_TYPE_LABELS, type Project, type ProjectType } from '../document/types';
 import { exportProjectsToFile, ImportError, parseProjectFile } from '../storage/storage';
 import { APP_VERSION } from '../version';
+import { CreditsDialog } from '../credits/Credits';
 import { confirmDialog, Dialog, fmtDate, NumberField, ThemeButton, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
@@ -49,6 +50,7 @@ export function Home() {
   const [newOpen, setNewOpen] = useState(false);
   const [openOpen, setOpenOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
+  const [credits, setCredits] = useState(false);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -162,10 +164,11 @@ export function Home() {
           ) : (
             <ProjectGrid projects={projects} onRename={setRenaming} onRemove={remove} />
           )}
-          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה</p>
+          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה · <button className="linkish" onClick={() => setCredits(true)}>קרדיטים ורישיונות</button></p>
         </div>
       </main>
 
+      {credits && <CreditsDialog onClose={() => setCredits(false)} />}
       {newOpen && (
         <Dialog title="שרטוט חדש" onClose={() => setNewOpen(false)}>
           <div className="choice-list">

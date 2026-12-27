@@ -36,10 +36,13 @@ import type { QualityMode } from './quality';
 import type { LandscapeId } from './landscape';
 import { setTextureQuality } from '../materials/three';
 import { envOf, vizFrom } from '../ui/view3d/viz';
-import { TraceCore } from '../tracer/core';
 import { extractScene, sceneBytes } from '../tracer/extract';
-import { traceCamera, traceInput } from '../tracer/input';
-import { Film, develop, meter, prepare } from '../tracer/film';
+import { renderSource, traceInput } from '../tracer/input';
+import { develop, prepare, type Develop } from '../tracer/picture';
+import { FINAL, type FinalLevel } from '../ui/view3d/proStore';
+import { RenderJob, type Thread } from '../tracer/job';
+import { loadWeights } from '../tracer/denoise';
+import TraceWorker from '../tracer/worker?worker&inline';
 
 export interface Shot {
   pos?: [number, number, number]; target?: [number, number, number]; fov?: number; w?: number; h?: number;
@@ -154,39 +157,45 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
   return c.toDataURL('image/jpeg', 0.95);
 }
 
-/** The last scene shown by building() or site(), rendered by the light simulation (one thread; for looking at results). */
-async function trace(o: { w?: number; h?: number; spp?: number; depth?: number; exposure?: number; balance?: number; glow?: number; clamp?: number; lens?: number; focus?: number; aov?: string; envW?: number; cache?: number; train?: number } = {}) {
-  const e = eng!, W = o.w ?? 480, H = o.h ?? 320, spp = o.spp ?? 16, t0 = performance.now();
-  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes: holes, envWidth: o.envW ?? 1024 }), { texMax: 1024, texBudget: 96e6 });
-  const t1 = performance.now(), core = await TraceCore.create(scene), t2 = performance.now();
-  core.camera(traceCamera(e.camera as THREE.PerspectiveCamera, W, H, o.lens ?? 0, o.focus ?? 5000));
-  core.options(o.clamp ?? 20, o.depth ?? 6, 1);
-  if (o.cache !== 0) { core.cache(o.cache ?? 160); core.train(0, o.train ?? 60000); }
-  const t2b = performance.now();
-  const film = new Film(W, H), T = 64, r0 = core.rays;
-  for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) { const w = Math.min(T, W - x), h = Math.min(T, H - y); film.add(x, y, w, h, spp, core.tile(x, y, w, h, 0, spp), false); }
-  const t3 = performance.now();
-  // The plate comes with its rows from the bottom.
-  const bg = e.farPart(W, H, 0, 0, W, H, 2), plate = new Float32Array(bg.length);
-  for (let y = 0; y < H; y++) plate.set(bg.subarray((H - 1 - y) * W * 3, (H - y) * W * 3), y * W * 3);
-  film.plate = plate;
-  const rgb = film.compose(film.mean());
-  const ex = o.exposure ?? meter(rgb, W, H), env = e.env;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
+/** The last scene shown by building() or site(), rendered by the light simulation (for looking at results). */
+async function trace(o: { w?: number; h?: number; spp?: number; settle?: number; depth?: number; exposure?: number; balance?: number; glow?: number; lens?: number; focus?: number; envW?: number; threads?: number; clean?: boolean; pano?: boolean; tex?: number; white?: number; level?: FinalLevel; band?: number; name?: string } = {}) {
+  const lv = o.level ? FINAL[o.level] : null;
+  const e = eng!, W = o.w ?? 480, H = o.h ?? 320, t0 = performance.now(), cam = e.camera as THREE.PerspectiveCamera;
+  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes, envWidth: o.envW ?? 1024 }), { texMax: o.tex ?? 1024, texBudget: 96e6 });
+  const t1 = performance.now(), log: string[] = [];
+  const job = new RenderJob({
+    ...renderSource(e, cam, scene, { w: W, h: H, lens: o.lens ?? 0, focus: o.focus ?? 5000, pano: o.pano }),
+    samples: o.spp ?? lv?.samples ?? 16, settle: o.settle ?? lv?.settle ?? 0, depth: o.depth ?? lv?.depth ?? 6, threads: o.threads ?? 3, band: o.band, spawn: () => new TraceWorker() as unknown as Thread, weights: o.clean === false ? null : loadWeights(),
+  });
+  let ph = '';
+  job.onChange = () => { if (job.phase !== ph) { ph = job.phase; log.push(`${ph} ${Math.round(performance.now() - t1)}${ph === 'render' ? ` left ${Math.round(job.left)}` : ''}`); } };
+  await job.run();
+  const ex = o.exposure ?? job.exposure, env = e.env, d = { exposure: ex, balance: o.balance ?? 0.5, white: o.white ?? 0.4, glow: o.glow ?? 0.4, grade: { brightness: env.brightness, contrast: env.contrast, saturation: env.saturation, warmth: env.warmth, vignette: o.pano ? 0 : env.vignette } };
+  const t2 = performance.now(), c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d')!, img = g.createImageData(W, H);
-  if (o.aov) {
-    for (let i = 0; i < W * H; i++) for (let q = 0; q < 3; q++) img.data[i * 4 + q] = o.aov === 'albedo' ? 255 * Math.sqrt(film.alb[i * 3 + q] / 65535) : o.aov === 'back' ? 255 * (film.back[i * 3 + q] / 65535) : 127 + 127 * (film.nrm[i * 3 + q] / 32767);
-    for (let i = 0; i < W * H; i++) img.data[i * 4 + 3] = 255;
-  } else develop(rgb, W, H, 0, H, { exposure: ex, balance: o.balance ?? 0.5, glow: o.glow ?? 0.5, grade: { brightness: env.brightness, contrast: env.contrast, saturation: env.saturation, warmth: env.warmth, vignette: env.vignette } }, prepare(rgb, W, H, ex), img.data);
+  develop(job.pic, 0, 0, W, H, d, prepare(job.pic, ex, job.cast), img.data);
   g.putImageData(img, 0, 0);
-  const rays = core.rays - r0;
-  return { img: c.toDataURL('image/png').replace('image/png', 'image/png'), info: { extract: Math.round(t1 - t0), build: Math.round(t2 - t1), train: Math.round(t2b - t2), render: Math.round(t3 - t2b), mrays: +(rays / (t3 - t2b) / 1000).toFixed(2), raysPerPath: +(rays / (W * H * spp)).toFixed(1), exposure: +ex.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), usedMB: +(core.stats.bytes / 1e6).toFixed(1), ...core.stats, inst: scene.inst.byteLength / 128, mats: scene.mats.byteLength / 160, tex: scene.texInfo.length / 4, texMB: +(scene.texPx.length / 1e6).toFixed(1), lamps: scene.lamps.byteLength / 64, portals: scene.portals.byteLength / 64 } };
+  if (o.name) pics.set(o.name, { job, d });
+  return { img: c.toDataURL('image/png'), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: +job.cast.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
+}
+
+const pics = new Map<string, { job: RenderJob; d: Develop }>();
+/** How far a kept picture is from another one, in grey levels of the screen (both developed like the second one). */
+function apart(a: string, ref: string) {
+  const B = pics.get(ref)!, A = pics.get(a)!, w = B.job.spec.w, h = B.job.spec.h, aids = prepare(B.job.pic, B.job.exposure, B.job.cast);
+  const x = new Uint8ClampedArray(w * h * 4), y = new Uint8ClampedArray(w * h * 4);
+  develop(A.job.pic, 0, 0, w, h, B.d, aids, x, false); develop(B.job.pic, 0, 0, w, h, B.d, aids, y, false);
+  const e: number[] = [];
+  let s = 0;
+  for (let i = 0; i < x.length; i += 4) { const q = Math.abs(x[i] - y[i]) * 0.3 + Math.abs(x[i + 1] - y[i + 1]) * 0.6 + Math.abs(x[i + 2] - y[i + 2]) * 0.1; e.push(q); s += q * q; }
+  e.sort((p, q) => p - q);
+  return { rms: +Math.sqrt(s / e.length).toFixed(2), p95: +e[Math.floor(e.length * 0.95)].toFixed(1), p99: +e[Math.floor(e.length * 0.99)].toFixed(1) };
 }
 
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = {
-  THREE, building, site, draw, trace, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, draw, trace, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel },
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
 };

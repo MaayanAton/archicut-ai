@@ -10,7 +10,7 @@ import type { BuildingData, FloorFinish } from './types';
 import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
-import { finishMaterial, finishRepeat, setV6 } from '../materials/three';
+import { finishMaterial, finishRepeat, inFinalMaterials, setV6 } from '../materials/three';
 import { normalMapOf, plasterNormal, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
@@ -21,7 +21,16 @@ import { waterMaterial } from '../render6/water';
  * 6.0: the realistic look (physically based materials, smooth curved surfaces, relief maps, thin glass). Off, the
  * 5.0 look is kept exactly (used by the "performance" quality and by older views). Geometry is the same either way.
  */
-export const bV6 = { on: false };
+export const bV6 = { on: false, fresh: false };
+/**
+ * 6.1: runs `fn` in the look of the final render (relief, fine textures), whatever the working quality of the view is.
+ * Objects made in it are new ones and are not kept: they are only read by the professional render.
+ */
+export function inFinalLook<T>(fn: () => T): T {
+  const on = bV6.on;
+  bV6.on = true; bV6.fresh = true;
+  try { return inFinalMaterials(fn); } finally { bV6.on = on; bV6.fresh = false; }
+}
 export function setBuildingLook(on: boolean) {
   if (bV6.on === on) return;
   bV6.on = on;
@@ -56,7 +65,7 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
 
 const matCache = new Map<string, THREE.Material>();
 export function bMaterial(color: string, role: string, gt?: string, smooth = false): THREE.Material {
-  const key = `${color}|${role}|${gt ?? ''}${smooth && !bV6.on ? '|s' : ''}`;
+  const key = `${bV6.on ? 6 : 5}|${color}|${role}|${gt ?? ''}${smooth && !bV6.on ? '|s' : ''}`;
   let m = matCache.get(key);
   if (!m && bV6.on) { m = v6Material(color, role, gt); matCache.set(key, m); }
   if (!m) {
@@ -119,7 +128,7 @@ const floorMatCache = new Map<string, THREE.Material>();
 function floorMaterial(f: FloorFinish): THREE.Material {
   const tex = patternTexture(f);
   if (!tex) return bMaterial(f.color, 'finish');
-  const key = `${f.material}|${f.color}|${f.tileW}|${f.tileH}`;
+  const key = `${bV6.on ? 6 : 5}|${f.material}|${f.color}|${f.tileW}|${f.tileH}`;
   let m = floorMatCache.get(key);
   if (!m && bV6.on) {
     const pm = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.55, metalness: 0, clearcoat: 0.15 });
@@ -312,7 +321,7 @@ const groupCache = new Map<string, THREE.Group>();
 export function clearGroupCache() { for (const g of groupCache.values()) g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); groupCache.clear(); }
 export function solidGroup(s: BSolid): THREE.Group {
   const key = `${s.id}|${s.key ?? JSON.stringify(s.prims)}`;
-  const hit = groupCache.get(key);
+  const hit = bV6.fresh ? undefined : groupCache.get(key);
   if (hit) return hit;
   const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean }>();
   const out: Buckets = {
@@ -378,6 +387,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     if (clear) mesh.renderOrder = 2;
     group.add(mesh);
   }
+  if (bV6.fresh) return group;
   if (groupCache.size > 4000) { for (const [k, g] of groupCache) { groupCache.delete(k); g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); if (groupCache.size < 2500) break; } }
   groupCache.set(key, group);
   return group;

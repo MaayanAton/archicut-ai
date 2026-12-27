@@ -32,10 +32,12 @@ export const lacquerMat = (color: string, rough = 0.32) => phys(`lac|${color}|${
 export const matteMat = (color: string, rough = 0.75) => phys(`mat|${color}|${rough}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0 }));
 export const metalMat = (color: string, rough = 0.28) => phys(`met|${color}|${rough}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0.92 }));
 export const ceramicMat = (color = '#f7f7f5') => phys(`cer|${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.12, metalness: 0, clearcoat: 0.9, clearcoatRoughness: 0.05 }));
-export const leafMat = (color = '#4f7d3a') => phys(`leaf|${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, sheen: 0.3, sheenColor: new THREE.Color('#d8f0b0'), sheenRoughness: 0.5 }));
+/** Marks a thin material that lets part of the light through (used by the professional render of 6.1). */
+const thin = <T extends THREE.Material>(m: T, kind: 'leaf' | 'shade'): T => { m.userData[kind] = true; return m; };
+export const leafMat = (color = '#4f7d3a') => phys(`leaf|${color}`, () => thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, sheen: 0.3, sheenColor: new THREE.Color('#d8f0b0'), sheenRoughness: 0.5 }), 'leaf'));
 export const soilMat = () => matteMat('#4a3828', 1);
 export const glowMat = (color: string, power = 1) => phys(`glow|${color}|${power}`, () => new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 2.2 * power, roughness: 0.4, transmission: 0 }));
-export const shadeMat = (color: string, lit: boolean) => phys(`shade|${color}|${lit}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color('#ffffff'), emissive: new THREE.Color(lit ? '#ffcf8a' : '#000000'), emissiveIntensity: lit ? 0.55 : 0, side: THREE.DoubleSide }));
+export const shadeMat = (color: string, lit: boolean) => phys(`shade|${color}|${lit}`, () => thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color('#ffffff'), emissive: new THREE.Color(lit ? '#ffcf8a' : '#000000'), emissiveIntensity: lit ? 0.55 : 0, side: THREE.DoubleSide }), 'shade'));
 export const screenMat = () => phys('screen', () => new THREE.MeshPhysicalMaterial({ color: '#0b0d10', roughness: 0.08, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.02 }));
 export const mirrorMat = () => phys('mirror', () => new THREE.MeshPhysicalMaterial({ color: '#dfe5e8', roughness: 0.02, metalness: 1 }));
 export const waterMat = () => phys('water', () => new THREE.MeshPhysicalMaterial({ color: '#7fb6d9', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, depthWrite: false }));

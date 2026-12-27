@@ -1,6 +1,8 @@
-// 6.0: the render studio ("סטודיו להדמיה"): a final image of the current view, made from the project itself by the
-// same engine as the 3D view. Sizes up to 4K (rendered in tiles), PNG or JPEG, a fast image or a professional one
-// (many frames averaged: smooth edges and soft sun shadows), depth of field, and a 360° panorama.
+// 6.0: the render studio ("סטודיו להדמיה"): a final image of the current view, made from the project itself. Two ways:
+//   - quick: the engine of the 3D view itself, up to 4K (rendered in tiles), one frame or many frames averaged;
+//   - 6.1, professional: a real light simulation (see src/tracer), at a quality of its own that does not depend on the
+//     quality of the working view, up to 4K or A4 / A3 for print.
+// Also depth of field, a 360° panorama and a video along the saved cameras.
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -10,10 +12,17 @@ import { fmtHour } from '../../render6/sun';
 import { Check, Seg } from '../common';
 import { Icons } from '../icons';
 import type { VizState } from './viz';
+import { FINAL, FINAL_ORDER, expected, fmtSpan, startPro, type FinalLevel, type ProRequest } from './proStore';
 
 const SIZES = [{ v: 1920, label: 'Full HD' }, { v: 2560, label: '2K' }, { v: 3840, label: '4K' }];
+/** 6.1: sheets of paper at 300 dots per inch (long side, short side, px). */
+const PAPER: Record<string, { label: string; long: number; short: number }> = { a4: { label: 'דף A4', long: 3508, short: 2480 }, a3: { label: 'דף A3', long: 4961, short: 3508 } };
+const PRO_SIZES = [{ v: '1280', label: 'HD (1280)' }, { v: '1920', label: 'Full HD (1920)' }, { v: '2560', label: '2K (2560)' }, { v: '3840', label: '4K (3840)' }, { v: 'a4', label: 'A4 להדפסה, 300 DPI' }, { v: 'a3', label: 'A3 להדפסה, 300 DPI' }];
 const ASPECTS = [{ v: '16:9', label: '16:9' }, { v: '3:2', label: '3:2' }, { v: '4:3', label: '4:3' }, { v: '1:1', label: 'ריבוע' }, { v: '4:5', label: '4:5' }, { v: '9:16', label: 'סטורי' }];
-const SAMPLES = [{ v: 0, label: 'מהיר' }, { v: 24, label: 'איכותי (24)' }, { v: 64, label: 'מקצועי (64)' }];
+const SAMPLES = [{ v: 0, label: 'מיידי' }, { v: 24, label: '24 תמונות' }, { v: 64, label: '64 תמונות' }];
+
+/** 6.1: width of a 360° picture by quality. */
+const PANO: Record<FinalLevel, number> = { low: 2048, medium: 4096, high: 4096, ultra: 6144 };
 
 const ratio = (a: string) => { const [x, y] = a.split(':').map(Number); return x / y; };
 
@@ -34,7 +43,11 @@ function videoType(): { mime: string; ext: string } | null {
   return null;
 }
 
-export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], driver, onToSheet }: { eng: VizEngine; name: string; viz: VizState; setViz: (p: Partial<VizState>) => void; onClose: () => void; redraw: () => void; cams?: SavedCamera[]; driver?: PathDriver; onToSheet?: (url: string) => Promise<void> }) {
+export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], driver, onToSheet, scene }: { eng: VizEngine; name: string; viz: VizState; setViz: (p: Partial<VizState>) => void; onClose: () => void; redraw: () => void; cams?: SavedCamera[]; driver?: PathDriver; onToSheet?: (url: string) => Promise<void>; scene: ProRequest['scene'] }) {
+  const [way, setWay] = useState<'pro' | 'fast'>('pro');
+  const [proSize, setProSize] = useState('1920');
+  const [upright, setUpright] = useState(false);
+  const [level, setLevel] = useState<FinalLevel>('medium');
   const [size, setSize] = useState(1920);
   const [aspect, setAspect] = useState('16:9');
   const [fmt, setFmt] = useState<'png' | 'jpeg'>('png');
@@ -48,7 +61,8 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
   const [vSize, setVSize] = useState(1280);
   const [hours, setHours] = useState(true);
   const stop = useRef(false);
-  const A = ratio(aspect);
+  const paper = way === 'pro' ? PAPER[proSize] : undefined;
+  const A = paper ? (upright ? paper.short / paper.long : paper.long / paper.short) : ratio(aspect);
 
   // Depth of field shows live in the view while the studio is open.
   useEffect(() => { eng.setDof(focus * 1000, dof ? blur : 0); redraw(); }, [eng, dof, focus, blur]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -74,7 +88,22 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     try { return await fn(); } finally { [oc.left, oc.right, oc.top, oc.bottom] = keep; oc.updateProjectionMatrix(); }
   };
 
-  const fileName = (kind: string, ext: string) => `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'ArchiCut'} - ${kind} ${fmtHour(viz.hour).replace(':', '-')}.${ext}`;
+  const fileBase = (kind: string) => `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'ArchiCut'} - ${kind} ${fmtHour(viz.hour).replace(':', '-')}`;
+  const fileName = (kind: string, ext: string) => `${fileBase(kind)}.${ext}`;
+
+  /** 6.1: the professional render of the framed view (or of everything around the camera). */
+  const pro = async (around: boolean) => {
+    const at = around ? { w: PANO[level], h: PANO[level] / 2 } : proOut;
+    let camera = eng.camera.clone() as ProRequest['camera'];
+    await withFrame(async () => { camera = eng.camera.clone() as ProRequest['camera']; });
+    if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) (camera as THREE.PerspectiveCamera).aspect = A;
+    await startPro({
+      eng, camera, scene, ...at, pano: around, level, dpi: !around && paper ? 300 : null, file: fileBase(around ? 'פנורמה 360' : 'רינדור'),
+      lens: dof && !around ? blur * 45 : 0, focus: focus * 1000,
+      adjust: { exposure: viz.exposure, balance: 0.5, white: 0.4, glow: 0.4, contrast: viz.contrast, saturation: viz.saturation, warmth: viz.warmth, vignette: around ? 0 : viz.vignette },
+      toSheet: around ? undefined : onToSheet,
+    });
+  };
 
   const finish = async (c: HTMLCanvasElement, kind: 'still' | 'pano', t0: number, n: number) => {
     const type = fmt === 'png' ? 'image/png' : 'image/jpeg';
@@ -200,6 +229,8 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
   };
 
   const { w, h } = outSize(size, A);
+  const proOut = paper ? { w: upright ? paper.short : paper.long, h: upright ? paper.long : paper.short } : outSize(Number(proSize) || 1920, A);
+  const time = expected(proOut.w * proOut.h, level);
   const canVideo = !!videoType() && !!driver;
   return (
     <>
@@ -209,12 +240,22 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
           <strong>סטודיו להדמיה</strong>
           <button className="btn ghost icon sm" onClick={onClose} aria-label="סגירת הסטודיו">{Icons.close}</button>
         </div>
-        <p className="small muted">התמונה נוצרת מהפרויקט עצמו, מהמבט שבמסגרת. כוונו את המבט, השעה והנוף ולחצו "יצירת תמונה".</p>
-        <div className="env-row"><span>גודל</span><Seg value={size} options={SIZES.map((x) => ({ v: x.v, label: x.label }))} onChange={setSize} ariaLabel="גודל התמונה" /></div>
-        <div className="env-row"><span>יחס</span><select className="input" value={aspect} onChange={(e) => setAspect(e.target.value)} aria-label="יחס התמונה">{ASPECTS.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</select><output>{w}×{h}</output></div>
-        <div className="env-row"><span>קובץ</span><Seg value={fmt} options={[{ v: 'png', label: 'PNG' }, { v: 'jpeg', label: 'JPEG' }]} onChange={setFmt} ariaLabel="סוג הקובץ" /></div>
-        <div className="env-row"><span>איכות</span><Seg value={samples} options={SAMPLES.map((x) => ({ v: x.v, label: x.label }))} onChange={setSamples} ariaLabel="איכות הרינדור" /></div>
-        <p className="small muted">{samples ? `רינדור מצטבר: ${samples} תמונות מתמזגות לקצוות חלקים ולצללים רכים. במחשב חזק כחצי דקה; במחשב חלש כמה דקות.` : 'תמונה אחת באיכות התצוגה הנוכחית (מהיר).'}</p>
+        <p className="small muted">התמונה נוצרת מהפרויקט עצמו, מהמבט שבמסגרת. כוונו את המבט, השעה והנוף והתחילו.</p>
+        <Seg value={way} options={[{ v: 'pro' as const, label: 'רינדור מקצועי' }, { v: 'fast' as const, label: 'מהיר, כמו בתצוגה' }]} onChange={setWay} ariaLabel="שיטת הרינדור" />
+        {way === 'pro' ? <>
+          <p className="small muted">חישוב אור אמיתי: השמש, השמיים והמנורות מוחזרים מכל קיר ורצפה. לוקח יותר זמן, והעבודה על הפרויקט יכולה להימשך בינתיים.</p>
+          <div className="env-row"><span>איכות סופית</span><Seg value={level} options={FINAL_ORDER.map((l) => ({ v: l, label: FINAL[l].label }))} onChange={setLevel} ariaLabel="איכות הרינדור הסופי" /></div>
+          <p className="small muted">{FINAL[level].hint} {time ? `במחשב הזה ${fmtSpan(time)}.` : 'הזמן המשוער יוצג אחרי כמה שניות של חישוב.'}</p>
+          <div className="env-row"><span>גודל</span><select className="input" value={proSize} onChange={(e) => setProSize(e.target.value)} aria-label="גודל הרינדור">{PRO_SIZES.map((x) => <option key={x.v} value={x.v}>{x.label}</option>)}</select><output dir="ltr">{proOut.w}×{proOut.h}</output></div>
+          {paper ? <div className="env-row"><span>כיוון הדף</span><Seg value={upright ? 1 : 0} options={[{ v: 0, label: 'לרוחב' }, { v: 1, label: 'לאורך' }]} onChange={(v) => setUpright(v === 1)} ariaLabel="כיוון הדף" /></div>
+            : <div className="env-row"><span>יחס</span><select className="input" value={aspect} onChange={(e) => setAspect(e.target.value)} aria-label="יחס התמונה">{ASPECTS.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</select></div>}
+        </> : <>
+          <div className="env-row"><span>גודל</span><Seg value={size} options={SIZES.map((x) => ({ v: x.v, label: x.label }))} onChange={setSize} ariaLabel="גודל התמונה" /></div>
+          <div className="env-row"><span>יחס</span><select className="input" value={aspect} onChange={(e) => setAspect(e.target.value)} aria-label="יחס התמונה">{ASPECTS.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</select><output dir="ltr">{w}×{h}</output></div>
+          <div className="env-row"><span>קובץ</span><Seg value={fmt} options={[{ v: 'png', label: 'PNG' }, { v: 'jpeg', label: 'JPEG' }]} onChange={setFmt} ariaLabel="סוג הקובץ" /></div>
+          <div className="env-row"><span>איכות</span><Seg value={samples} options={SAMPLES.map((x) => ({ v: x.v, label: x.label }))} onChange={setSamples} ariaLabel="איכות הרינדור" /></div>
+          <p className="small muted">{samples ? `רינדור מצטבר: ${samples} תמונות מתמזגות לקצוות חלקים ולצללים רכים. במחשב חזק כחצי דקה; במחשב חלש כמה דקות.` : 'תמונה אחת באיכות התצוגה הנוכחית (מהיר).'}</p>
+        </>}
         <div className="env-row"><span>חשיפה</span><input type="range" min={-2} max={2} step={0.05} value={viz.exposure} aria-label="חשיפה בסטודיו" onChange={(e) => setViz({ exposure: Number(e.target.value) })} /><output>{viz.exposure.toFixed(2)}</output></div>
         <div className="env-row"><span>ניגודיות</span><input type="range" min={-0.4} max={0.4} step={0.02} value={viz.contrast} aria-label="ניגודיות בסטודיו" onChange={(e) => setViz({ contrast: Number(e.target.value) })} /><output>{viz.contrast.toFixed(2)}</output></div>
         <div className="env-row"><span>חום</span><input type="range" min={-1} max={1} step={0.05} value={viz.warmth} aria-label="חום הצבע בסטודיו" onChange={(e) => setViz({ warmth: Number(e.target.value) })} /><output>{viz.warmth.toFixed(2)}</output></div>
@@ -223,10 +264,17 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
           <div className="env-row"><span>מרחק מיקוד</span><input type="range" min={0.5} max={40} step={0.1} value={focus} aria-label="מרחק המיקוד" onChange={(e) => setFocus(Number(e.target.value))} /><output>{focus.toFixed(1)} מ׳</output></div>
           <div className="env-row"><span>טשטוש</span><input type="range" min={0.05} max={1} step={0.05} value={blur} aria-label="עוצמת הטשטוש" onChange={(e) => setBlur(Number(e.target.value))} /><output>{Math.round(blur * 100)}%</output></div>
         </>}
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn primary" disabled={!!busy} onClick={render}>{Icons.photo} יצירת תמונה</button>
-          <button className="btn" disabled={!!busy} onClick={pano} title="תמונה שווה־מלבנית (equirectangular) מנקודת המצלמה, לצפייה בצופה 360°">{Icons.pano} פנורמה 360°</button>
-        </div>
+        {way === 'pro' ? (
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn primary" data-testid="pro-start" disabled={!!busy} onClick={() => void pro(false)}>{Icons.photo} התחלת רינדור</button>
+            <button className="btn" disabled={!!busy} onClick={() => void pro(true)} title="תמונה שווה־מלבנית (equirectangular) מנקודת המצלמה, לצפייה בצופה 360°">{Icons.pano} פנורמה 360°</button>
+          </div>
+        ) : (
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn primary" disabled={!!busy} onClick={render}>{Icons.photo} יצירת תמונה</button>
+            <button className="btn" disabled={!!busy} onClick={pano} title="תמונה שווה־מלבנית (equirectangular) מנקודת המצלמה, לצפייה בצופה 360°">{Icons.pano} פנורמה 360°</button>
+          </div>
+        )}
         <h4 className="studio-h">סרטון מסלול מצלמה</h4>
         {cams.length < 2 ? <p className="small muted">שמרו לפחות שני מבטים (בלחצן "מצלמות") והסרטון יעבור ביניהם בתנועה רכה, לפי הסדר.</p> : <>
           <div className="env-row"><span>בין מבטים</span><select className="input" value={segSec} onChange={(e) => setSegSec(Number(e.target.value))} aria-label="שניות בין שני מבטים">{[3, 4, 6, 9].map((v) => <option key={v} value={v}>{v} שניות</option>)}</select><output>{(cams.length - 1) * segSec} שנ׳</output></div>
@@ -245,7 +293,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
         {res && (
           <div className="studio-result" data-testid="studio-result">
             {res.kind === 'video' ? <video src={res.url} controls muted playsInline /> : <a href={res.url} target="_blank" rel="noreferrer"><img src={res.url} alt="התמונה שנוצרה" /></a>}
-            <div className="small">{res.w}×{res.h} · {(res.ms / 1000).toFixed(1)} שנ׳{res.samples > 1 ? ` · ${res.samples} דגימות` : ''}</div>
+            <div className="small"><bdi dir="ltr">{res.w}×{res.h}</bdi> · {(res.ms / 1000).toFixed(1)} שנ׳{res.samples > 1 ? ` · ${res.samples} דגימות` : ''}</div>
             <a className="btn sm primary" href={res.url} download={res.name}>{Icons.download} {res.kind === 'video' ? 'הורדת הסרטון' : 'הורדת התמונה'}</a>
             {res.kind === 'still' && onToSheet && <button className="btn sm" data-testid="studio-to-sheet" onClick={() => onToSheet(res.url)}>{Icons.sheet} הוספה לגיליון ההגשה</button>}
           </div>

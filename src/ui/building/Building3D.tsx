@@ -31,7 +31,7 @@ import { VizEngine } from '../../render6/engine';
 import { AutoQuality } from '../../render6/quality';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { finalObjects, interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
 import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { fmtHour } from '../../render6/sun';
@@ -796,7 +796,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts)), holes: holesOf(d) })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && (
           <div className="three-hint small top">

@@ -2,7 +2,7 @@
 // Z is up, units are millimetres, exactly as in the engine.
 
 import * as THREE from 'three';
-import { finishMaterial, finishRepeat } from '../materials/three';
+import { finishMaterial, finishRepeat, inFinalMaterials } from '../materials/three';
 import type { FinishLike } from '../materials/finish';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { type Vec2, v2 } from '../geometry/vec';
@@ -188,7 +188,7 @@ const groupCache = new WeakMap<ElementSolids, THREE.Group>();
 const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>();
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
-export interface VegDetail { kind: string; wind: boolean }
+export interface VegDetail { kind: string; wind: boolean; /** 6.1: make a new object and do not keep it. */ fresh?: boolean }
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
@@ -230,7 +230,7 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
   const vkey = veg ? `${veg.kind}|${veg.wind}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
-  const cached = veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
+  const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
     // 6.1: a surface is cut again when what lies over it has changed.
     if (s.surfaces.length && !sameCut(cached.userData.layer, layer)) addSurfaces(cached, id, s, t, step, layer);
@@ -289,9 +289,24 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     g.add(m);
   }
   if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer);
+  if (veg?.fresh) return g;
   if (veg) groupCache6.set(s, { key: vkey, g });
   else groupCache.set(s, g);
   return g;
+}
+
+/**
+ * 6.1: all elements of a site for the professional render: leafy plants, relief and fine textures, whatever the working
+ * quality of the view is. The view's own objects are not touched. Works in short steps, so the page keeps answering.
+ */
+export async function finalSiteObjects(model: SiteModel, step: number): Promise<THREE.Group[]> {
+  const out: THREE.Group[] = [], layers = surfaceLayers(model);
+  let mark = performance.now();
+  for (const it of model.items) {
+    out.push(inFinalMaterials(() => elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: false, fresh: true }, layers.get(it.s))));
+    if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
+  }
+  return out;
 }
 
 /** Terrain as a solid site model: draped top inside the lots (or the site extent) and soil sides. */

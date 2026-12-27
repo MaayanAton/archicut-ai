@@ -16,7 +16,7 @@ import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
-import { batchGroup, elementGroup, presetDir, siteBounds, surfaceLayers, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
+import { batchGroup, elementGroup, finalSiteObjects, presetDir, siteBounds, surfaceLayers, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -330,6 +330,9 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
+  const holesRef = useRef<GroundHole[]>([]);
+  /** 6.1: the site for the professional render, at full detail. */
+  const finalScene = async () => { const t = st.current?.terrain; return { roots: t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [], holes: holesRef.current }; };
   const fitted = useRef(false);
   useEffect(() => {
     const s = st.current;
@@ -382,6 +385,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     // The landscape's near ground lies just below the site; where the site's ground is dug out (ponds, pools,
     // fountains) it is left out too, so it does not show inside the basins.
     const holes: GroundHole[] = [];
+    holesRef.current = holes;
     for (const it of model.items) {
       if (!DUG.has(it.e.kind)) continue;
       const ol = elementOutline(it.e);
@@ -669,7 +673,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={finalScene} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         <div className={`three-hint small ${compact ? '' : 'top'}`}>
           {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : `גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}

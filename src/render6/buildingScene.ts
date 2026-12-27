@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { BuildingData, Furniture } from '../building/types';
 import type { BSolid, BuildingModel } from '../building/model';
-import { solidGroup } from '../building/three';
+import { inFinalLook, solidGroup } from '../building/three';
 import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
 import { v2 } from '../geometry/vec';
@@ -19,6 +19,22 @@ export interface SceneOpts {
   wind: boolean;
   /** Changes when textures are drawn at another size (cache key). */
   texKey: string;
+  /** 6.1: make new objects and do not keep them. */
+  fresh?: boolean;
+}
+
+/**
+ * 6.1: the same solids for the professional render: detailed furniture, relief and fine textures, whatever the working
+ * quality of the view is. The view itself is not touched. Works in short steps, so the page keeps answering.
+ */
+export async function finalObjects(d: BuildingData, solids: BSolid[]): Promise<THREE.Object3D[]> {
+  const out: THREE.Object3D[] = [];
+  let mark = performance.now();
+  for (const s of solids) {
+    out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true })));
+    if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
+  }
+  return out;
 }
 
 /** One 3D group per solid. Furniture gets its detailed model when asked and possible. */

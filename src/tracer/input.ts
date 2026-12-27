@@ -7,6 +7,8 @@ import type { GroundHole } from '../render6/groundHoles';
 import type { TraceCamera, TracePortal, TraceScene } from './core';
 import { rgb9e5 } from './core';
 import type { TraceInput } from './extract';
+import { halfTable } from './half';
+import type { JobSpec } from './job';
 
 const v3 = (v: THREE.Vector3): [number, number, number] => [v.x, v.y, v.z];
 
@@ -31,15 +33,9 @@ export function panoCamera(cam: THREE.Camera, w: number): TraceCamera {
   return { type: 2, pos: v3(cam.getWorldPosition(new THREE.Vector3())), right: v3(r), up: [0, 0, 1], fwd: v3(f), ax: 1, bx: 0, ay: 1, by: 0, lens: 0, focus: 1000, w, h: w >> 1 };
 }
 
-let halfTable: Float32Array | null = null;
-function halfs(): Float32Array {
-  if (!halfTable) { halfTable = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const v = THREE.DataUtils.fromHalfFloat(i); halfTable[i] = Number.isFinite(v) ? v : 65504; } }
-  return halfTable;
-}
-
 /** The sky and landscape as light (see VizEngine.skyMap), brightness limited so that no single point outshines a lamp. */
 export function envPicture(eng: VizEngine, width: number): TraceScene['env'] {
-  const { w, h, data } = eng.skyMap(width), H = halfs(), px = new Uint32Array(w * h);
+  const { w, h, data } = eng.skyMap(width), H = halfTable(), px = new Uint32Array(w * h);
   // The first row of the read-back picture is v = 0, which skyMap() draws as straight up.
   for (let i = 0; i < w * h; i++) px[i] = rgb9e5(Math.min(60, H[data[i * 4]]), Math.min(60, H[data[i * 4 + 1]]), Math.min(60, H[data[i * 4 + 2]]));
   const night = eng.night;
@@ -77,5 +73,28 @@ export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
     inside: box ? [box.min.x + 40, box.min.y + 40, box.min.z - 3000, box.max.x - 40, box.max.y - 40, box.max.z - 40] : [0, 0, 0, 0, 0, 0],
     env: envPicture(eng, o.envWidth),
     sun: { dir: v3(L.sunDir.clone().normalize()), e: [L.sun.color.r * L.sun.intensity, L.sun.color.g * L.sun.intensity, L.sun.color.b * L.sun.intensity], radius: 0.0078 + 0.03 * Math.max(0, cloud - 0.4) },
+  };
+}
+
+export interface ShotOpts { w: number; h: number; /** Radius of the lens opening and distance of the sharp plane, mm. */ lens: number; focus: number; /** A 360° picture. */ pano?: boolean }
+
+/** What a render job needs to know about the view: the camera at any size, and the background behind the scene. */
+export function renderSource(eng: VizEngine, view: THREE.PerspectiveCamera | THREE.OrthographicCamera, scene: TraceScene, o: ShotOpts): Pick<JobSpec, 'w' | 'h' | 'scene' | 'camera' | 'plate'> {
+  const cam = view.clone() as THREE.PerspectiveCamera;
+  let around: { w: number; px: Uint16Array } | null = null;
+  return {
+    w: o.w, h: o.pano ? o.w >> 1 : o.h, scene,
+    camera: (w, h) => (o.pano ? panoCamera(cam, w) : traceCamera(cam, w, h, o.lens, o.focus)),
+    plate: (W, H, x, y, w, h) => {
+      if (!o.pano) {
+        // A far point, seen through an open lens, becomes a disc of this radius.
+        const blur = o.lens > 0 && cam.isPerspectiveCamera ? (o.lens / o.focus) * (H / 2) / Math.tan(THREE.MathUtils.degToRad(cam.getEffectiveFOV()) / 2) : 0;
+        return eng.farPart(cam, W, H, x, y, w, h, blur);
+      }
+      if (around?.w !== W) around = { w: W, px: eng.farAround(cam, W) };
+      const T = halfTable(), out = new Float32Array(w * h * 3);
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const a = ((y + j) * W + x + i) * 4, b = (j * w + i) * 3; out[b] = T[around.px[a]]; out[b + 1] = T[around.px[a + 1]]; out[b + 2] = T[around.px[a + 2]]; }
+      return out;
+    },
   };
 }

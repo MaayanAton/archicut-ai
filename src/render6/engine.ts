@@ -22,6 +22,7 @@ import { DEFAULT_SUN, daylight, sunAzAlt, sunVector } from './sun';
 import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
 import { NIGHT, WIND_TIME } from './wind';
+import { halfTable } from '../tracer/half';
 
 export interface EnvSettings {
   landscape: LandscapeId;
@@ -380,9 +381,12 @@ export class VizEngine {
    * The sky and the landscape all around as light: an equirectangular picture (z up, first column at −X, first row
    * straight up), linear colours as half floats (RGBA). The sun's disc is left out: it is a light of its own.
    */
-  skyMap(width: number): { w: number; h: number; data: Uint16Array } {
+  skyMap(width: number): { w: number; h: number; data: Uint16Array } { return this.around(width, { desat: 0.45, disc: 0 }); }
+
+  /** The far layer all around. forward: the direction (radians) in the middle of the picture, which then runs to the right as the eye sees it. */
+  private around(width: number, o: { desat: number; disc?: number; forward?: number }): { w: number; h: number; data: Uint16Array } {
     this.ensureLandscape();
-    const face = Math.min(1024, Math.max(128, width >> 1));
+    const face = Math.min(2048, Math.max(128, width >> 1));
     const cube = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType });
     const cam = new THREE.CubeCamera(1000, 6e7, cube);
     const { c, R, groundZ } = this.bounds;
@@ -390,19 +394,26 @@ export class VizEngine {
     this.dome.position.copy(cam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
     if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
     const disc = this.sky.sunDisc.value;
-    this.sky.desat.value = 0.45; this.sky.sunDisc.value = 0;
+    this.sky.desat.value = o.desat;
+    if (o.disc !== undefined) this.sky.sunDisc.value = o.disc;
     cam.update(this.renderer, this.far);
     this.sky.desat.value = 0; this.sky.sunDisc.value = disc;
     const w = width, h = width >> 1;
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      uniforms: { env: { value: cube.texture } }, depthTest: false, depthWrite: false,
+      uniforms: { env: { value: cube.texture }, mid: { value: o.forward ?? 0 }, dir: { value: o.forward === undefined ? 1 : -1 } }, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: 'uniform samplerCube env; varying vec2 vUv; void main() { float p = (vUv.x - 0.5) * 6.28318531, t = vUv.y * 3.14159265; gl_FragColor = vec4(textureCube(env, vec3(sin(t) * cos(p), sin(t) * sin(p), cos(t))).rgb, 1.0); }',
+      fragmentShader: 'uniform samplerCube env; uniform float mid; uniform float dir; varying vec2 vUv; void main() { float p = mid + dir * (vUv.x - 0.5) * 6.28318531, t = vUv.y * 3.14159265; gl_FragColor = vec4(textureCube(env, vec3(sin(t) * cos(p), sin(t) * sin(p), cos(t))).rgb, 1.0); }',
     }));
     const data = this.readFar(rt, () => this.renderer.render(quad, new THREE.Camera()));
     quad.geometry.dispose(); quad.material.dispose(); rt.dispose(); cube.dispose();
     return { w, h, data };
+  }
+
+  /** The background of a 360° picture that looks along the camera's direction (RGBA half floats, rows from the top). */
+  farAround(cam: THREE.Camera, width: number): Uint16Array {
+    const f = cam.getWorldDirection(new THREE.Vector3());
+    return this.around(width, { desat: 0, forward: Math.atan2(f.y, f.x) }).data;
   }
 
   /** Draws into a target and reads its linear colours back. */
@@ -419,36 +430,40 @@ export class VizEngine {
   }
 
   /**
-   * What the camera sees of the far layer in a part (x, y, w × h) of a picture of W × H pixels, as linear half floats
-   * (RGBA, rows from the bottom), smoothed over a few slightly moved views.
+   * What a camera sees of the far layer in a part (x, y, w × h) of a picture of W × H pixels: linear light, 3 numbers
+   * per pixel, rows from the top. blur: radius (px) of the disc that an open lens makes of every far point.
    */
-  farPart(W: number, H: number, x: number, y: number, w: number, h: number, views = 4): Float32Array {
+  farPart(cam: THREE.PerspectiveCamera, W: number, H: number, x: number, y: number, w: number, h: number, blur = 0): Float32Array {
     const out = new Float32Array(w * h * 3);
-    const cam = this.camera as THREE.PerspectiveCamera;
     if (!cam.isPerspectiveCamera || this.plainBackground) {
       const c = this.plainBackground ?? this.hazeColor();
       for (let i = 0; i < w * h; i++) { out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b; }
       return out;
     }
     this.ensureLandscape();
-    const view = cam.view ? { ...cam.view } : null, aspect = cam.aspect;
+    const view = cam.view ? { ...cam.view } : null, aspect = cam.aspect, live = this.camera;
+    this.camera = cam;
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
-    const J = [[0.125, 0.375], [-0.375, 0.125], [0.375, -0.125], [-0.125, -0.375], [0.25, 0.05], [-0.05, 0.25], [0.05, -0.25], [-0.25, -0.05]];
-    const oldTime = this.sky.time.value;
+    // Smooth edges come from a few views moved by parts of a pixel; the lens moves them over its whole disc.
+    const J = [[0.125, 0.375], [-0.375, 0.125], [0.375, -0.125], [-0.125, -0.375]];
+    const views = blur > 0.7 ? Math.min(64, 12 + Math.ceil(blur * blur * 0.6)) : 4;
+    const oldTime = this.sky.time.value, half = halfTable();
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     for (let k = 0; k < views; k++) {
+      const r = blur * Math.sqrt((k + 0.5) / views), a = k * 2.39996323, dx = blur > 0.7 ? r * Math.cos(a) : J[k][0], dy = blur > 0.7 ? r * Math.sin(a) : J[k][1];
       cam.aspect = W / H;
-      cam.setViewOffset(W, H, x + J[k % 8][0], y + J[k % 8][1], w, h);
+      cam.setViewOffset(W, H, x + dx, y + dy, w, h);
       cam.updateProjectionMatrix();
       this.syncFar();
       const px = this.readFar(rt, () => this.renderer.render(this.far, this.farCam));
-      for (let i = 0; i < w * h; i++) for (let q = 0; q < 3; q++) out[i * 3 + q] += THREE.DataUtils.fromHalfFloat(px[i * 4 + q]) / views;
+      for (let j = 0; j < h; j++) for (let i = 0, a4 = (h - 1 - j) * w * 4, b3 = j * w * 3; i < w; i++, a4 += 4, b3 += 3) { out[b3] += half[px[a4]] / views; out[b3 + 1] += half[px[a4 + 1]] / views; out[b3 + 2] += half[px[a4 + 2]] / views; }
     }
     this.sky.time.value = oldTime;
     rt.dispose();
     cam.aspect = aspect;
     if (view) cam.view = view; else cam.clearViewOffset();
     cam.updateProjectionMatrix();
+    this.camera = live;
     this.syncFar();
     return out;
   }

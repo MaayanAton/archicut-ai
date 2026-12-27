@@ -166,7 +166,7 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   if (u.shade) { out.trans = 0.5; }
   if (u.screen) { out.opacity = 0.34; flags |= MAT.ALPHA; }
   else if (m.alphaTest > 0 || u.cutout) { flags |= MAT.CUT; out.atex = tex.add(m.alphaMap, 1); }
-  else if (m.transparent && (m.opacity < 0.995 || m.alphaMap)) { out.opacity = m.opacity; out.atex = tex.add(m.alphaMap, 1); flags |= MAT.ALPHA; if (u.cloth || u.sheer) out.trans = 0.45; }
+  else if (m.transparent && (m.opacity < 0.995 || m.alphaMap)) { out.opacity = m.opacity; out.atex = tex.add(m.alphaMap, 1); flags |= MAT.ALPHA; if (u.cloth) out.trans = 0.45; }
   else if (u.cloth) out.trans = 0.3;
   if (m.flatShading) flags |= MAT.FLAT;
   out.flags = flags;
@@ -188,7 +188,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   const bubble = new THREE.IcosahedronGeometry(1, 2);
   const keyOf = (g: THREE.BufferGeometry, m: THREE.Material, start: number) => `${g.uuid}|${m.uuid}|${start}`;
   const visit = (n: THREE.Object3D) => {
-    if (!n.visible || n.userData.helper) return;
+    if (!n.visible) return;
     const mesh = n as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry?.getAttribute('position')) {
       const g = mesh.geometry, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material], obj = objOf(mesh);
@@ -321,13 +321,5 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   };
 }
 
-/** Copies for a worker: every array in its own buffer, so they can be handed over without copying again. */
-export function sceneBuffers(s: TraceScene): ArrayBuffer[] {
-  return [s.pos, s.nrm, s.uv, s.col, s.tri, s.tmat, s.tobj, s.meshes, s.inst, s.mats, s.lamps, s.portals, s.objFlag, s.texInfo, s.texPx, s.holes, s.env.px].map((a) => a.buffer as ArrayBuffer);
-}
-export function cloneScene(s: TraceScene): TraceScene {
-  const o = { ...s, env: { ...s.env, px: s.env.px.slice() } } as TraceScene;
-  for (const k of ['pos', 'nrm', 'uv', 'col', 'tri', 'tmat', 'tobj', 'meshes', 'inst', 'mats', 'lamps', 'portals', 'objFlag', 'texInfo', 'texPx', 'holes'] as const) (o as unknown as Record<string, unknown>)[k] = s[k].slice();
-  return o;
-}
-export const sceneBytes = (s: TraceScene) => sceneBuffers(s).reduce((a, b) => a + b.byteLength, 0);
+/** Size of a scene in memory, bytes (every thread of a render holds a copy). */
+export const sceneBytes = (s: TraceScene) => [s.pos, s.nrm, s.uv, s.col, s.tri, s.tmat, s.tobj, s.meshes, s.inst, s.mats, s.lamps, s.portals, s.objFlag, s.texInfo, s.texPx, s.holes, s.env.px].reduce((a, b) => a + b.byteLength, 0);

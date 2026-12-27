@@ -24,14 +24,14 @@ const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; 
 const cache = new Map<string, THREE.Group>();
 
 /** The detailed group of a furniture item, or null when the plain solid must be used (e.g. a worktop with a sink cut). */
-export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: { wind: boolean; texKey: string }): THREE.Group | null {
+export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: { wind: boolean; texKey: string; fresh?: boolean }): THREE.Group | null {
   const item = furn(f.kind);
   if (item.kind === 'unknown') return null;
   // Parts cut by another item (a sink in a worktop) exist only in the solid: keep the solid for those.
   const cut = solid.prims.some((p) => p.t === 'prism' && p.holes?.length) && !itemParts(f).some((p) => p.t === 'poly' && p.holes?.length);
   if (cut || HOLE_SENSITIVE.has(f.kind) && cut) return null;
   const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}`;
-  const hit = cache.get(key);
+  const hit = o.fresh ? undefined : cache.get(key);
   if (hit) return hit;
   const m = itemMats(f);
   const b = new Builder(matRepeat);
@@ -44,6 +44,7 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: { wi
   g.position.set(f.p.x, f.p.y, levelZ + f.elev);
   g.updateMatrixWorld(true);
   g.userData = { id: f.id, type: 'furniture', levelId: f.levelId, detail: true };
+  if (o.fresh) return g;
   if (cache.size > 1500) { for (const [k, v] of cache) { cache.delete(k); v.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); if (cache.size < 1000) break; } }
   cache.set(key, g);
   return g;
