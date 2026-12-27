@@ -123,6 +123,23 @@ describe('picture', () => {
     expect(p.smaller(4)).toMatchObject({ w: 16, h: 8 });
   });
 
+  it('keeps the edge of a dark frame in front of a bright sky even, and glass as clear as it is', () => {
+    const w = 8, h = 3, plate = new Uint16Array(w * h * 3).fill(toHalf(5)), film = new Film(w, h, plate), px = new Float32Array(w * h * CHANNELS);
+    // From left to right: frame, a pixel that is 30% open, then glass that lets 80% through (with a reflection of 0.1).
+    const open = [0, 0, 0.24, 0.8, 0.8, 0.8, 0.8, 0.8], light = [0.01, 0.01, 0.037, 0.1, 0.1, 0.1, 0.1, 0.1];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const l = light[x], b = open[x]; px.set([l, l, l, 0.5, 0.5, 0.5, 0, 0, 1, b, b, b], (y * w + x) * CHANNELS); }
+    film.add(0, 0, w, h, 1, px, false);
+    const row = () => Array.from({ length: w }, (_, x) => film.view(0, 1, w, 1)[x * 3]), linear = row();
+    expect(linear[2]).toBeCloseTo(0.037 + 0.24 * 5, 2);
+    film.exposure = 1;
+    const seen = row(), look = (v: number) => v / (v + 0.7);
+    expect(seen[0]).toBeCloseTo(0.01, 4);
+    expect(seen[4]).toBeCloseTo(0.1 + 0.8 * 5, 1);
+    // 30% open: about 30% of the way from the frame's look to the sky's look (as light it would be 63% of the way).
+    const at = (look(seen[2]) - look(seen[0])) / (look(seen[4]) - look(seen[0]));
+    expect(at).toBeGreaterThan(0.27); expect(at).toBeLessThan(0.36);
+  });
+
   it('sees the tint of the light, not of the walls, and takes a part of it out', () => {
     const w = 40, h = 20, scene = (light: number[], wall: number[]) => {
       const film = new Film(w, h), px = new Float32Array(w * h * CHANNELS), p = new Picture(w, h), rgb = new Float32Array(w * h * 3);

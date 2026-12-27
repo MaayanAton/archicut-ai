@@ -28,11 +28,13 @@ import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
 import { wallLength } from '../../building/openings';
 import { VizEngine } from '../../render6/engine';
-import { AutoQuality } from '../../render6/quality';
+import { autoStep } from '../../render6/quality';
+import { Batcher } from '../../render6/batch';
+import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { finalObjects, interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
-import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { fmtHour } from '../../render6/sun';
 import { UnitsToggle, Values } from '../measure/MeasurePanel';
@@ -57,7 +59,9 @@ interface St {
   bounds: { c: THREE.Vector3; R: number };
   updateWalk?: () => void;
   tween: Tween | null;
-  auto: AutoQuality | null;
+  /** 6.1: the elements joined by material, and what is drawn when. */
+  batcher: Batcher;
+  live: Live;
 }
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
@@ -105,7 +109,10 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [speed, setSpeed] = useState(1.4);
   const [eyeH, setEyeH] = useState(1600);
   const [q, chooseQ, autoMove] = useQualityChoice();
+  const qRef = useRef({ q, autoMove });
+  qRef.current = { q, autoMove };
   const [qKey, setQKey] = useState(0);
+  const [waiting, setWaiting] = useState(false);
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false));
   const sel = useBldUi((s) => s.sel);
   const dataRef = useRef(d);
@@ -116,6 +123,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   modelRef.current = model;
   /** The first content of a new 3D view frames the camera (also after the view is set up again). */
   const fitted = useRef(false);
+  const joinedFor = useRef(-1);
   const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0, fly: false, speed: 1.4, last: 0 });
   walkRef.current.fly = fly;
   walkRef.current.speed = speed;
@@ -147,10 +155,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
-    const content = new THREE.Group();
-    eng.scene.add(content);
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, auto: null };
-    let frame = 0;
+    const content = new THREE.Group(), batcher = new Batcher(content);
+    eng.scene.add(content, batcher.group, batcher.first);
+    eng.depthFirst = batcher.first;
     // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
     // tap flicker and vanish into the worktop when seen from a few metres away). 6.0: it reaches the edge of the
     // near landscape ground (the far layer has its own range).
@@ -171,27 +178,30 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         ortho.updateProjectionMatrix();
       }
     };
-    let lastFrame = 0;
     const plain = new THREE.Color(0xeef1f4), vp = new THREE.Matrix4();
-    const draw = (now: number) => {
-      frame = 0;
-      // A still or a panorama is being made: the view waits.
-      if (eng.busy) return;
-      fitClip();
-      if (eng.camera !== s.camera) eng.setCamera(s.camera);
-      eng.plainBackground = s.camera === ortho ? plain : null;
-      eng.interior = s.camera === persp ? interiorAt(modelRef.current, persp.position) : 0;
-      eng.refreshNear();
-      eng.render();
-      placeTags();
-      if (ruler.on) ruler.draw();
-      // Where the picture was taken from, for the browser tests: the view-projection matrix.
-      canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
-      // Automatic quality: frame times while the view keeps moving (a pause between interactions is not counted).
-      if (s.auto) { if (now - lastFrame > 150) s.auto.pause(); s.auto.frame(now); }
-      lastFrame = now;
-    };
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(draw); };
+    const live = new Live(eng, {
+      before() {
+        fitClip();
+        if (eng.camera !== s.camera) eng.setCamera(s.camera);
+        eng.plainBackground = s.camera === ortho ? plain : null;
+        eng.interior = s.camera === persp ? interiorAt(modelRef.current, persp.position) : 0;
+        eng.refreshNear();
+      },
+      after() {
+        placeTags();
+        if (ruler.on) ruler.draw();
+        // Where the picture was taken from, for the browser tests: the view-projection matrix.
+        canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
+      },
+      idle: (ms) => (!batcher.pending ? null : batcher.work(ms) ? 'done' : 'more'),
+      level(dir) {
+        const { q: now, autoMove: move } = qRef.current, to = now.choice === 'auto' ? autoStep(project.id, now.mode, dir) : null;
+        if (to) move(to);
+      },
+      waiting: setWaiting,
+    });
+    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live };
     st.current = s;
 
     // Room names and areas over the dollhouse view.
@@ -227,7 +237,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     /** 6.1: the point meant by the pointer while measuring. */
     const measureAt = (ev: PointerEvent) => {
       ray.setFromCamera(ndc(ev), s.camera);
-      const h = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id && x.object.visible);
+      const h = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id);
       if (!h) return null;
       const so = modelRef.current.solids.find((x) => x.id === h.object.userData.id), r = canvas.getBoundingClientRect();
       if (!so || so.type === 'furniture') return { p: h.point.clone(), at: 'face' as const };
@@ -268,6 +278,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     };
     const onMove = (ev: PointerEvent) => {
       const w = walkRef.current;
+      live.touch();
       if (ruler.on && !ev.buttons) { const t = performance.now(); if (t - hoverAt > 30) { ruler.move(measureAt(ev), ev.shiftKey); hoverAt = performance.now(); } return; }
       if (w.on && down && ev.buttons) {
         w.yaw -= (ev.movementX || 0) * 0.004;
@@ -332,7 +343,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       s.render();
     };
 
-    let raf = 0, lastAnim = 0;
+    let raf = 0;
     const tick = (now: number) => {
       const w = walkRef.current;
       const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
@@ -369,8 +380,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         if (k >= 1) s.tween = null;
         s.render();
       }
-      // Moving water and wind: a calm 30 frames a second, only while the page is visible.
-      if (eng.animated && !document.hidden && now - lastAnim > 33) { lastAnim = now; s.render(); }
+      live.tick(now);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -396,16 +406,17 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     resize();
     return () => {
       cancelAnimationFrame(raf);
-      cancelAnimationFrame(frame);
       ro.disconnect();
       window.removeEventListener('keydown', kd, true);
       window.removeEventListener('keyup', ku);
       controls.dispose();
+      batcher.clear();
       eng.scene.remove(content);
       eng.dispose();
       el.innerHTML = '';
       st.current = null;
       fitted.current = false;
+      joinedFor.current = -1;
     };
   }, [project.id, setData, ruler]);
 
@@ -426,10 +437,11 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (!s) return;
     setBuildingLook(q.mode !== 'performance');
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    s.batcher.clear();
     s.eng.setQuality(q.mode);
-    s.auto = q.choice === 'auto' ? new AutoQuality((m) => autoMove(m), q.mode) : null;
+    s.live.reset();
     setQKey((k) => k + 1);
-  }, [q.mode, q.choice, project.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q.mode, project.id]);
 
   // ---------- content ----------
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
@@ -446,6 +458,12 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (g.parent !== s.content) s.content.add(g);
     }
     for (const c of s.content.children.slice()) if (!keep.has(c)) s.content.remove(c);
+    // 6.1: a new view (or another quality) is joined by material at once; after an edit this is done in the next pause.
+    const fresh = joinedFor.current !== qKey;
+    joinedFor.current = qKey;
+    s.batcher.sync();
+    if (fresh) s.batcher.work(Infinity);
+    s.eng.touchShadows();
     // Curtains that move gently in the wind keep the view redrawing (balanced quality and above).
     let windy = false;
     if (so.wind) s.content.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData; if (!windy && (u?.cloth || u?.moving)) windy = true; });
@@ -707,23 +725,28 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" />
           <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
           <button className={`btn sm ${preset === 'doll' ? 'active' : ''}`} aria-pressed={preset === 'doll'} onClick={dollhouse} title="מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם">{Icons.dollhouse} בית בובות</button>
-          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={() => startWalk()}>{Icons.walk} סיור בגובה העיניים</button>
-          <select className="input level-pick" value={levelShow} onChange={(e) => setLevelShow(e.target.value as LevelShow)} aria-label="קומות בתצוגה">
-            <option value="all">כל הקומות</option>
-            <option value="upto">עד הקומה הפעילה</option>
-            <option value="only">הקומה הפעילה בלבד</option>
-          </select>
-          <Check checked={roofs} onChange={setRoofs}>גגות</Check>
-          <Check checked={ceilings} onChange={setCeilings}>תקרות</Check>
-          <Check checked={furniture} onChange={setFurniture}>ריהוט</Check>
-          <Check checked={cut} onChange={setCut}>חתך אופקי (1.20 מ׳)</Check>
-          <Check checked={labels} onChange={setLabels}>שמות חדרים</Check>
-          <Check checked={shadows} onChange={setShadows}>צללים</Check>
-          <Check checked={night} onChange={setNight}>מצב לילה (תאורה)</Check>
-          <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} aria-label="סיור בגובה העיניים" title="הליכה בגובה העיניים" onClick={() => startWalk()}>{Icons.walk} סיור</button>
+          <ViewMenu>
+            <label className="env-row two"><span>קומות</span>
+              <select className="input" value={levelShow} onChange={(e) => setLevelShow(e.target.value as LevelShow)} aria-label="קומות בתצוגה">
+                <option value="all">כל הקומות</option>
+                <option value="upto">עד הקומה הפעילה</option>
+                <option value="only">הקומה הפעילה בלבד</option>
+              </select>
+            </label>
+            <div className="check-grid">
+              <Check checked={roofs} onChange={setRoofs}>גגות</Check>
+              <Check checked={ceilings} onChange={setCeilings}>תקרות</Check>
+              <Check checked={furniture} onChange={setFurniture}>ריהוט</Check>
+              <Check checked={labels} onChange={setLabels}>שמות חדרים</Check>
+              <Check checked={shadows} onChange={setShadows}>צללים</Check>
+              <Check checked={cut} onChange={setCut}>חתך אופקי (1.20 מ׳)</Check>
+            </div>
+            <div className="env-row two"><span>הטלה</span><Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" /></div>
+            <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          </ViewMenu>
           <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
           <button className={`btn sm ${measuring ? 'active' : ''}`} aria-pressed={measuring} onClick={() => setPanel(measuring ? null : 'ruler')} title="מדידת מרחק וגובה בין שתי נקודות (M)">{Icons.ruler} מדידה</button>
           <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
@@ -736,6 +759,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           {tags.map((t) => <div key={t.id} className="room-tag"><b>{t.name || 'חדר'}</b><span>{t.area.toFixed(1)} מ״ר</span></div>)}
         </div>
         <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
+        {waiting && <Preparing />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור">

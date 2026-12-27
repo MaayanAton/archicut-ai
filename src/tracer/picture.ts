@@ -25,10 +25,10 @@ export class Picture {
   readonly px: Uint16Array;
   constructor(w: number, h: number) { this.w = w; this.h = h; this.px = new Uint16Array(w * h * 3); }
 
-  /** Writes a part. m: border of the given part that is left out. */
-  put(x0: number, y0: number, w: number, h: number, rgb: Float32Array, m = { l: 0, t: 0, r: 0, b: 0 }) {
+  /** Writes a part. m: border of the given part that is left out; step: numbers per pixel in it (the first three count). */
+  put(x0: number, y0: number, w: number, h: number, rgb: Float32Array, m = { l: 0, t: 0, r: 0, b: 0 }, step = 3) {
     for (let y = m.t; y < h - m.b; y++) for (let x = m.l; x < w - m.r; x++) {
-      const o = ((y0 + y) * this.w + x0 + x) * 3, i = (y * w + x) * 3;
+      const o = ((y0 + y) * this.w + x0 + x) * 3, i = (y * w + x) * step;
       this.px[o] = toHalf(rgb[i]); this.px[o + 1] = toHalf(rgb[i + 1]); this.px[o + 2] = toHalf(rgb[i + 2]);
     }
   }

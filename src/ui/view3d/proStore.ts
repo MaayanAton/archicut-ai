@@ -16,9 +16,9 @@ export type FinalLevel = 'low' | 'medium' | 'high' | 'ultra';
 export interface FinalSpec { label: string; hint: string; /** Most samples per pixel, and when a spot counts as settled. */ samples: number; settle: number; /** Most bounces of light. */ depth: number }
 export const FINAL: Record<FinalLevel, FinalSpec> = {
   low: { label: 'נמוכה', hint: 'טיוטה מהירה לבדיקת הזווית והאור.', samples: 8, settle: 0, depth: 4 },
-  medium: { label: 'בינונית', hint: 'טובה למצגת ולשיתוף.', samples: 32, settle: 0.035, depth: 6 },
-  high: { label: 'גבוהה', hint: 'להגשה: אור, צללים והשתקפויות מדויקים.', samples: 112, settle: 0.018, depth: 8 },
-  ultra: { label: 'אולטרה', hint: 'איכות מרבית להדפסה גדולה. אורכת הכי הרבה זמן.', samples: 400, settle: 0.008, depth: 12 },
+  medium: { label: 'בינונית', hint: 'טובה למצגת ולשיתוף.', samples: 32, settle: 0.05, depth: 6 },
+  high: { label: 'גבוהה', hint: 'להגשה: אור, צללים והשתקפויות מדויקים.', samples: 112, settle: 0.026, depth: 8 },
+  ultra: { label: 'אולטרה', hint: 'איכות מרבית להדפסה גדולה. אורכת הכי הרבה זמן.', samples: 400, settle: 0.011, depth: 12 },
 };
 export const FINAL_ORDER: FinalLevel[] = ['low', 'medium', 'high', 'ultra'];
 

@@ -5,13 +5,11 @@
 //   3. effects: ambient occlusion (soft contact shadows), glow of bright lights, depth of field for photos, a filmic
 //      tone curve, colour adjustment and anti-aliasing.
 // The engine does not know buildings or sites: the views add their own objects to `scene` and call render().
+// 6.1: a frame can also be drawn quickly (a moving view: no effects, fewer pixels enlarged by the last pass), and a
+// resting view is made finer by averaging many slightly moved frames (refine). Which one when: live.ts.
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -23,6 +21,8 @@ import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
 import { NIGHT, WIND_TIME } from './wind';
 import { halfTable } from '../tracer/half';
+import { FinishPass } from './finish';
+import { Programs } from './programs';
 
 export interface EnvSettings {
   landscape: LandscapeId;
@@ -53,25 +53,24 @@ export const DEFAULT_ENV: EnvSettings = {
 
 export type ToneMap = 'aces' | 'agx' | 'neutral';
 
-const GRADE_SHADER = {
-  uniforms: { tDiffuse: { value: null }, brightness: { value: 0 }, contrast: { value: 0 }, saturation: { value: 0 }, warmth: { value: 0 }, vignette: { value: 0 }, aspect: { value: 1 } },
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float brightness, contrast, saturation, warmth, vignette, aspect; varying vec2 vUv;
-    void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
-      vec3 col = c.rgb + brightness * 0.25;
-      col = (col - 0.5) * (1.0 + contrast) + 0.5;
-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.0 + saturation);
-      col *= vec3(1.0 + warmth * 0.08, 1.0 + warmth * 0.01, 1.0 - warmth * 0.09);
-      vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
-      col *= 1.0 - vignette * smoothstep(0.35, 1.05, length(d) * 1.25);
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
-    }`,
-};
+/** What a frame is drawn with. */
+export interface Frame {
+  /** Share of the width and height that is really drawn (then enlarged). Effects need the whole picture (1). */
+  scale: number;
+  ao: boolean; glow: boolean; dof: boolean;
+  /** Smoothing of the edges after the effects. */
+  aa: boolean;
+  /** The frame joins an average: its share in it, and whether the average is shown now. */
+  sum?: { share: number; show: boolean };
+}
+
+/** Evenly spread points in 0…1 (Halton sequence of base b). */
+const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
 let areaInit = false;
+/** Stands for "a rectangle over the whole picture" when the programs of the effects are asked for. */
+const FLAT = new THREE.PlaneGeometry(2, 2);
+const flats = (list: (THREE.Material | undefined)[]) => { const g = new THREE.Group(); for (const m of list) if (m) g.add(new THREE.Mesh(FLAT, m)); return g; };
 
 export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h: number }
 /** A light fitting of the project (from the model): position (mm), colour, relative power, kind. */
@@ -111,16 +110,28 @@ export class VizEngine {
   private envRT: THREE.WebGLRenderTarget | null = null;
   private cubeRT: THREE.WebGLCubeRenderTarget | null = null;
   private envDirty = true;
+  private envAt = 0;
   private pmrem: THREE.PMREMGenerator;
-  private composer!: EffectComposer;
-  private farPass!: RenderPass;
-  private mainPass!: RenderPass;
+  /** The scene is drawn here: linear light, multisampled, with depth. The effects use two plain copies, made when needed. */
+  private sceneRT!: THREE.WebGLRenderTarget;
+  private spares: (THREE.WebGLRenderTarget | null)[] = [null, null];
+  /** The finished picture before its edges are smoothed (screen colours), and the average of a resting view. */
+  private flat: THREE.WebGLRenderTarget | null = null;
+  private sum: THREE.WebGLRenderTarget | null = null;
+  private farOn = true;
   private gtao: GTAOPass | null = null;
   private bloom: UnrealBloomPass | null = null;
   bokeh: BokehPass | null = null;
-  private grade!: ShaderPass;
+  readonly finish = new FinishPass();
   private aaPass: SMAAPass | FXAAPass | null = null;
   private size = { w: 1, h: 1 };
+  /** 6.1: programs asked for ahead: of the scene, and of the effects of a resting view. What they were asked for with. */
+  private programs!: Programs; private extras!: Programs;
+  private asked = { far: '', lights: '', effects: '', finish: '' };
+  /** 6.1: drawn first, depth only (set by the views): what is hidden is then not coloured in vain. */
+  depthFirst: THREE.Object3D | null = null;
+  /** Draw calls and triangles of the last frame (all its passes). */
+  stats = { calls: 0, triangles: 0 };
   private windowLights: THREE.RectAreaLight[] = [];
   private windows: WindowLight[] = [];
   private lampDefs: LampDef[] = [];
@@ -143,6 +154,12 @@ export class VizEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The shadow map is drawn again only when something in it changed (touchShadows), not on every camera move.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.info.autoReset = false;
+    // Reading the card's messages about every program makes the page wait for it: only while developing.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
+    this.programs = new Programs(this.renderer); this.extras = new Programs(this.renderer);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
     this.farCam.up.set(0, 0, 1);
@@ -152,8 +169,23 @@ export class VizEngine {
     this.sun.castShadow = true;
     this.scene.add(this.sun, this.sun.target, this.fill);
     if (!areaInit) { RectAreaLightUniformsLib.init(); areaInit = true; }
-    this.buildComposer();
+    this.buildPasses();
+    this.canvas.addEventListener('webglcontextrestored', this.restored);
   }
+
+  /** 6.1: the graphics card was reset (sleep, a driver update, low memory): everything it held is made again. */
+  private restored = () => {
+    this.landKey = '';
+    this.envDirty = true;
+    this.touchShadows();
+    this.programs.clear(); this.extras.clear();
+    this.asked = { far: '', lights: '', effects: '', finish: '' };
+    this.onRestored?.();
+  };
+  onRestored: (() => void) | null = null;
+
+  /** Something that casts a shadow changed (or the sun moved). */
+  touchShadows() { this.renderer.shadowMap.needsUpdate = true; }
 
   get canvas() { return this.renderer.domElement; }
 
@@ -171,48 +203,33 @@ export class VizEngine {
     this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
     this.landKey = '';
     this.envDirty = true;
-    this.buildComposer();
+    this.touchShadows();
+    this.buildPasses();
     this.resize(this.size.w, this.size.h);
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
   }
 
-  private buildComposer() {
-    this.composer?.dispose();
-    this.gtao?.dispose();
-    this.bloom?.dispose();
-    this.bokeh?.dispose();
-    const w = Math.max(1, this.size.w), h = Math.max(1, this.size.h);
-    const pr = this.renderer.getPixelRatio();
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.q.msaa });
-    this.composer = new EffectComposer(this.renderer, rt);
-    this.farPass = new RenderPass(this.far, this.farCam);
-    this.mainPass = new RenderPass(this.scene, this.camera);
-    this.mainPass.clear = false;
-    this.mainPass.clearDepth = true;
-    this.composer.addPass(this.farPass);
-    this.composer.addPass(this.mainPass);
-    this.gtao = null;
-    if (this.q.ao) {
-      const g = new GTAOPass(this.scene, this.camera, w, h);
+  private buildPasses() {
+    this.freePasses();
+    // The depth of the scene is not needed after it was drawn: copying it out is slow on some cards.
+    this.sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.q.msaa, resolveDepthBuffer: false });
+    if (this.q.ao || this.q.restAo) {
+      const g = new GTAOPass(this.scene, this.camera, 1, 1);
       g.updateGtaoMaterial({ radius: 650, distanceExponent: 1.6, thickness: 900, scale: 1.15, samples: this.q.aoSamples, distanceFallOff: 1, screenSpaceRadius: false });
       g.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
       g.blendIntensity = 0.9;
       this.gtao = g;
-      this.composer.addPass(g);
     }
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 4000, aperture: 0.00002, maxblur: 0.006 });
     this.bokeh.enabled = false;
-    this.composer.addPass(this.bokeh);
-    this.bloom = null;
-    if (this.q.bloom) {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.5, 1.6);
-      this.composer.addPass(this.bloom);
-    }
-    this.composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GRADE_SHADER);
-    this.composer.addPass(this.grade);
+    if (this.q.bloom) this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.6);
     this.aaPass = this.q.aa === 'smaa' ? new SMAAPass() : this.q.aa === 'fxaa' ? new FXAAPass() : null;
-    if (this.aaPass) this.composer.addPass(this.aaPass);
+  }
+
+  private freePasses() {
+    for (const x of [this.sceneRT, ...this.spares, this.flat, this.sum, this.gtao, this.bloom, this.bokeh, this.aaPass]) x?.dispose();
+    this.spares = [null, null]; this.flat = this.sum = null;
+    this.gtao = null; this.bloom = null; this.bokeh = null; this.aaPass = null;
   }
 
   /** Shadows on or off (within what the quality mode allows). */
@@ -221,6 +238,7 @@ export class VizEngine {
     this.shadowsWanted = on;
     this.renderer.shadowMap.enabled = this.q.shadows && on;
     this.sun.castShadow = this.q.shadows && on;
+    this.touchShadows();
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
   }
 
@@ -242,14 +260,17 @@ export class VizEngine {
     if (!w || !h) return;
     this.size = { w, h };
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(w, h);
-    (this.grade.uniforms.aspect as { value: number }).value = w / h;
+    const W = this.canvas.width, H = this.canvas.height;
+    this.sceneRT.setSize(W, H);
+    this.spares.forEach((t) => t?.setSize(W, H));
+    this.flat?.setSize(W, H);
+    this.sum?.setSize(W, H);
+    for (const p of [this.gtao, this.bloom, this.bokeh, this.aaPass]) p?.setSize(W, H);
+    this.finish.aspect = w / h;
   }
 
   setCamera(cam: THREE.Camera) {
     this.camera = cam;
-    this.mainPass.camera = cam;
     if (this.gtao) this.gtao.camera = cam;
     if (this.bokeh) (this.bokeh as unknown as { camera: THREE.Camera }).camera = cam;
   }
@@ -312,12 +333,9 @@ export class VizEngine {
     this.renderer.toneMappingExposure = Math.pow(2, e.exposure) * L.exposure;
     // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
     if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
-    const g = this.grade.uniforms;
-    (g.brightness as { value: number }).value = e.brightness;
-    (g.contrast as { value: number }).value = e.contrast;
-    (g.saturation as { value: number }).value = e.saturation;
-    (g.warmth as { value: number }).value = e.warmth;
-    (g.vignette as { value: number }).value = e.vignette;
+    const { brightness, contrast, saturation, warmth, vignette } = e;
+    Object.assign(this.finish.grade, { brightness, contrast, saturation, warmth, vignette });
+    this.touchShadows();
     this.landscape?.setLight(L.night);
     this.updateWindowLights();
     this.updateLamps();
@@ -342,6 +360,7 @@ export class VizEngine {
     this.far.fog = new THREE.Fog(0xb9c6d2, fogFar * 0.05, fogFar);
     this.landscape.setLight(this.night);
     this.envDirty = true;
+    this.touchShadows();
   }
 
   /** Haze colour: the sky's colour near the horizon, from the sun's height. */
@@ -353,9 +372,11 @@ export class VizEngine {
   }
 
   /** The image-based light: the far layer (sky and landscape) captured in a cube map around the project. */
-  private updateEnvironment() {
-    if (!this.envDirty) return;
+  private updateEnvironment(quick: boolean) {
+    // While the hour is being changed the sky's light follows in steps of a tenth of a second.
+    if (!this.envDirty || (quick && this.envRT && performance.now() - this.envAt < 100)) return;
     this.envDirty = false;
+    this.envAt = performance.now();
     const size = this.q.envSize;
     if (!this.cubeRT || this.cubeRT.width !== size) { this.cubeRT?.dispose(); this.cubeRT = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }); }
     const cubeCam = new THREE.CubeCamera(1000, 6e7, this.cubeRT);
@@ -503,7 +524,11 @@ export class VizEngine {
     const k = this.lampK;
     const n = k > 0 ? this.q.maxLamps : 0;
     const cam = this.camera.position;
-    const pick = this.lampDefs.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2)).slice(0, n);
+    const near = this.lampDefs.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
+    // 6.1: always the same number of each kind, wherever the camera is: another number means new programs for everything.
+    const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
+    const s = Math.min(spots.length, Math.max(n - others.length, Math.round((n * spots.length) / Math.max(1, near.length))));
+    const pick = [...spots.slice(0, s), ...others.slice(0, n - s)];
     const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power},${d.range ?? ''}`).join(';');
     if (key === this.lampKey) {
       // Same fittings: only the strength follows the time of day (no new lights, no shader rebuild).
@@ -536,7 +561,7 @@ export class VizEngine {
   private syncFar() {
     const cam = this.camera as THREE.PerspectiveCamera;
     const persp = (cam as THREE.PerspectiveCamera).isPerspectiveCamera;
-    this.farPass.enabled = persp && !this.plainBackground;
+    this.farOn = persp && !this.plainBackground;
     if (persp) {
       this.farCam.position.copy(cam.position);
       this.farCam.quaternion.copy(cam.quaternion);
@@ -552,23 +577,132 @@ export class VizEngine {
       this.dome.follow(this.farCam, 4e7);
       if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
     }
-    this.mainPass.clear = !this.farPass.enabled;
-    this.scene.background = this.farPass.enabled ? null : (this.plainBackground ?? this.hazeColor());
+    this.scene.background = this.farOn ? null : (this.plainBackground ?? this.hazeColor());
     this.scene.environmentIntensity = (1 - this.interior * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
     this.fill.intensity = this.night * 0.25;
   }
 
-  render() {
+  /**
+   * 6.1: can the next frame (moving, resting, or one of the averaged ones) be drawn without a pause? Asks the graphics
+   * card for the programs that are missing; the views keep the last picture until they are ready.
+   */
+  ready(kind: 'quick' | 'full' | 'fine'): boolean {
+    const { programs: p, asked: a, q } = this;
     this.ensureLandscape();
-    this.updateEnvironment();
+    if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); }
+    // The sky's light is made from the far layer, and the programs of the scene are made for a scene with that light.
+    if (!p.ready) return false;
+    this.updateEnvironment(kind === 'quick');
+    const spots = this.lamps.filter((l) => (l as THREE.SpotLight).isSpotLight).length;
+    const lights = [this.mode, this.renderer.shadowMap.enabled, spots, this.lamps.length, this.windowLights.length].join();
+    if (kind !== 'quick' || a.lights !== lights) p.ask(this.scene, this.scene, this.camera, this.sceneRT, a.lights !== lights);
+    a.lights = lights;
+    const look = [this.mode, this.toneMap, this.finish.key].join();
+    if (a.finish !== look) {
+      a.finish = look;
+      this.finish.ahead((o, to) => p.ask(o, this.scene, this.camera, to), this.aaPass ? this.sceneRT : null);
+      if (this.aaPass) { const s = this.aaPass as unknown as Record<string, THREE.Material>; p.ask(flats([s._materialEdges, s._materialWeights]), this.scene, this.camera, this.sceneRT); p.ask(flats([s._materialBlend, s.material]), this.scene, this.camera, null); }
+    }
+    if (!p.ready) return false;
+    if (kind === 'fine' ? !(q.ao || q.restAo) : kind === 'quick' || !q.ao) return true;
+    if (a.effects !== this.mode && this.gtao) {
+      a.effects = this.mode;
+      const g = this.gtao as unknown as Record<string, THREE.Material>;
+      this.extras.ask(flats([g.normalMaterial, g.gtaoMaterial, g.pdMaterial, g.copyMaterial, g.blendMaterial]), this.scene, this.camera, this.sceneRT);
+    }
+    return this.extras.ready;
+  }
+
+  /** One frame with everything the quality has. */
+  render() { this.draw({}); }
+
+  /** 6.1: one frame of a moving view: the scene itself, `scale` of its width and height enlarged to the whole view. */
+  renderQuick(scale: number) { this.draw({ scale, ao: false, glow: false, dof: false, aa: this.q.msaa === 0 }); }
+
+  /**
+   * 6.1: frame n (0, 1, 2…) of a resting view: moved by a part of a pixel, and the sun by a part of its disc, and
+   * averaged with the frames before it. The edges get smooth, the shadows soft. show: the average is shown now.
+   */
+  refine(n: number, show: boolean) {
+    const W = this.canvas.width, H = this.canvas.height;
+    this.moved(n + 1, W, H, 0, 0, W, H, () => this.draw({ aa: false, ao: this.q.ao || this.q.restAo, sum: { share: 1 / (n + 1), show } }));
+  }
+
+  /** Runs fn with the camera moved by point k of an even spread within one pixel (and the sun within its disc), in a part of a W × H picture. */
+  private moved(k: number, W: number, H: number, x: number, y: number, w: number, h: number, fn: () => void) {
+    const cam = this.camera as THREE.PerspectiveCamera, { c, R } = this.bounds, at = this.sun.position.clone();
+    cam.setViewOffset(W, H, x + halton(k, 2) - 0.5, y + halton(k, 3) - 0.5, w, h);
+    cam.updateProjectionMatrix();
+    if (this.sun.castShadow) {
+      // A disc of about 1.2° (a little wider than the real sun: softer, natural shadow edges).
+      const d = at.clone().sub(c).normalize(), a = halton(k, 5) * Math.PI * 2, r = Math.sqrt(halton(k, 7)) * 0.021;
+      const u = new THREE.Vector3().crossVectors(d, Math.abs(d.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize(), v = new THREE.Vector3().crossVectors(d, u);
+      this.sun.position.copy(c).addScaledVector(d.addScaledVector(u, Math.cos(a) * r).addScaledVector(v, Math.sin(a) * r).normalize(), R * 3);
+      this.touchShadows();
+    }
+    try { fn(); } finally {
+      cam.clearViewOffset();
+      cam.updateProjectionMatrix();
+      this.sun.position.copy(at);
+      if (this.sun.castShadow) this.touchShadows();
+    }
+  }
+
+  private spare(not: THREE.WebGLRenderTarget) {
+    const i = this.spares[0] === not ? 1 : 0;
+    return (this.spares[i] ??= new THREE.WebGLRenderTarget(this.canvas.width, this.canvas.height, { type: THREE.HalfFloatType, depthBuffer: false }));
+  }
+
+  private draw(o: Partial<Frame>) {
+    const f: Frame = { scale: 1, ao: this.q.ao, glow: true, dof: true, aa: true, ...o };
+    const r = this.renderer, A = this.sceneRT, cam = this.camera;
+    r.info.reset();
+    this.ensureLandscape();
+    this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
     NIGHT.value = this.lampK;
-    // The colour grade pass only runs when a picture setting is not neutral (one full-screen pass less).
-    const g = this.grade.uniforms as Record<string, { value: number }>;
-    this.grade.enabled = ['brightness', 'contrast', 'saturation', 'warmth', 'vignette'].some((k) => Math.abs(g[k].value) > 1e-4);
-    this.composer.render();
+    const auto = r.autoClear;
+    r.autoClear = false;
+    A.viewport.set(0, 0, Math.round(A.width * f.scale), Math.round(A.height * f.scale));
+    r.setRenderTarget(A);
+    r.clear();
+    if (this.farOn) { r.render(this.far, this.farCam); r.setRenderTarget(A); r.clearDepth(); }
+    if (this.depthFirst) this.depthFirst.visible = true;
+    r.render(this.scene, cam);
+    if (this.depthFirst) this.depthFirst.visible = false;
+    // The effects: each one reads the picture and writes the next.
+    let at = A;
+    if (f.ao && this.gtao) { const to = this.spare(at); this.gtao.camera = cam; this.gtao.render(r, to, at, 0, false); at = to; }
+    if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); this.bokeh.camera = cam; this.bokeh.render(r, to, at, 0, false); at = to; }
+    if (f.glow && this.bloom) this.bloom.render(r, at, at, 0, false);
+    const last = f.aa ? this.aaPass : null;
+    this.finish.part = f.scale;
+    this.finish.renderToScreen = !last;
+    this.finish.into = f.sum ? { target: (this.sum ??= new THREE.WebGLRenderTarget(A.width, A.height, { type: THREE.HalfFloatType, depthBuffer: false })), ...f.sum } : null;
+    if (last && !f.sum) {
+      const to = (this.flat ??= new THREE.WebGLRenderTarget(A.width, A.height, { depthBuffer: false }));
+      this.finish.render(r, to, at);
+      last.renderToScreen = true;
+      last.render(r, to, to, 0, false);
+    } else this.finish.render(r, at, at);
+    r.setRenderTarget(null);
+    r.autoClear = auto;
+    this.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles };
+  }
+
+  /** Resolves when the graphics card has finished what it was given (so progress is told as it is). */
+  private async drawn() {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext, s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!s) return;
+    for (let i = 0; i < 20000; i++) {
+      const w = gl.clientWaitSync(s, 0, 0);
+      if (w !== gl.TIMEOUT_EXPIRED) break;
+      await new Promise((r) => { setTimeout(r, 2); });
+    }
+    gl.deleteSync(s);
   }
 
   /** Seconds the moving parts (water, curtains, bubbles) stand still at while a picture is made of many samples; null = they move. */
@@ -602,8 +736,8 @@ export class VizEngine {
     const tile = w * h > 2560 * 1440 ? 2 : 1;
     const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
     this.renderer.setPixelRatio(1);
-    const vig = (this.grade.uniforms.vignette as { value: number }).value;
-    if (tile > 1) (this.grade.uniforms.vignette as { value: number }).value = 0;
+    const grade = this.finish.grade, vig = grade.vignette;
+    if (tile > 1) grade.vignette = 0;
     this.busy = true;
     try {
       this.resize(tw, th);
@@ -616,7 +750,7 @@ export class VizEngine {
       }
     } finally {
       cam.clearViewOffset();
-      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      grade.vignette = vig;
       this.renderer.setPixelRatio(oldPR);
       this.resize(oldSize.w, oldSize.h);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
@@ -647,20 +781,8 @@ export class VizEngine {
     const g = out.getContext('2d')!;
     const tile = w * h > 2560 * 1440 ? 2 : 1;
     const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
-    const tmp = document.createElement('canvas');
-    tmp.width = tw; tmp.height = th;
-    const tg = tmp.getContext('2d', { willReadFrequently: true })!;
-    const acc = new Float32Array(tw * th * 4);
-    const vig = (this.grade.uniforms.vignette as { value: number }).value;
-    if (tile > 1) (this.grade.uniforms.vignette as { value: number }).value = 0;
-    const sunPos = this.sun.position.clone();
-    const { c, R } = this.bounds;
-    const base = sunPos.clone().sub(c).normalize();
-    const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
-    t0.crossVectors(base, Math.abs(base.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize();
-    t1.crossVectors(base, t0).normalize();
-    // Halton sequence for evenly spread jitters.
-    const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+    const grade = this.finish.grade, vig = grade.vignette;
+    if (tile > 1) grade.vignette = 0;
     this.renderer.setPixelRatio(1);
     let done = 0;
     this.busy = true;
@@ -670,34 +792,18 @@ export class VizEngine {
       this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
       for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) {
-        acc.fill(0);
         for (let k = 0; k < samples; k++) {
-          const jx = halton(k + 1, 2) - 0.5, jy = halton(k + 1, 3) - 0.5;
-          cam.setViewOffset(w, h, tx * tw + jx, ty * th + jy, tw, th);
-          cam.updateProjectionMatrix();
-          // The sun over a disc of about 1.2° (a little wider than the real sun: softer, natural shadow edges).
-          const ang = halton(k + 1, 5) * Math.PI * 2, rad = Math.sqrt(halton(k + 1, 7)) * 0.021;
-          const d = base.clone().addScaledVector(t0, Math.cos(ang) * rad).addScaledVector(t1, Math.sin(ang) * rad).normalize();
-          this.sun.position.copy(c).addScaledVector(d, R * 3);
-          this.render();
-          tg.clearRect(0, 0, tw, th);
-          tg.drawImage(this.canvas, 0, 0, tw, th, 0, 0, tw, th);
-          const px = tg.getImageData(0, 0, tw, th).data;
-          for (let i = 0; i < px.length; i++) acc[i] += px[i];
-          done++;
-          onProgress?.(done);
-          if (k % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+          this.moved(k + 1, w, h, tx * tw, ty * th, tw, th, () => this.draw({ aa: false, sum: { share: 1 / (k + 1), show: k === samples - 1 } }));
+          if (k % 2 === 1 || k === samples - 1) await this.drawn();
+          onProgress?.(++done);
           if (cancelled?.()) throw new Error('cancelled');
         }
-        const img = tg.createImageData(tw, th);
-        for (let i = 0; i < acc.length; i++) img.data[i] = Math.round(acc[i] / samples);
-        g.putImageData(img, tx * tw, ty * th);
+        g.drawImage(this.canvas, 0, 0, tw, th, tx * tw, ty * th, tw, th);
       }
     } finally {
       this.clock = clock;
       cam.clearViewOffset();
-      this.sun.position.copy(sunPos);
-      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      grade.vignette = vig;
       this.renderer.setPixelRatio(oldPR);
       this.resize(oldSize.w, oldSize.h);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = oldSize.w / oldSize.h;
@@ -725,7 +831,7 @@ export class VizEngine {
     const yaw0 = Math.atan2(look.y, look.x);
     const oldSize = { ...this.size };
     const oldPR = this.renderer.getPixelRatio();
-    const vig = (this.grade.uniforms.vignette as { value: number }).value;
+    const grade = this.finish.grade, vig = grade.vignette;
     const cam = new THREE.PerspectiveCamera(90, 1, (old as THREE.PerspectiveCamera).isPerspectiveCamera ? old.near : 20, 1e7);
     cam.position.copy(pos);
     const faces: { dir: THREE.Vector3; up: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; px: Uint8ClampedArray }[] = [];
@@ -735,7 +841,7 @@ export class VizEngine {
     const tg = tmp.getContext('2d', { willReadFrequently: true })!;
     this.busy = true;
     this.renderer.setPixelRatio(1);
-    (this.grade.uniforms.vignette as { value: number }).value = 0;
+    grade.vignette = 0;
     try {
       this.resize(face, face);
       this.setCamera(cam);
@@ -754,7 +860,7 @@ export class VizEngine {
       }
     } finally {
       this.setCamera(old);
-      (this.grade.uniforms.vignette as { value: number }).value = vig;
+      grade.vignette = vig;
       this.renderer.setPixelRatio(oldPR);
       this.resize(oldSize.w, oldSize.h);
       this.busy = false;
@@ -789,9 +895,9 @@ export class VizEngine {
     this.envRT?.dispose();
     this.cubeRT?.dispose();
     this.pmrem.dispose();
-    this.composer.dispose();
-    this.gtao?.dispose();
-    this.bloom?.dispose();
+    this.canvas.removeEventListener('webglcontextrestored', this.restored);
+    this.freePasses();
+    this.finish.dispose();
     for (const l of this.windowLights) l.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

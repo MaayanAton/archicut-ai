@@ -285,6 +285,20 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 .view3d-bar { align-items: center; flex-wrap: wrap; gap: 8px; overflow: visible; }
 .view3d-bar .seg button { min-height: 34px; padding: 0 10px; font-size: 14px; }
 .view3d-bar .check { min-height: 34px; font-size: 14px; }
+.view-menu { position: relative; }
+.view-card { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; z-index: 30; width: 320px; max-height: min(70vh, 520px); overflow: auto; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 10px 30px rgba(20, 24, 33, 0.18); padding: 12px; }
+.view-card .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.view-card .env-row.two { grid-template-columns: 84px 1fr; }
+.view-card .env-row .input { min-height: 36px; min-width: 0; }
+.view-wait { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3; display: flex; align-items: center; gap: 10px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); padding: 10px 18px; font-size: 14px; pointer-events: none; }
+.view-wait i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: view-wait 0.9s linear infinite; }
+@keyframes view-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .view-wait i { animation: none; } }
+@media (max-width: 900px) {
+  .view3d-bar { position: relative; }
+  .view-menu { position: static; }
+  .view-card { inset-inline: 8px; width: auto; max-height: 55vh; }
+}
 .sun { display: flex; align-items: center; gap: 6px; }
 .sun input[type='range'] { width: 110px; }
 .three-wrap { flex: 1; min-height: 0; position: relative; overflow: hidden; }

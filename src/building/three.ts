@@ -319,8 +319,11 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
 const groupCache = new Map<string, THREE.Group>();
 /** Drops the cached groups (after the texture quality changes). */
 export function clearGroupCache() { for (const g of groupCache.values()) g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); groupCache.clear(); }
+const primKeys = new WeakMap<BPrim[], string>();
+const keyOf = (p: BPrim[]) => { let k = primKeys.get(p); if (k === undefined) { k = JSON.stringify(p); primKeys.set(p, k); } return k; };
+
 export function solidGroup(s: BSolid): THREE.Group {
-  const key = `${s.id}|${s.key ?? JSON.stringify(s.prims)}`;
+  const key = `${s.id}|${s.key ?? keyOf(s.prims)}`;
   const hit = bV6.fresh ? undefined : groupCache.get(key);
   if (hit) return hit;
   const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean }>();
@@ -484,11 +487,13 @@ function cutSolid(s: BSolid, z: number): BSolid | null {
 }
 
 export function solidsBounds(solids: BSolid[]): { c: THREE.Vector3; R: number; box: THREE.Box3 } {
-  const box = new THREE.Box3();
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  const add = (x: number, y: number, z: number) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; };
   for (const s of solids) for (const pr of s.prims) {
-    if (pr.t === 'prism') for (const p of pr.poly) { box.expandByPoint(new THREE.Vector3(p.x, p.y, linAt(pr.z0, p))); box.expandByPoint(new THREE.Vector3(p.x, p.y, linAt(pr.z1, p))); }
-    else { box.expandByPoint(new THREE.Vector3(pr.c.x - pr.r, pr.c.y - pr.r, pr.z0)); box.expandByPoint(new THREE.Vector3(pr.c.x + pr.r, pr.c.y + pr.r, pr.z1)); }
+    if (pr.t === 'prism') for (const p of pr.poly) { add(p.x, p.y, linAt(pr.z0, p)); add(p.x, p.y, linAt(pr.z1, p)); }
+    else { add(pr.c.x - pr.r, pr.c.y - pr.r, pr.z0); add(pr.c.x + pr.r, pr.c.y + pr.r, pr.z1); }
   }
+  const box = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
   if (box.isEmpty()) box.set(new THREE.Vector3(-1000, -1000, 0), new THREE.Vector3(10000, 8000, 3000));
   const c = box.getCenter(new THREE.Vector3());
   const R = Math.max(2000, box.getSize(new THREE.Vector3()).length() / 2);
@@ -528,7 +533,11 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     renderer.shadowMap.enabled = true;
     const scene = new THREE.Scene();
     const solids = visibleSolids(model, o);
-    for (const s of solids) scene.add(solidGroup(s).clone());
+    for (const s of solids) {
+      const g = solidGroup(s).clone();
+      g.traverse((o) => { o.visible = true; }); // the live 3D view may have hidden them behind its joined meshes
+      scene.add(g);
+    }
     const sb = solidsBounds(solids);
     const { box } = sb;
     let { c, R } = sb;

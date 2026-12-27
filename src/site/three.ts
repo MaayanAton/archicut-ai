@@ -170,8 +170,6 @@ function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainMod
     m.receiveShadow = true;
     m.userData.id = id;
     m.userData.surface = true;
-    m.userData.batchable = true;
-    m.userData.noCast = true;
     g.add(m);
   }
   g.userData.layer = layer;
@@ -275,7 +273,6 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     m.castShadow = role !== 'water6';
     m.receiveShadow = true;
     m.userData.id = id;
-    m.userData.batchable = true;
     g.add(m);
   }
   for (const { f, geos } of byTex.values()) {
@@ -285,7 +282,6 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     m.castShadow = true;
     m.receiveShadow = true;
     m.userData.id = id;
-    m.userData.batchable = true;
     g.add(m);
   }
   if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer);
@@ -415,7 +411,7 @@ export function renderSnapshot(d: SiteData, model: SiteModel, view: 'iso' | 'per
     const layers = surfaceLayers(model);
     for (const it of model.items) {
       const g = elementGroup(it.e.id, it.s, model.terrain, step, undefined, layers.get(it.s)).clone();
-      g.traverse((o) => { o.visible = true; }); // the live 3D view may have hidden them behind its batch
+      g.traverse((o) => { o.visible = true; }); // the live 3D view may have hidden them behind its joined meshes
       scene.add(g);
     }
     const { c, R } = siteBounds(model, zMin);
@@ -443,54 +439,4 @@ export function renderSnapshot(d: SiteData, model: SiteModel, view: 'iso' | 'per
     renderer.dispose();
     renderer.forceContextLoss();
   }
-}
-
-/**
- * Big projects: one mesh per material for the whole site instead of a few meshes per element, so the GPU gets
- * a handful of draw calls. The element groups stay in the scene, hidden, for picking and selection boxes.
- */
-const mat0 = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material[0] : m.material);
-
-export function batchGroup(content: THREE.Group): THREE.Group {
-  content.updateMatrixWorld(true);
-  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const flatMats = new Set<THREE.Material>(); // surfaces on the ground: they cast no shadow
-  for (const g of content.children) for (const o of g.children) {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.userData.batchable) continue;
-    if (mesh.userData.noCast) flatMats.add(mesh.material as THREE.Material);
-    const src = mesh.geometry;
-    const clean = new THREE.BufferGeometry();
-    clean.setAttribute('position', src.getAttribute('position').clone());
-    if (src.getAttribute('normal')) clean.setAttribute('normal', src.getAttribute('normal').clone());
-    else clean.computeVertexNormals();
-    if (src.getAttribute('uv') && (mat0(mesh) as THREE.MeshStandardMaterial).map) clean.setAttribute('uv', src.getAttribute('uv').clone());
-    // 6.0 foliage: shade and wind sway per vertex.
-    for (const a of ['color', 'sway']) if (src.getAttribute(a) && (mesh.material as THREE.Material).userData.foliage) clean.setAttribute(a, src.getAttribute(a).clone());
-    if (src.index) clean.setIndex(src.index.clone());
-    const geo = clean.index ? clean.toNonIndexed() : clean;
-    geo.applyMatrix4(mesh.matrixWorld);
-    const mat = mesh.material as THREE.Material;
-    if (!byMat.has(mat)) byMat.set(mat, []);
-    byMat.get(mat)!.push(geo);
-    mesh.visible = false;
-  }
-  const out = new THREE.Group();
-  out.userData.batch = true;
-  for (const [mat, geos] of byMat) {
-    const merged = mergeGeometries(geos, false);
-    geos.forEach((x) => x.dispose());
-    if (!merged) continue;
-    const m = new THREE.Mesh(merged, mat);
-    m.castShadow = !flatMats.has(mat);
-    m.receiveShadow = true;
-    out.add(m);
-  }
-  return out;
-}
-
-/** Shows the element meshes again and removes the batch (before a change is drawn). */
-export function unbatch(content: THREE.Group, batch: THREE.Group | null) {
-  if (batch) { batch.parent?.remove(batch); batch.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-  for (const g of content.children) for (const o of g.children) if (o.userData.batchable) o.visible = true;
 }

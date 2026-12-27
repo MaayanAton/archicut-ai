@@ -16,7 +16,7 @@ import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
-import { batchGroup, elementGroup, finalSiteObjects, presetDir, siteBounds, surfaceLayers, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -34,11 +34,13 @@ const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
 import { setBuildingLook } from '../../building/three';
 import { setTextureQuality } from '../../materials/three';
 import { VizEngine, type LampDef } from '../../render6/engine';
-import { AutoQuality, QUALITY } from '../../render6/quality';
+import { QUALITY, autoStep } from '../../render6/quality';
+import { Batcher } from '../../render6/batch';
+import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
-import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 
 type SProject = Extract<Project, { type: 'site' }>;
@@ -56,15 +58,12 @@ interface St {
   selBox: THREE.Box3Helper | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
-  batch: THREE.Group | null;
-  batchTimer: number;
   tween: Tween | null;
-  auto: AutoQuality | null;
+  /** 6.1: the elements joined by material, and what is drawn when. */
+  batcher: Batcher;
+  live: Live;
   updateWalk?: () => void;
 }
-
-/** Above this many elements the 3D view merges the elements into one mesh per material. */
-const BATCH_MIN = 250;
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
   { v: 'iso', label: 'איזומטרי' },
@@ -107,7 +106,10 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const [speed, setSpeed] = useState(1.4);
   const [eyeH, setEyeH] = useState(1600);
   const [q, chooseQ, autoMove] = useQualityChoice();
+  const qRef = useRef({ q, autoMove });
+  qRef.current = { q, autoMove };
   const [qKey, setQKey] = useState(0);
+  const [waiting, setWaiting] = useState(false);
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false), 'park');
   const sel = useSiteUi((s) => s.sel);
   const dataRef = useRef(d);
@@ -135,9 +137,9 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
-    const content = new THREE.Group();
-    eng.scene.add(content);
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => {}, bounds: { c: new THREE.Vector3(), R: 10000 }, batch: null, batchTimer: 0, tween: null, auto: null };
+    const content = new THREE.Group(), batcher = new Batcher(content);
+    eng.scene.add(content, batcher.group, batcher.first);
+    eng.depthFirst = batcher.first;
     const plain = new THREE.Color(0xeef1f4);
     const fitClip = () => {
       const { c, R } = s.bounds;
@@ -152,20 +154,23 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         ortho.updateProjectionMatrix();
       }
     };
-    // Several changes in one moment (content, lights, selection, size) are drawn once, in the next frame.
-    let frame = 0, lastFrame = 0;
-    const draw = (now: number) => {
-      frame = 0;
-      if (eng.busy) return;
-      fitClip();
-      if (eng.camera !== s.camera) eng.setCamera(s.camera);
-      eng.plainBackground = s.camera === ortho ? plain : null;
-      eng.refreshNear();
-      eng.render();
-      if (s.auto) { if (now - lastFrame > 150) s.auto.pause(); s.auto.frame(now); }
-      lastFrame = now;
-    };
-    s.render = () => { if (frame) return; frame = requestAnimationFrame(draw); };
+    const live = new Live(eng, {
+      before() {
+        fitClip();
+        if (eng.camera !== s.camera) eng.setCamera(s.camera);
+        eng.plainBackground = s.camera === ortho ? plain : null;
+        eng.refreshNear();
+      },
+      after() {},
+      idle: (ms) => (!batcher.pending ? null : batcher.work(ms) ? 'done' : 'more'),
+      level(dir) {
+        const { q: now, autoMove: move } = qRef.current, to = now.choice === 'auto' ? autoStep(project.id, now.mode, dir) : null;
+        if (to) move(to);
+      },
+      waiting: setWaiting,
+    });
+    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
@@ -198,6 +203,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     };
     const onMove = (ev: PointerEvent) => {
       const w = walkRef.current;
+      live.touch();
       if (w.on && down && ev.buttons) {
         w.yaw -= (ev.movementX || 0) * 0.004;
         w.pitch = Math.max(-1.2, Math.min(1.2, w.pitch - (ev.movementY || 0) * 0.004));
@@ -249,7 +255,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       s.render();
     };
 
-    let raf = 0, lastAnim = 0;
+    let raf = 0;
     const tick = (now: number) => {
       const w = walkRef.current;
       const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
@@ -276,7 +282,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         if (k >= 1) s.tween = null;
         s.render();
       }
-      if (eng.animated && !document.hidden && now - lastAnim > 33) { lastAnim = now; s.render(); }
+      live.tick(now);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -302,17 +308,17 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     resize();
     return () => {
       cancelAnimationFrame(raf);
-      cancelAnimationFrame(frame);
-      window.clearTimeout(s.batchTimer);
       ro.disconnect();
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
       controls.dispose();
+      batcher.clear();
       eng.scene.remove(content);
       eng.dispose();
       el.innerHTML = '';
       st.current = null;
       fitted.current = false;
+      joinedFor.current = -1;
       lastTerrain.current = null;
     };
   }, [project.id, setData]);
@@ -323,10 +329,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     if (!s) return;
     setBuildingLook(q.mode !== 'performance');
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    s.batcher.clear();
     s.eng.setQuality(q.mode);
-    s.auto = q.choice === 'auto' ? new AutoQuality((m) => autoMove(m), q.mode) : null;
+    s.live.reset();
     setQKey((k) => k + 1);
-  }, [q.mode, q.choice, project.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q.mode, project.id]);
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
@@ -334,6 +341,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   /** 6.1: the site for the professional render, at full detail. */
   const finalScene = async () => { const t = st.current?.terrain; return { roots: t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [], holes: holesRef.current }; };
   const fitted = useRef(false);
+  const joinedFor = useRef(-1);
   useEffect(() => {
     const s = st.current;
     if (!s || !qKey) return;
@@ -362,16 +370,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (g.parent !== s.content) s.content.add(g);
     }
     for (const c of s.content.children.slice()) if (!keep.has(c)) { s.content.remove(c); c.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-    // Big projects are drawn from one merged mesh per material. After a change the elements are drawn one by one
-    // until the batch is rebuilt, shortly after the last change (so dragging stays responsive).
-    window.clearTimeout(s.batchTimer);
-    unbatch(s.content, s.batch);
-    s.batch = null;
-    if (model.items.length > BATCH_MIN) {
-      const build = () => { const ss = st.current; if (!ss) return; ss.batch = batchGroup(ss.content); ss.eng.scene.add(ss.batch); ss.render(); };
-      if (!fitted.current) build();
-      else s.batchTimer = window.setTimeout(build, 400);
-    }
+    // The elements are drawn as one joined mesh per material. After a change they are drawn one by one until the
+    // materials it touched are joined again, in the next pause (so dragging stays responsive).
+    const fresh = joinedFor.current !== qKey;
+    joinedFor.current = qKey;
+    s.batcher.sync();
+    if (fresh) s.batcher.work(Infinity);
+    s.eng.touchShadows();
     const b = siteBounds(model, s.terrain.userData.zMin as number);
     s.bounds = { c: b.c, R: b.R };
     // The landscape around the site meets it at the lowest point of its edge.
@@ -617,12 +622,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" />
           <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
-          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} onClick={() => startWalk()}>{Icons.walk} סיור בגובה העיניים</button>
-          <Check checked={shadows} onChange={setShadows}>צללים</Check>
-          <Check checked={night} onChange={setNight}>מצב לילה (תאורה)</Check>
-          <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} aria-label="סיור בגובה העיניים" title="הליכה בגובה העיניים" onClick={() => startWalk()}>{Icons.walk} סיור</button>
+          <ViewMenu>
+            <Check checked={shadows} onChange={setShadows}>צללים</Check>
+            <div className="env-row two"><span>הטלה</span><Seg value={proj} options={[{ v: 'persp', label: 'פרספקטיבה' }, { v: 'ortho', label: 'מקבילי' }]} onChange={(v) => { setProj(v); if (walk) stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, v); }} ariaLabel="סוג הטלה" /></div>
+            <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
+          </ViewMenu>
           <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
           <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
           <button className={`btn sm primary ${panel === 'studio' ? 'active' : ''}`} aria-pressed={panel === 'studio'} onClick={() => setPanel(panel === 'studio' ? null : 'studio')}>{Icons.photo} סטודיו להדמיה</button>
@@ -630,6 +636,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       )}
       <div className="three-wrap">
         <div className="three-host" ref={host} data-testid="site-3d" />
+        {waiting && <Preparing />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור">

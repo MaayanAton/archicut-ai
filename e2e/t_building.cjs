@@ -149,8 +149,10 @@ const toastText = async (page) => (await page.locator('.toast').allInnerTexts())
   await page.waitForTimeout(1500);
   const ink = await canvasInk(page, '[data-testid="bld-3d"]');
   check(ink > 0.05, `3D view draws the model (${(ink * 100).toFixed(0)}% of the canvas)`);
+  await page.getByRole('button', { name: 'תצוגה', exact: true }).click();
   for (const lbl of ['גגות', 'תקרות', 'ריהוט']) check(await page.getByText(lbl, { exact: true }).count() >= 1, `3D has a "${lbl}" toggle`);
   await page.getByText('חתך אופקי (1.20 מ׳)').click();
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(800);
   const ink2 = await canvasInk(page, '[data-testid="bld-3d"]');
   check(ink2 > 0.03, 'horizontal cutaway still draws the model');

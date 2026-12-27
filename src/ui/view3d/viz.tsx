@@ -2,7 +2,7 @@
 // the light and colour settings. The settings of a project are saved in the project (data.viz), so its renders can
 // be made again exactly; the quality mode belongs to the device (it depends on its graphics card).
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { VizData } from '../../building/types';
 import { LANDSCAPES, type LandscapeId } from '../../render6/landscape';
 import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, type QualityMode } from '../../render6/quality';
@@ -107,14 +107,50 @@ export function useQualityChoice(): [{ choice: QualityChoice; mode: QualityMode 
   return [st, choose, autoMove];
 }
 
+/** 6.1: the quality of the working view (the final render has its own, in the studio). */
 export function QualityPick({ choice, mode, onChange }: { choice: QualityChoice; mode: QualityMode; onChange: (c: QualityChoice) => void }) {
   return (
-    <select className="input level-pick" value={choice} onChange={(e) => onChange(e.target.value as QualityChoice)} aria-label="איכות תלת־ממד" title={choice === 'auto' ? `אוטומטי: כרגע ${QUALITY[mode].label}. ${QUALITY[mode].hint}` : QUALITY[mode].hint}>
-      <option value="auto">{choice === 'auto' ? `אוטומטי (${QUALITY[mode].label})` : 'איכות אוטומטית'}</option>
-      {QUALITY_ORDER.map((m) => <option key={m} value={m}>{QUALITY[m].label}</option>)}
-    </select>
+    <>
+      <label className="env-row two"><span>איכות התצוגה</span>
+        <select className="input" value={choice} onChange={(e) => onChange(e.target.value as QualityChoice)} aria-label="איכות תלת־ממד">
+          <option value="auto">{choice === 'auto' ? `אוטומטית (כרגע ${QUALITY[mode].label})` : 'אוטומטית, לפי המחשב'}</option>
+          {QUALITY_ORDER.map((m) => <option key={m} value={m}>{QUALITY[m].label}</option>)}
+        </select>
+      </label>
+      <p className="small muted env-note">{choice === 'auto' ? 'האיכות משתנה לבד לפי מהירות המחשב. ' : `${QUALITY[mode].hint} `}איכות התמונה הסופית נבחרת בנפרד, בסטודיו להדמיה.</p>
+    </>
   );
 }
+
+/** 6.1: what the view shows and how, in one card under one button. It stays open while it is used. */
+export function ViewMenu({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const c = card.current, bar = box.current?.closest('.toolbar');
+    if (!open || !c || !bar) return;
+    // The card stays inside the view when its button is near the edge.
+    const shift = bar.getBoundingClientRect().left + 8 - c.getBoundingClientRect().left;
+    if (shift > 0) c.style.transform = `translateX(${shift}px)`;
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.code !== 'Escape') return; e.stopPropagation(); setOpen(false); box.current?.querySelector('button')?.focus(); };
+    document.addEventListener('pointerdown', out, true);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', esc, true); };
+  }, [open]);
+  return (
+    <div className="view-menu" ref={box}>
+      <button type="button" className={`btn sm ${open ? 'active' : ''}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>{Icons.eye} תצוגה</button>
+      {open && <div className="view-card" ref={card} role="dialog" aria-label="מה מוצג בתצוגה">{children}</div>}
+    </div>
+  );
+}
+
+/** 6.1: the graphics card still prepares the picture (the first time, or when the lamps are lit). */
+export const Preparing = () => <div className="view-wait" role="status"><i aria-hidden="true" />מכין את התצוגה…</div>;
 
 // ---------------------------------------------------------------- time and landscape HUD
 
@@ -144,10 +180,10 @@ export function VizHud({ s, set, night, setNight, compact = false }: { s: VizSta
       <output className="hud-time" aria-live="off">{fmtHour(hour)}</output>
       {!compact && (
         <div className="hud-chips" role="group" aria-label="שעות מוכנות">
-          {TIME_PRESETS.filter((p) => p.id !== 'night').map((p) => {
-            const h = presetHour(p.id, s.day, s.lat);
-            const on = !night && Math.abs(s.hour - h) < 0.08;
-            return <button key={p.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => { setNight(false); set({ hour: Math.round(h * 20) / 20 }); }}>{p.label}</button>;
+          {TIME_PRESETS.map((p) => {
+            const h = presetHour(p.id, s.day, s.lat), dark = p.id === 'night';
+            const on = dark ? night : !night && Math.abs(s.hour - h) < 0.08;
+            return <button key={p.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} title={dark ? 'לילה עם תאורה מלאכותית. לחיצה נוספת מחזירה את השעה שנבחרה.' : undefined} onClick={() => { if (dark) { setNight(!night); return; } setNight(false); set({ hour: Math.round(h * 20) / 20 }); }}>{p.label}</button>;
           })}
         </div>
       )}

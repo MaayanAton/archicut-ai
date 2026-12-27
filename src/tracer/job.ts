@@ -5,6 +5,7 @@
 import type { TraceCamera, TraceScene } from './core';
 import { lightScale } from './denoise';
 import { Film } from './film';
+import { halfTable } from './half';
 import { Picture, castOf, meter, prepare, type Aids } from './picture';
 import type { Answer, Order } from './worker';
 
@@ -209,7 +210,9 @@ export class RenderJob {
       const plate = this.pic.px.slice(t0 * w * 3, t1 * w * 3);
       if (above) plate.set(above, 0);
       above = this.pic.px.slice(Math.max(0, y1 - EDGE) * w * 3, y1 * w * 3);
-      await this.band(new Film(w, t1 - t0, plate), t0, y0, y1, b / bands, 1 / bands);
+      const film = new Film(w, t1 - t0, plate);
+      film.exposure = this.exposure;
+      await this.band(film, t0, y0, y1, b / bands, 1 / bands);
       if (this.gone()) return;
     }
   }
@@ -231,13 +234,18 @@ export class RenderJob {
     let cleanMs = 0;
     // One brightness scale for all tiles and bands, so that none of them differs from its neighbours.
     this.scale = lightScale(film);
+    const light = new Picture(w, h);
     if (spec.weights) {
-      await this.clean(film, 0, h, (x, y, tw, th, rgb, m, ms) => { cleanMs += ms; small.put(x, y, tw, th, rgb, m); });
+      await this.clean(film, 0, h, (x, y, tw, th, rgb, m, ms) => { cleanMs += ms; light.put(x, y, tw, th, rgb, m); });
       if (this.gone()) return;
       this.cleanRate = (w * h) / Math.max(1, cleanMs);
-    } else small.put(0, 0, w, h, film.view(0, 0, w, h));
+    } else light.put(0, 0, w, h, film.features(0, 0, w, h), undefined, 9);
+    // The exposure is measured on the whole picture, and then decides how its edges are mixed.
+    const H = halfTable(), over = () => small.put(0, 0, w, h, film.overPlate(0, 0, w, h, Float32Array.from(light.px, (v) => H[v])));
+    over();
+    this.exposure = film.exposure = meter(small);
+    over();
     this.look = small;
-    this.exposure = meter(small);
     this.cast = castOf(small, film, this.exposure);
     this.aids = prepare(small, this.exposure, this.cast);
     this.estimate(0, 0);
@@ -290,7 +298,7 @@ export class RenderJob {
     this.phase = 'clean'; this.onChange();
     let n = 0;
     await this.clean(film, y0 - t0, y1 - t0, (x, y, tw, th, rgb, m, _ms, of) => {
-      this.pic.put(x, t0 + y, tw, th, rgb, m);
+      this.pic.put(x, t0 + y, tw, th, film.overPlate(x, y, tw, th, rgb), m);
       this.onTile(x + m.l, t0 + y + m.t, tw - m.l - m.r, th - m.t - m.b);
       n++;
       this.estimate(share, part * (1 - cleanPart + (cleanPart * n) / of));
@@ -323,7 +331,7 @@ export class RenderJob {
     });
   }
 
-  /** Cleans rows a … b of a film in overlapping tiles; m is the border of a tile that belongs to its neighbours. */
+  /** Cleans rows a … b of a film in overlapping tiles (light only, without the background); m is the border of a tile that belongs to its neighbours. */
   private async clean(film: Film, a: number, b: number, take: (x: number, y: number, w: number, h: number, rgb: Float32Array, m: Border, ms: number, of: number) => void) {
     const { w, h } = film, scale = this.scale;
     const nx = Math.max(1, Math.round(w / 480)), ny = Math.max(1, Math.round((b - a) / 480)), parts: (Area & { m: Border })[] = [];
@@ -334,7 +342,7 @@ export class RenderJob {
     }
     await this.all(parts.map((q) => ({
       make: () => ({ t: 'clean', id: 0, px: film.features(q.x, q.y, q.w, q.h), w: q.w, h: q.h, scale }),
-      done: (rgb, ms) => take(q.x, q.y, q.w, q.h, film.overPlate(q.x, q.y, q.w, q.h, rgb), q.m, ms, parts.length),
+      done: (rgb, ms) => take(q.x, q.y, q.w, q.h, rgb, q.m, ms, parts.length),
     })));
   }
 }

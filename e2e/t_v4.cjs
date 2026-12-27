@@ -263,13 +263,15 @@ async function pickMaterial(scope, query, label) {
   await page.waitForTimeout(2000);
   const ink = await canvasInk(page, '[data-testid="bld-3d"]');
   check(ink > 0.05, `3D draws the designed house (${(ink * 100).toFixed(0)}% of the canvas)`);
-  await page.getByText('מצב לילה (תאורה)').click();
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
   await page.waitForTimeout(1200);
   const inkN = await canvasInk(page, '[data-testid="bld-3d"]');
   check(inkN > 0.05, `night mode draws the scene with its lights (${(inkN * 100).toFixed(0)}%)`);
   await page.screenshot({ path: 'shots/t-v4-night.png' });
-  await page.getByText('מצב לילה (תאורה)').click();
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
+  await page.getByRole('button', { name: 'תצוגה', exact: true }).click();
   await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('performance');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(1500);
   check(await canvasInk(page, '[data-testid="bld-3d"]') > 0.05, 'the performance 3D quality (5.0 look) still draws the model');
   await page.screenshot({ path: 'shots/t-v4-3d.png' });

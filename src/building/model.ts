@@ -152,7 +152,17 @@ export function slotFinish(f: Furniture, c: Part['c'], color: string): FinishLik
   return t;
 }
 
+/** 6.1: the parts of every item as they were last made: dragging one item does not make the others again. */
+const madeItems = new WeakMap<Furniture, { key: string; prims: BPrim[] }>();
 function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
+  const key = `${levelZ}|${JSON.stringify(f)}`, old = madeItems.get(f);
+  if (old?.key === key) return old.prims;
+  const prims = makeItem(f, levelZ);
+  madeItems.set(f, { key, prims });
+  return prims;
+}
+
+function makeItem(f: Furniture, levelZ: number): BPrim[] {
   const item = furn(f.kind);
   const z = levelZ + f.elev;
   const out: BPrim[] = [];

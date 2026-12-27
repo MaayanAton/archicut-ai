@@ -43,7 +43,9 @@ const { clickWorld, planIds, canvasInk } = require('./site_lib.cjs');
   await page.getByRole('tab', { name: /תלת/ }).click();
   await page.waitForSelector('[data-testid="site-3d"] canvas');
   await page.waitForTimeout(4000);
+  await page.getByRole('button', { name: 'תצוגה', exact: true }).click();
   check(await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).inputValue() === 'balanced', 'the quality choice is kept (balanced)');
+  await page.keyboard.press('Escape');
   const ink = await canvasInk(page, '[data-testid="site-3d"]');
   check(ink > 0.3, `the site draws in 3D (${(ink * 100).toFixed(0)}% of the view)`);
   check(await page.getByRole('slider', { name: 'שעה ביום' }).count() === 1, 'the time-of-day bar is shown');
@@ -56,11 +58,11 @@ const { clickWorld, planIds, canvasInk } = require('./site_lib.cjs');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
   check(!(await page.locator('.three-hint').first().innerText()).includes('W/A/S/D'), 'Esc leaves the walkthrough');
-  await page.getByRole('checkbox', { name: /מצב לילה/ }).check();
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
   await page.waitForTimeout(2000);
   const ink2 = await canvasInk(page, '[data-testid="site-3d"]');
   check(ink2 > 0.1, 'night mode draws (lamps on)');
-  await page.getByRole('checkbox', { name: /מצב לילה/ }).uncheck();
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
 
   // ---- the plan and sections still use the plain shapes; the data saved is the same kind of element ----
   await page.getByRole('tab', { name: /תוכנית/ }).click();
