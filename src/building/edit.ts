@@ -8,6 +8,7 @@ import type { BuildingModel } from './model';
 import { columnOutline, furnitureOutline, shownEl } from './model';
 import { stairGeom } from './stairs';
 import { fitOpening, wallLength } from './openings';
+import { pocketReach } from './doors61';
 import { furn } from './furniture';
 
 export type ElType = 'wall' | 'opening' | 'room' | 'furniture' | 'stair' | 'column' | 'beam' | 'slab' | 'roof' | 'annotation' | 'floorZone';
@@ -315,9 +316,18 @@ export function nearestWall(d: BuildingData, levelId: string, p: Vec2, tol: numb
 
 /** Places an opening on a wall near s (snapped to 10 mm), or returns a reason why it cannot be placed. */
 export function placeOpening(d: BuildingData, wall: Wall, base: Omit<Opening, 'pos' | 'wallId'>, s: number): { o: Opening } | { error: string } {
-  const pos = fitOpening(wall, d.openings, base.width, Math.round(s / 10) * 10, base.id, base.phase);
-  if (pos === null) return { error: `אין בקיר מקום פנוי לפתח ברוחב ${(base.width / 1000).toFixed(2)} מ׳.` };
-  return { o: { ...base, wallId: wall.id, pos } };
+  const at = Math.round(s / 10) * 10;
+  // 6.1: a pocket door also needs free wall for its pocket; when one side has no room, the other side is tried.
+  const tries = [base, ...(base.pocket === 'single' ? [{ ...base, hinge: base.hinge === 'start' ? 'end' as const : 'start' as const }] : [])];
+  let best: Opening | null = null;
+  for (const b of tries) {
+    const pos = fitOpening(wall, d.openings, b.width, at, b.id, b.phase, pocketReach(b));
+    if (pos !== null && (!best || Math.abs(pos - at) < Math.abs(best.pos - at) - 1)) best = { ...b, wallId: wall.id, pos };
+  }
+  if (best) return { o: best };
+  const [l, r] = pocketReach(base);
+  if (l || r) return { error: `אין בקיר מקום לדלת כיס: נדרש אורך פנוי של ${((base.width + l + r) / 1000).toFixed(2)} מ׳ (הדלת והכיס שלה).` };
+  return { error: `אין בקיר מקום פנוי לפתח ברוחב ${(base.width / 1000).toFixed(2)} מ׳.` };
 }
 
 /** Four walls around a rectangle. Dimensions are measured on the outside faces (outside = true) or on the centre lines. */

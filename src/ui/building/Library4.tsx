@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { FURNITURE, FURN_CATEGORIES, LIBRARY, ROOM_TAGS, searchFurniture, type FurnItem, type RoomTag } from '../../building/furniture';
 import { OPENING_PRESETS, openingDef } from '../../building/openings';
-import { FurnPreview } from './Panels';
+import { FurnPreview, PocketIcon } from './Panels';
 import { MField } from '../site/fields';
 import { useBldUi } from './bldUi';
 
@@ -128,6 +128,7 @@ export function OpeningPresets() {
 /** A small elevation of a preset: its outline in a wall. */
 function PresetIcon({ id }: { id: string }) {
   const p = OPENING_PRESETS.find((x) => x.id === id)!;
+  if (p.pocket) return <PocketIcon two={p.pocket === 'double'} />;
   const W = 60, H = 46, k = Math.min(40 / Math.max(p.w, 600), 40 / Math.max(p.sill + p.h, 2400));
   const x0 = W / 2 - (p.w * k) / 2, x1 = W / 2 + (p.w * k) / 2, yb = H - 3 - p.sill * k, yt = H - 3 - (p.sill + p.h) * k;
   let d = `M${x0} ${yb}L${x1} ${yb}L${x1} ${yt}L${x0} ${yt}Z`;

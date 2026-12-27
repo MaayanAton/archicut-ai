@@ -196,6 +196,14 @@ export interface Opening extends ElExtra {
   /** 6.0: the leaves fold (accordion glass wall) instead of sliding. A separate field (not a variant), so that 5.0
    *  keeps it when it opens and saves the project. */
   fold?: boolean;
+  /** 6.1: a pocket door: one leaf, or two, that slide into the wall. With one leaf, hinge says towards which end. */
+  pocket?: 'single' | 'double';
+  /** 6.1: how far the door stands open, 0 … 1. Without it: swinging doors stand open, sliding ones closed. */
+  open?: number;
+  /** 6.1: material of the leaf (with its colour), instead of the plain leaf colour. */
+  leafFin?: Finish;
+  /** 6.1: a leaf with a glass pane in a frame (divV / divH = its glazing bars). */
+  leafGlass?: boolean;
 }
 
 /** 6.0: glass types. Stored as a word, so older versions ignore it and draw clear glass. */

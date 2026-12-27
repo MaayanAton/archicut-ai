@@ -6,12 +6,14 @@ import { finishMaterial, finishRepeat } from '../materials/three';
 import type { FinishLike } from '../materials/finish';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { type Vec2, v2 } from '../geometry/vec';
-import type { SiteData } from './types';
+import type { SiteData, SiteElement } from './types';
 import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
 import { linAt } from './prims';
-import { insetPolygon, pointInPoly, triangulate } from './poly';
+import { insetPolygon, triangulate } from './poly';
 import { elementOutline } from './outline';
+import { groundGrid } from './drape';
+import { orderOf } from './order';
 import type { TerrainModel } from './terrain';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
@@ -27,77 +29,6 @@ export function material(color: string, role: string): THREE.Material {
     matCache.set(key, m);
   }
   return m;
-}
-
-/** Subdivide triangles until every edge is shorter than step, sharing midpoints so the mesh stays watertight. */
-function subdivide(pts: Vec2[], tris: [number, number, number][], step: number, maxTris = 60000) {
-  const P = pts.slice();
-  const mid = new Map<string, number>();
-  const midOf = (a: number, b: number) => {
-    const k = a < b ? `${a},${b}` : `${b},${a}`;
-    let i = mid.get(k);
-    if (i === undefined) { i = P.length; P.push(v2((P[a].x + P[b].x) / 2, (P[a].y + P[b].y) / 2)); mid.set(k, i); }
-    return i;
-  };
-  let cur = tris;
-  for (let iter = 0; iter < 12; iter++) {
-    const next: [number, number, number][] = [];
-    let split = false;
-    for (const [a, b, c] of cur) {
-      const l = Math.max(Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y), Math.hypot(P[b].x - P[c].x, P[b].y - P[c].y), Math.hypot(P[c].x - P[a].x, P[c].y - P[a].y));
-      if (l > step && cur.length * 4 < maxTris) {
-        const ab = midOf(a, b), bc = midOf(b, c), ca = midOf(c, a);
-        next.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
-        split = true;
-      } else next.push([a, b, c]);
-    }
-    cur = next;
-    if (!split) break;
-  }
-  return { P, tris: cur };
-}
-
-/**
- * 6.0: a triangulation with exact holes (the basin edges are straight cuts, not a saw-tooth of whole triangles).
- * Only holes fully inside the outline and apart from each other are cut this way; the rest fall back to the old
- * triangle filter.
- */
-function triangulateWithHoles(poly: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: [number, number, number][]; rest: Vec2[][] } | null {
-  const inner: Vec2[][] = [], rest: Vec2[][] = [];
-  for (const h of holes) {
-    const ok = h.length >= 3 && h.every((q) => pointInPoly(q, poly)) && !inner.some((o) => h.some((q) => pointInPoly(q, o)) || o.some((q) => pointInPoly(q, h)));
-    (ok ? inner : rest).push(h);
-  }
-  if (!inner.length) return null;
-  const contour = poly.map((q) => new THREE.Vector2(q.x, q.y));
-  const hs = inner.map((h) => h.map((q) => new THREE.Vector2(q.x, q.y)));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, hs);
-  if (!faces.length) return null;
-  const pts = [...contour, ...hs.flat()].map((q) => v2(q.x, q.y));
-  const tris = faces.map(([a, b, c]) => {
-    const cr = (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
-    return (cr < 0 ? [a, c, b] : [a, b, c]) as [number, number, number];
-  });
-  return { pts, tris, rest };
-}
-
-function draped(poly: Vec2[], t: TerrainModel, step: number, lift: number, holes: Vec2[][] = []): THREE.BufferGeometry | null {
-  if (poly.length < 3) return null;
-  const exact = holes.length ? triangulateWithHoles(poly, holes) : null;
-  if (exact) holes = exact.rest;
-  const tri = exact ? exact.tris : triangulate(poly);
-  if (!tri.length) return null;
-  const { P, tris } = subdivide(exact ? exact.pts : poly, tri, step);
-  const pos: number[] = [];
-  const zs = P.map((p) => t.z(p) + lift);
-  for (const [a, b, c] of tris) {
-    if (holes.length) { const cx = (P[a].x + P[b].x + P[c].x) / 3, cy = (P[a].y + P[b].y + P[c].y) / 3; if (holes.some((h) => pointInPoly(v2(cx, cy), h))) continue; }
-    pos.push(P[a].x, P[a].y, zs[a], P[b].x, P[b].y, zs[b], P[c].x, P[c].y, zs[c]);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
 }
 
 function prismGeometry(pr: Extract<Prim, { t: 'prism' }>): THREE.BufferGeometry | null {
@@ -173,14 +104,84 @@ function boxUV(geo: THREE.BufferGeometry, f: FinishLike): THREE.BufferGeometry {
   return g;
 }
 
-/** A finish material with its own polygon offset (surfaces stacked on the ground). */
-const offsetMats = new WeakMap<THREE.Material, Map<number, THREE.Material>>();
-function offsetMaterial(base: THREE.Material, i: number): THREE.Material {
-  let m = offsetMats.get(base);
-  if (!m) { m = new Map(); offsetMats.set(base, m); }
-  let hit = m.get(i);
-  if (!hit) { hit = base.clone(); hit.polygonOffset = true; hit.polygonOffsetFactor = -2 - i; hit.polygonOffsetUnits = -2 - i; m.set(i, hit); }
+/** A finish material for surfaces that lie on the ground: drawn a little in front of the ground under them. */
+const offsetMats = new WeakMap<THREE.Material, THREE.Material>();
+function offsetMaterial(base: THREE.Material): THREE.Material {
+  let hit = offsetMats.get(base);
+  if (!hit) { hit = base.clone(); hit.polygonOffset = true; hit.polygonOffsetFactor = -2; hit.polygonOffsetUnits = -2; offsetMats.set(base, hit); }
   return hit;
+}
+
+/** 6.1: where a ground surface lies among the others: its height above the ground, and what lies over it. */
+export interface SurfaceLayer { lift: number; cut: Vec2[][] }
+
+/** Height of a surface above the ground by its place in the drawing order: lawns lowest, then paving, then paths. */
+const liftOf = (order: number) => (order <= 1 ? 8 : order <= 2 ? 14 : order <= 3 ? 20 : 25);
+
+/** Outline of the hole an element digs in the ground (a pond, a pool, a fountain basin). */
+export function dugOutline(e: SiteElement): Vec2[] | null {
+  if (e.kind === 'pond') return insetPolygon(elementOutline(e), 150);
+  // 6.0: swimming pools are dug out too (their water was hidden under the ground).
+  if (e.kind === 'pool' || e.kind === 'pool-kids') return insetPolygon(elementOutline(e), 300);
+  if (e.kind === 'fountain' && e.geom.type === 'point') return elementOutline(e);
+  return null;
+}
+
+type Bx = [number, number, number, number];
+const boxOf = (p: Vec2[]): Bx => { const b: Bx = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of p) { b[0] = Math.min(b[0], q.x); b[1] = Math.min(b[1], q.y); b[2] = Math.max(b[2], q.x); b[3] = Math.max(b[3], q.y); } return b; };
+const meet = (a: Bx, b: Bx) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * 6.1: the stacking of the surfaces that lie on the ground, in the plan's drawing order. Each surface gets the outlines
+ * of the surfaces above it (and of the ponds and pools dug in the ground), which are cut out of it, so a lawn never
+ * shows through a path.
+ */
+export function surfaceLayers(model: SiteModel): Map<ElementSolids, SurfaceLayer> {
+  const list: { s: ElementSolids; order: number; poly: Vec2[]; box: Bx }[] = [];
+  const dug: { poly: Vec2[]; box: Bx }[] = [];
+  for (const it of model.items) {
+    const hole = dugOutline(it.e);
+    if (hole && hole.length >= 3) dug.push({ poly: hole, box: boxOf(hole) });
+    for (const sf of it.s.surfaces) if (sf.poly.length >= 3) list.push({ s: it.s, order: orderOf(it.e), poly: sf.poly, box: boxOf(sf.poly) });
+  }
+  list.sort((a, b) => a.order - b.order); // stable: equal orders keep the elements' own order, as in the plan
+  const out = new Map<ElementSolids, SurfaceLayer>();
+  list.forEach((a, i) => {
+    const cut: Vec2[][] = [];
+    for (let k = i + 1; k < list.length; k++) if (list[k].s !== a.s && meet(a.box, list[k].box)) cut.push(list[k].poly);
+    for (const h of dug) if (meet(a.box, h.box)) cut.push(h.poly);
+    out.set(a.s, { lift: liftOf(a.order), cut });
+  });
+  return out;
+}
+
+const sameCut = (a: SurfaceLayer | undefined, b: SurfaceLayer | undefined) =>
+  a === b || (!!a && !!b && a.lift === b.lift && a.cut.length === b.cut.length && a.cut.every((p, i) => samePoly(p, b.cut[i])));
+const samePoly = (p: Vec2[], q: Vec2[]) => p === q || (p.length === q.length && p.every((v, i) => v.x === q[i].x && v.y === q[i].y));
+
+/** Meshes of an element's ground surfaces. */
+function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainModel, step: number, layer: SurfaceLayer | undefined) {
+  for (const o of g.children.slice()) if (o.userData.surface) { g.remove(o); (o as THREE.Mesh).geometry.dispose(); }
+  const grid = groundGrid(t, step);
+  for (const sf of s.surfaces) {
+    const geo0 = grid.surface(sf.poly, layer?.lift ?? 25, layer?.cut, 110);
+    if (!geo0) continue;
+    const m = new THREE.Mesh(sf.tex ? boxUV(geo0, sf.tex) : geo0, sf.tex ? offsetMaterial(finishMaterial(sf.tex)) : groundMaterial(sf.color));
+    m.receiveShadow = true;
+    m.userData.id = id;
+    m.userData.surface = true;
+    m.userData.batchable = true;
+    m.userData.noCast = true;
+    g.add(m);
+  }
+  g.userData.layer = layer;
+}
+
+const groundMats = new Map<string, THREE.Material>();
+function groundMaterial(color: string): THREE.Material {
+  let m = groundMats.get(color);
+  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); groundMats.set(color, m); }
+  return m;
 }
 
 const groupCache = new WeakMap<ElementSolids, THREE.Group>();
@@ -226,10 +227,15 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
 }
 
 /** One group per element (merged by material), cached per solids object. */
-export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail): THREE.Group {
+export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
   const vkey = veg ? `${veg.kind}|${veg.wind}` : '';
-  if (veg) { const c6 = groupCache6.get(s); if (c6 && c6.key === vkey) return c6.g; }
-  else { const cached = groupCache.get(s); if (cached) return cached; }
+  const old = veg ? groupCache6.get(s) : undefined;
+  const cached = veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
+  if (cached) {
+    // 6.1: a surface is cut again when what lies over it has changed.
+    if (s.surfaces.length && !sameCut(cached.userData.layer, layer)) addSurfaces(cached, id, s, t, step, layer);
+    return cached;
+  }
   const g = new THREE.Group();
   g.userData.id = id;
   const byMat = new Map<string, { color: string; role: string; geos: THREE.BufferGeometry[] }>();
@@ -282,16 +288,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     m.userData.batchable = true;
     g.add(m);
   }
-  s.surfaces.forEach((sf, i) => {
-    const geo0 = draped(sf.poly, t, step, 25 + i * 2);
-    if (!geo0) return;
-    const geo = sf.tex ? boxUV(geo0, sf.tex) : geo0;
-    const mat = sf.tex ? offsetMaterial(finishMaterial(sf.tex), i) : new THREE.MeshStandardMaterial({ color: sf.color, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 - i, polygonOffsetUnits: -2 - i });
-    const m = new THREE.Mesh(geo, mat);
-    m.receiveShadow = true;
-    m.userData.id = id;
-    g.add(m);
-  });
+  if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer);
   if (veg) groupCache6.set(s, { key: vkey, g });
   else groupCache.set(s, g);
   return g;
@@ -305,18 +302,13 @@ export function terrainGroup(_d: SiteData, model: SiteModel): { group: THREE.Gro
   const outlines = lots.length ? lots : [[v2(dom.minX, dom.minY), v2(dom.maxX, dom.minY), v2(dom.maxX, dom.maxY), v2(dom.minX, dom.maxY)]];
   const size = Math.max(dom.maxX - dom.minX, dom.maxY - dom.minY);
   const step = Math.max(size / 110, 250);
-  // Holes where the ground is dug out: ponds and fountains.
-  const holes: Vec2[][] = [];
-  for (const it of model.items) {
-    if (it.e.kind === 'pond') holes.push(insetPolygon(elementOutline(it.e), 150));
-    // 6.0: swimming pools are dug out too (their water was hidden under the ground).
-    if (it.e.kind === 'pool' || it.e.kind === 'pool-kids') holes.push(insetPolygon(elementOutline(it.e), 300));
-    if (it.e.kind === 'fountain' && it.e.geom.type === 'point') holes.push(elementOutline(it.e));
-  }
+  // Holes where the ground is dug out: ponds, pools and fountains.
+  const holes = model.items.map((it) => dugOutline(it.e)).filter((h): h is Vec2[] => !!h && h.length >= 3);
+  const grid = groundGrid(t, step);
   const group = new THREE.Group();
   let zMin = Infinity;
   for (const ol of outlines) {
-    const top = draped(ol, t, step, 0, holes);
+    const top = grid.surface(ol, 0, holes);
     if (!top) continue;
     const pos = top.getAttribute('position');
     for (let i = 0; i < pos.count; i++) zMin = Math.min(zMin, pos.getZ(i));
@@ -331,12 +323,9 @@ export function terrainGroup(_d: SiteData, model: SiteModel): { group: THREE.Gro
   for (const ol of outlines) {
     const pos: number[] = [];
     for (let i = 0; i < ol.length; i++) {
-      const a = ol[i], b = ol[(i + 1) % ol.length];
-      const L = Math.hypot(b.x - a.x, b.y - a.y);
-      const n = Math.max(1, Math.ceil(L / step));
-      for (let k = 0; k < n; k++) {
-        const p = v2(a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n), q = v2(a.x + ((b.x - a.x) * (k + 1)) / n, a.y + ((b.y - a.y) * (k + 1)) / n);
-        const zp = t.z(p), zq = t.z(q);
+      const pts = grid.breaks(ol[i], ol[(i + 1) % ol.length]);
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const p = pts[k], q = pts[k + 1], zp = grid.z(p), zq = grid.z(q);
         pos.push(p.x, p.y, bottom, q.x, q.y, bottom, q.x, q.y, zq, p.x, p.y, bottom, q.x, q.y, zq, p.x, p.y, zp);
       }
     }
@@ -408,8 +397,9 @@ export function renderSnapshot(d: SiteData, model: SiteModel, view: 'iso' | 'per
     const scene = new THREE.Scene();
     const { group, zMin, step } = terrainGroup(d, model);
     scene.add(group);
+    const layers = surfaceLayers(model);
     for (const it of model.items) {
-      const g = elementGroup(it.e.id, it.s, model.terrain, step).clone();
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, undefined, layers.get(it.s)).clone();
       g.traverse((o) => { o.visible = true; }); // the live 3D view may have hidden them behind its batch
       scene.add(g);
     }
@@ -449,9 +439,11 @@ const mat0 = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material[0] : m.m
 export function batchGroup(content: THREE.Group): THREE.Group {
   content.updateMatrixWorld(true);
   const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const flatMats = new Set<THREE.Material>(); // surfaces on the ground: they cast no shadow
   for (const g of content.children) for (const o of g.children) {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.userData.batchable) continue;
+    if (mesh.userData.noCast) flatMats.add(mesh.material as THREE.Material);
     const src = mesh.geometry;
     const clean = new THREE.BufferGeometry();
     clean.setAttribute('position', src.getAttribute('position').clone());
@@ -475,7 +467,7 @@ export function batchGroup(content: THREE.Group): THREE.Group {
     geos.forEach((x) => x.dispose());
     if (!merged) continue;
     const m = new THREE.Mesh(merged, mat);
-    m.castShadow = true;
+    m.castShadow = !flatMats.has(mat);
     m.receiveShadow = true;
     out.add(m);
   }

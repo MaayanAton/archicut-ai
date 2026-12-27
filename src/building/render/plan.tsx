@@ -15,6 +15,8 @@ import { furn, itemParts, partBottom, partColor, partTop } from '../furniture';
 import { isRich, resolveFinish } from '../../materials/finish';
 import type { FloorFinish } from '../types';
 import { faceRange } from '../wall4';
+import { openAmount, pocketOf } from '../doors61';
+import { wallLength } from '../openings';
 import { stairGeom } from '../stairs';
 
 export const SEL = '#e8590c';
@@ -99,11 +101,36 @@ function openingSymbol(om: OpeningModel, ctx: ViewCtx, color: string, dash: stri
   const i0 = s0 + fw, i1 = s1 - fw;
   // Jamb lines across the wall at both ends of the opening.
   out.push(line(P(s0, -t / 2), P(s0, t / 2), 'j0'), line(P(s1, -t / 2), P(s1, t / 2), 'j1'));
+  // 6.1: how far the door stands open (swinging doors: 90° unless set).
+  const open = openAmount(o, def);
+  const box = (a: number, b: number, lo: number, hi: number, k: string, fill = '#ffffff', w2 = lw * 0.8, leaf?: boolean) => out.push(<path key={k} data-leaf={leaf || undefined} d={d([P(a, lo), P(b, lo), P(b, hi), P(a, hi)], ctx)} fill={fill} stroke={color} strokeWidth={w2} strokeDasharray={dash} />);
+  const arrow = (from: Vec2, to: Vec2, k: string) => {
+    const a = ctx.T(from), b = ctx.T(to);
+    const dd = norm(sub(b, a)), pp = perpL(dd), hh = 1.2 * ctx.pu;
+    return <path key={k} d={`M${a.x} ${a.y}L${b.x} ${b.y}M${b.x - dd.x * hh + pp.x * hh * 0.5} ${b.y - dd.y * hh + pp.y * hh * 0.5}L${b.x} ${b.y}L${b.x - dd.x * hh - pp.x * hh * 0.5} ${b.y - dd.y * hh - pp.y * hh * 0.5}`} fill="none" stroke={color} strokeWidth={lw * 0.7} />;
+  };
+  // 6.1: a pocket door: the empty pocket in the wall, the leaf where it stands, and an arrow into the wall.
+  const pk = pocketOf(o, wall);
+  if (pk) {
+    const c = pk.cavity / 2, lt = pk.leafT / 2;
+    const L = wallLength(wall);
+    pk.spans.forEach((q, i) => {
+      box(Math.max(0, q.c0), Math.min(L, q.c1), -c, c, `pc${i}`, '#ffffff', lw * 0.6);
+      box(q.a, q.b, -lt, lt, `pl${i}`, ctx.bw ? '#ffffff' : '#fbf6ec', lw * 1.3, true);
+      const m = (Math.max(q.a, i0) + Math.min(q.b, i1)) / 2, dir = q.at === 'end' ? 1 : -1, y = side * (t / 2 + 130), h = Math.min(260, (i1 - i0) * 0.28);
+      const mid = Number.isFinite(m) && q.b > i0 && q.a < i1 ? m : q.at === 'end' ? i1 - h : i0 + h;
+      out.push(arrow(P(mid - (dir * h) / 2, y), P(mid + (dir * h) / 2, y), `pa${i}`));
+    });
+    out.push(line(P(s0, -t / 2), P(s1, -t / 2), 'pf1', lw * 0.45), line(P(s0, t / 2), P(s1, t / 2), 'pf2', lw * 0.45));
+    return <g key={key} data-pocket={o.pocket}>{out}</g>;
+  }
   const arc = (hingeS: number, len: number, k: string) => {
     const H = P(hingeS, (side * t) / 2);
     const tip = add(H, mul(n, side * Math.abs(len)));
     const closed = P(hingeS + len, (side * t) / 2);
-    out.push(line(H, tip, `${k}l`, lw * 1.6));
+    const a90 = (open * Math.PI) / 2;
+    const leaf = open === 1 ? tip : add(H, add(mul(u, len * Math.cos(a90)), mul(n, side * Math.abs(len) * Math.sin(a90))));
+    out.push(line(H, leaf, `${k}l`, lw * 1.6));
     const a = ctx.T(tip), b = ctx.T(closed), h = ctx.T(H);
     const cr = (a.x - h.x) * (b.y - h.y) - (a.y - h.y) * (b.x - h.x);
     const r = Math.abs(len) * ctx.k;
@@ -117,19 +144,23 @@ function openingSymbol(om: OpeningModel, ctx: ViewCtx, color: string, dash: stri
     arc(i0, h, 'd1');
     arc(i1, -h, 'd2');
   } else if (def.style === 'sliding') {
-    const mid = (i0 + i1) / 2;
-    out.push(line(P(i0, -15), P(mid + 40, -15), 's1', lw * 1.6), line(P(mid - 40, side * 45), P(i1, side * 45), 's2', lw * 1.6));
-    const ar = (from: Vec2, to: Vec2, k: string) => {
-      const a = ctx.T(from), b = ctx.T(to);
-      const dd = norm(sub(b, a)), pp = perpL(dd), hh = 1.2 * ctx.pu;
-      return <path key={k} d={`M${a.x} ${a.y}L${b.x} ${b.y}M${b.x - dd.x * hh + pp.x * hh * 0.5} ${b.y - dd.y * hh + pp.y * hh * 0.5}L${b.x} ${b.y}L${b.x - dd.x * hh - pp.x * hh * 0.5} ${b.y - dd.y * hh - pp.y * hh * 0.5}`} fill="none" stroke={color} strokeWidth={lw * 0.7} />;
-    };
-    out.push(ar(P(mid + 200, side * (t / 2 + 150)), P(mid - 200, side * (t / 2 + 150)), 'ar'));
+    const mid = (i0 + i1) / 2, go = -(mid - i0 - 40) * open;
+    out.push(line(P(i0, -15), P(mid + 40, -15), 's1', lw * 1.6), line(P(mid - 40 + go, side * 45), P(i1 + go, side * 45), 's2', lw * 1.6));
+    out.push(arrow(P(mid + 200, side * (t / 2 + 150)), P(mid - 200, side * (t / 2 + 150)), 'ar'));
   } else {
     // Windows: the two faces and the glass line(s); a sliding window has two offset sashes.
     out.push(line(P(s0, -t / 2), P(s1, -t / 2), 'f1', lw * 0.7), line(P(s0, t / 2), P(s1, t / 2), 'f2', lw * 0.7));
     const nL = o.leaves ?? 0;
-    if (o.fold && nL >= 2) {
+    if (open > 0 && (o.fold || (def.style === 'window-sliding' && nL !== 1))) {
+      // 6.1: the sashes where they stand: gathered to the side (folding) or stacked over each other (sliding).
+      const N = Math.max(2, nL), step = (i1 - i0) / N, a = open * 1.48, c = Math.cos(a), sn = Math.sin(a), lim = Math.max(15, t / 2 - 18);
+      for (let k = 0; k < N; k++) {
+        if (o.fold) { const s = i0 + k * step * c, up = k % 2 === 0; out.push(line(P(s, up ? 0 : side * step * sn), P(s + step * c, up ? side * step * sn : 0), `z${k}`, lw)); continue; }
+        const right = N >= 4 && k >= Math.ceil(N / 2), order = right ? N - 1 - k : k;
+        const s = i0 + k * step + ((right ? i1 - step : i0) - (i0 + k * step)) * open, off = Math.max(-lim, Math.min(lim, -15 + 30 * order));
+        out.push(line(P(s, off), P(Math.min(i1, s + step + 25), off), `g${k}`, lw));
+      }
+    } else if (o.fold && nL >= 2) {
       // 6.0: a folding glass wall: its leaves drawn as a half-open zigzag towards the opening side.
       const step = (i1 - i0) / nL;
       for (let k = 0; k < nL; k++) out.push(line(P(i0 + k * step, k % 2 ? side * 70 : 0), P(i0 + (k + 1) * step, k % 2 ? 0 : side * 70), `z${k}`, lw));

@@ -11,6 +11,7 @@ import { lib, prm } from '../library';
 import { centroid, insetPolygon, localToWorld, offsetPath, polyArea, ribbon, rotatePt, sub, norm, perpL, mul, add } from '../poly';
 import { USE_OF, isZoning } from '../urbanLib';
 import { elementOutline, elementPath, pointSize } from '../outline';
+import { orderOf } from '../order';
 import type { SiteModel } from '../section';
 import type { Contour, TerrainModel } from '../terrain';
 import { fmtArea, fmtLevel, mToStr } from '../units';
@@ -122,13 +123,6 @@ export interface PlanOpts {
 }
 
 const TOPO_KINDS = new Set(['lot', 'terrace', 'wall', 'stairs', 'ramp', 'dim', 'pond']);
-
-const ORDER: Record<string, number> = {
-  zone: 0, terrace: 1, lawn: 2, planting: 2, gravel: 3, plaza: 3, seating: 3, sport: 3, path: 4, pond: 5, bed: 6, deck: 6,
-  building: 7, wall: 8, fence: 8, hedge: 8, lot: 20, dim: 30, text: 31,
-  road: 4, 'street-shared': 4, crosswalk: 4.5, massing: 7,
-};
-const orderOf = (e: SiteElement) => ORDER[e.kind] ?? (isZoning(e.kind) ? 0 : lib(e.kind).category === 'plants' ? 15 : 10);
 
 export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts: PlanOpts = {}): ReactNode {
   const bw = ctx.bw;

@@ -11,12 +11,16 @@ import { mat } from '../materials/catalog';
 
 /** Textures with a direction (wood grain, stone slabs), turned to follow the long side of furniture parts. */
 const DIRECTIONAL = /^(woodgrain|slab-)/;
-import { faceFrame, faceRange, holeAt, wallCells, zoneRects, type HoleSpan } from './wall4';
+import { faceFrame, faceRange, wallCells, zoneRects, type Cell, type HoleSpan } from './wall4';
+import { openingSolids } from './openingSolids';
+import { pocketCells } from './doors61';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom } from './roofs';
 import { furn, itemParts, partColor, type Part } from './furniture';
+import { boxesMeet, difference } from '../geometry/polybool';
+import { sunkOutline } from './sunken';
 
 export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen';
 
@@ -33,7 +37,11 @@ export interface SceneLight { id: string; levelId: string; x: number; y: number;
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
-export interface BSolid { id: string; type: SolidType; levelId: string; phase: Phase; prims: BPrim[] }
+export interface BSolid {
+  id: string; type: SolidType; levelId: string; phase: Phase; prims: BPrim[];
+  /** 6.1: the pieces the 3D view draws, when they differ: a wall without the hidden cavities of its pocket doors. */
+  view?: BPrim[];
+}
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
 
@@ -96,12 +104,12 @@ function clipRange(poly: Vec2[], w: Wall, s0: number | null, s1: number | null):
   return p.length >= 3 ? p : [];
 }
 
-const rectPoly = (c: Vec2, u: Vec2, n: Vec2, s0: number, s1: number, t0: number, t1: number): Vec2[] => [
+export const rectPoly = (c: Vec2, u: Vec2, n: Vec2, s0: number, s1: number, t0: number, t1: number): Vec2[] => [
   add(c, add(mul(u, s0), mul(n, t0))), add(c, add(mul(u, s1), mul(n, t0))), add(c, add(mul(u, s1), mul(n, t1))), add(c, add(mul(u, s0), mul(n, t1))),
 ];
 
 /** Heights (absolute) of a piece from s0 to s1 along u from c: flat when both ends agree, else linear along the piece. */
-function zPair(c: Vec2, u: Vec2, s0: number, s1: number, a0: number, a1: number): Lin {
+export function zPair(c: Vec2, u: Vec2, s0: number, s1: number, a0: number, a1: number): Lin {
   return Math.abs(a0 - a1) < 0.01 ? flat(a0) : linAlong(add(c, mul(u, s0)), add(c, mul(u, s1)), a0, a1);
 }
 
@@ -119,221 +127,6 @@ export function lightColor(temp: string | undefined): string {
   if (temp === 'neutral') return '#fff1de';
   if (temp === 'cold') return '#e3ecff';
   return /^#[0-9a-f]{6}$/i.test(temp) ? temp : '#ffd7a8';
-}
-
-function openingSolids(om: OpeningModel, base: number, t: number): BPrim[] {
-  const { o, def, wall, s0, s1, u, n } = om;
-  const out: BPrim[] = [];
-  const A = wall.a;
-  const z0 = base + o.sill, z1 = base + o.sill + o.height;
-  const variant = o.variant;
-  // An arched passage or a niche is only a hole: no frame, no leaf.
-  if (variant === 'passage' || variant === 'niche') return decoFrame(om, base, t, out);
-  const fw = variant === 'protected' ? 90 : Math.max(20, Math.min(150, o.frameW ?? 50)); // frame width (6.0: per opening)
-  // 6.0: glass pieces carry the opening's glass type (clear when not set).
-  const gt = o.glassType && o.glassType !== 'clear' ? { gt: o.glassType } : {};
-  const P = (poly: Vec2[], a: number, b: number, role: BRole, color: string) => out.push({ t: 'prism', poly, z0: flat(a), z1: flat(b), role, color, ...(role === 'glass' ? gt : {}) });
-  const fd = Math.min(t, variant === 'protected' ? t : 80); // frame depth
-  const leafColor = o.leaf ?? o.color, glassColor = o.glass ?? '#a9cde0';
-  const curve = holeAt(o);
-  if (curve) return curvedOpening(om, base, t, curve, fw, fd, out);
-  // Frame: two jambs and a head (and a sill bar for windows).
-  P(rectPoly(A, u, n, s0, s0 + fw, -fd / 2, fd / 2), z0, z1, 'frame', o.color);
-  P(rectPoly(A, u, n, s1 - fw, s1, -fd / 2, fd / 2), z0, z1, 'frame', o.color);
-  P(rectPoly(A, u, n, s0, s1, -fd / 2, fd / 2), z1 - fw, z1, 'frame', o.color);
-  if (!def.door) P(rectPoly(A, u, n, s0, s1, -fd / 2, fd / 2), z0, z0 + fw, 'frame', o.color);
-  const i0 = s0 + fw, i1 = s1 - fw, top = z1 - fw, bot = def.door ? z0 : z0 + fw;
-  const side = o.side === 'L' ? 1 : -1;
-  const leafT = variant === 'protected' ? 70 : 40;
-  if (variant === 'barn') {
-    // Barn door: one leaf hanging on the face, slid open beside the opening, and its rail above.
-    const w = s1 - s0, open = o.hinge === 'start' ? -1 : 1;
-    const a0 = open > 0 ? s1 - 60 : s0 - w + 60, a1 = a0 + w + 60;
-    const off = (side * t) / 2;
-    P(rectPoly(A, u, n, a0, a1, off + side * 15, off + side * 55), z0 + 10, z1 + 40, 'leaf', leafColor);
-    P(rectPoly(A, u, n, Math.min(s0, a0) - 40, Math.max(s1, a1) + 40, off + side * 5, off + side * 25), z1 + 60, z1 + 110, 'frame', '#3a3f45');
-    return decoFrame(om, base, t, out);
-  }
-  if (variant === 'pivot') {
-    // Pivot door: the leaf turns about an axis near its middle, drawn at 90°.
-    const m = i0 + (i1 - i0) * 0.35, len = i1 - i0;
-    const c = add(A, mul(u, m));
-    P([add(c, mul(n, -len * 0.35)), add(c, mul(n, len * 0.65)), add(add(c, mul(n, len * 0.65)), mul(u, leafT)), add(add(c, mul(n, -len * 0.35)), mul(u, leafT))], bot, top, def.glass ? 'glass' : 'leaf', def.glass ? glassColor : leafColor);
-    return decoFrame(om, base, t, out);
-  }
-  if (def.style === 'swing' || def.style === 'swing2') {
-    // Leaves shown open at 90°, towards the swing side, as drawn in the plan.
-    const leaves: [number, number][] = def.style === 'swing2' ? [[i0, (i1 - i0) / 2], [i1, -(i1 - i0) / 2]] : o.hinge === 'start' ? [[i0, i1 - i0]] : [[i1, -(i1 - i0)]];
-    for (const [h, len] of leaves) {
-      const hinge = add(A, add(mul(u, h), mul(n, (side * t) / 2)));
-      const dirU = Math.sign(len);
-      const poly = [hinge, add(hinge, mul(n, side * Math.abs(len))), add(add(hinge, mul(n, side * Math.abs(len))), mul(u, dirU * leafT)), add(hinge, mul(u, dirU * leafT))];
-      P(poly, bot, top, def.glass ? 'glass' : 'leaf', def.glass ? glassColor : leafColor);
-    }
-  } else if (def.style === 'sliding') {
-    const mid = (i0 + i1) / 2;
-    P(rectPoly(A, u, n, i0, mid + 40, -20, 20), bot, top, 'leaf', leafColor);
-    P(rectPoly(A, u, n, mid - 40, i1, side * 25, side * 65), bot, top, 'leaf', leafColor);
-  } else {
-    // Windows: glass panes in the middle of the wall; sliding windows have two overlapping sashes.
-    const nLeaves = Math.max(0, Math.min(8, Math.round(o.leaves ?? 0)));
-    if (nLeaves >= 2 && (def.style === 'window-sliding' || o.fold)) {
-      // 6.0: several leaves. Sliding: sashes on alternating tracks, each with its own stiles. Folding: panels in one
-      // plane with a slight zig-zag and a stile at every fold.
-      const W = i1 - i0, step = W / nLeaves, sw = Math.min(45, fw);
-      for (let k = 0; k < nLeaves; k++) {
-        const a = i0 + k * step, b = i0 + (k + 1) * step;
-        const fold = !!o.fold;
-        const off = fold ? (k % 2 ? 6 : -6) : (k % 2 ? 15 : -15);
-        const ov = fold ? 0 : 25;
-        const sa = Math.max(i0, a - (k > 0 ? ov : 0)), sb = Math.min(i1, b + (k < nLeaves - 1 ? ov : 0));
-        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 6, off + 6), bot + sw, top - sw, 'glass', glassColor);
-        P(rectPoly(A, u, n, sa, sa + sw, off - 14, off + 14), bot, top, 'frame', o.color);
-        P(rectPoly(A, u, n, sb - sw, sb, off - 14, off + 14), bot, top, 'frame', o.color);
-        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), bot, bot + sw, 'frame', o.color);
-        P(rectPoly(A, u, n, sa + sw, sb - sw, off - 14, off + 14), top - sw, top, 'frame', o.color);
-      }
-    } else if (def.style === 'window-sliding' && nLeaves !== 1) {
-      const mid = (i0 + i1) / 2;
-      P(rectPoly(A, u, n, i0, mid + 30, -22, -8), bot, top, 'glass', glassColor);
-      P(rectPoly(A, u, n, mid - 30, i1, 8, 22), bot, top, 'glass', glassColor);
-      P(rectPoly(A, u, n, mid - 25, mid + 25, -fd / 2, fd / 2), bot, top, 'frame', o.color);
-    } else {
-      P(rectPoly(A, u, n, i0, i1, -10, 10), bot, top, 'glass', glassColor);
-      if (def.style === 'window') P(rectPoly(A, u, n, (i0 + i1) / 2 - 25, (i0 + i1) / 2 + 25, -fd / 2, fd / 2), bot, top, 'frame', o.color);
-    }
-    if (variant === 'grid' || (o.divV ?? 0) > 0 || (o.divH ?? 0) > 0) {
-      // Decorative glazing bars: a grid of thin bars in the glass plane (6.0: or the number of divisions asked for).
-      const nx = variant === 'grid' && !o.divV ? Math.max(1, Math.round((i1 - i0) / 450)) : Math.max(1, Math.round(o.divV ?? 0) + 1);
-      const nz = variant === 'grid' && !o.divH ? Math.max(1, Math.round((top - bot) / 450)) : Math.max(1, Math.round(o.divH ?? 0) + 1);
-      for (let k = 1; k < nx; k++) { const x = i0 + ((i1 - i0) * k) / nx; P(rectPoly(A, u, n, x - 12, x + 12, -14, 14), bot, top, 'frame', o.color); }
-      for (let k = 1; k < nz; k++) { const z = bot + ((top - bot) * k) / nz; P(rectPoly(A, u, n, i0, i1, -14, 14), z - 12, z + 12, 'frame', o.color); }
-    }
-  }
-  if (o.screen) screenSolids(om, t, i0, i1, bot, top, out);
-  return decoFrame(om, base, t, out);
-}
-
-/**
- * 6.0: an insect screen in the outer part of the opening's reveal (the face opposite the door's swing, which is the
- * outside for openings drawn with the default side). Sliding and pleated screens close from the start of the opening,
- * a roller screen from the top; screenClosed is the part of the opening covered (default 1 = closed).
- */
-function screenSolids(om: OpeningModel, t: number, i0: number, i1: number, bot: number, top: number, out: BPrim[]) {
-  const { o, wall, u, n } = om;
-  const A = wall.a;
-  const side = o.side === 'L' ? -1 : 1;
-  const d0 = side * (t / 2 - 30), d1 = side * (t / 2 - 24);
-  const lo = Math.min(d0, d1), hi = Math.max(d0, d1);
-  const k = Math.max(0, Math.min(1, o.screenClosed ?? 1));
-  const P = (a: number, b: number, z0: number, z1: number, role: BRole, color: string, l = lo, h = hi) => { if (b - a > 1 && z1 - z0 > 1) out.push({ t: 'prism', poly: rectPoly(A, u, n, a, b, l, h), z0: flat(z0), z1: flat(z1), role, color }); };
-  const frame = '#5b6066', mesh = '#2c3135';
-  const fl = Math.min(lo, hi) - 8, fh = Math.max(lo, hi) + 8;
-  if (o.screen === 'roller') {
-    const zc = top - (top - bot) * k;
-    P(i0, i1, top - 90, top, 'frame', frame, fl - 20, fh + 20);
-    P(i0, i0 + 25, bot, top, 'frame', frame, fl, fh); P(i1 - 25, i1, bot, top, 'frame', frame, fl, fh);
-    P(i0 + 25, i1 - 25, zc, top - 90, 'screen', mesh);
-    P(i0 + 25, i1 - 25, zc - 30, zc, 'frame', frame, fl, fh);
-    return;
-  }
-  // Fixed, sliding and pleated: a frame around the mesh, which covers the part k of the width.
-  P(i0, i1, bot, bot + 25, 'frame', frame, fl, fh); P(i0, i1, top - 25, top, 'frame', frame, fl, fh);
-  P(i0, i0 + 25, bot, top, 'frame', frame, fl, fh); P(i1 - 25, i1, bot, top, 'frame', frame, fl, fh);
-  const e = o.screen === 'fixed' ? i1 - 25 : i0 + 25 + (i1 - i0 - 50) * k;
-  P(i0 + 25, e, bot + 25, top - 25, 'screen', mesh);
-  if (o.screen !== 'fixed' && k < 0.99) P(e, e + 30, bot + 25, top - 25, 'frame', frame, fl, fh);
-}
-
-/** Decorative frame (architrave) around an opening on both faces of the wall, for the 'deco' variant. */
-function decoFrame(om: OpeningModel, base: number, t: number, out: BPrim[]): BPrim[] {
-  const { o, wall, s0, s1, u, n } = om;
-  if (o.variant !== 'deco') return out;
-  const A = wall.a, fw = 120, pr = 25, col = o.color;
-  const z0 = base + o.sill, z1 = base + o.sill + o.height;
-  const curve = holeAt(o);
-  for (const sg of [1, -1]) {
-    const t0 = sg > 0 ? t / 2 : -t / 2 - pr, t1 = sg > 0 ? t / 2 + pr : -t / 2;
-    if (!curve) {
-      out.push({ t: 'prism', poly: rectPoly(A, u, n, s0 - fw, s0, t0, t1), z0: flat(z0), z1: flat(z1 + fw), color: col, role: 'frame' });
-      out.push({ t: 'prism', poly: rectPoly(A, u, n, s1, s1 + fw, t0, t1), z0: flat(z0), z1: flat(z1 + fw), color: col, role: 'frame' });
-      out.push({ t: 'prism', poly: rectPoly(A, u, n, s0, s1, t0, t1), z0: flat(z1), z1: flat(z1 + fw), color: col, role: 'frame' });
-    } else {
-      const spring = curve(-(s1 - s0) / 2)[1];
-      out.push({ t: 'prism', poly: rectPoly(A, u, n, s0 - fw, s0, t0, t1), z0: flat(z0), z1: flat(spring), color: col, role: 'frame' });
-      out.push({ t: 'prism', poly: rectPoly(A, u, n, s1, s1 + fw, t0, t1), z0: flat(z0), z1: flat(spring), color: col, role: 'frame' });
-      // The band follows the curve, a little wider than the hole.
-      const N = 20, a = (s1 - s0) / 2 + fw, c = (s0 + s1) / 2;
-      const ext = { ...o, width: 2 * a, height: o.height + fw, sill: o.sill };
-      const outer = holeAt(ext)!;
-      for (let i = 0; i < N; i++) {
-        const xa = -a + (2 * a * i) / N, xb = -a + (2 * a * (i + 1)) / N;
-        const inA = Math.abs(xa) < (s1 - s0) / 2 ? curve(xa)[1] : spring, inB = Math.abs(xb) < (s1 - s0) / 2 ? curve(xb)[1] : spring;
-        const ta = Math.max(inA + 1, outer(xa)[1]), tb = Math.max(inB + 1, outer(xb)[1]);
-        out.push({ t: 'prism', poly: rectPoly(A, u, n, c + xa, c + xb, t0, t1), z0: zPair(A, u, c + xa, c + xb, base + inA, base + inB), z1: zPair(A, u, c + xa, c + xb, base + ta, base + tb), color: col, role: 'frame' });
-      }
-    }
-  }
-  return out;
-}
-
-/** Frame, glass and leaves of an arched, round or oval opening: slices that follow the curve of the hole. */
-function curvedOpening(om: OpeningModel, base: number, t: number, curve: (x: number) => [number, number], fw: number, fd: number, out: BPrim[]): BPrim[] {
-  const { o, def, wall, s0, s1, u, n } = om;
-  const A = wall.a, c = (s0 + s1) / 2, N = 18;
-  const leafColor = o.leaf ?? o.color, glassColor = o.glass ?? '#a9cde0';
-  const roundish = o.shape === 'round' || o.shape === 'oval';
-  const S = (sa: number, sb: number, ta: number, tb: number, ba: number, bb: number, za: number, zb: number, role: BRole, color: string) => {
-    if (Math.max(za, zb) - Math.min(ba, bb) < 1) return;
-    out.push({ t: 'prism', poly: rectPoly(A, u, n, sa, sb, ta, tb), z0: zPair(A, u, sa, sb, base + ba, base + bb), z1: zPair(A, u, sa, sb, base + za, base + zb), color, role, ...(role === 'glass' && o.glassType && o.glassType !== 'clear' ? { gt: o.glassType } : {}) });
-  };
-  const half = (s1 - s0) / 2;
-  // The frame: a band inside the curve (and the jambs up to the springing line of an arch).
-  for (let i = 0; i < N; i++) {
-    const xa = -half + (2 * half * i) / N, xb = -half + (2 * half * (i + 1)) / N;
-    const [ba, ta] = curve(xa), [bb, tb] = curve(xb);
-    S(c + xa, c + xb, -fd / 2, fd / 2, ta - fw, tb - fw, ta, tb, 'frame', o.color);
-    if (roundish || !def.door) S(c + xa, c + xb, -fd / 2, fd / 2, ba, bb, ba + fw, bb + fw, 'frame', o.color);
-  }
-  if (!roundish) {
-    const spring = curve(-half)[1];
-    S(s0, s0 + fw, -fd / 2, fd / 2, o.sill, o.sill, spring, spring, 'frame', o.color);
-    S(s1 - fw, s1, -fd / 2, fd / 2, o.sill, o.sill, spring, spring, 'frame', o.color);
-  }
-  const inner = (x: number): [number, number] => { const [b, tp] = curve(x); return [def.door && !roundish ? b : b + fw, tp - fw]; };
-  const i0 = s0 + fw, i1 = s1 - fw;
-  const side = o.side === 'L' ? 1 : -1;
-  if (def.door && !def.glass && (def.style === 'swing' || def.style === 'swing2')) {
-    // Leaves open at 90°: the top of each leaf follows the curve of the part of the hole it closes.
-    const leaves: [number, number][] = def.style === 'swing2' ? [[i0, (i1 - i0) / 2], [i1, -(i1 - i0) / 2]] : o.hinge === 'start' ? [[i0, i1 - i0]] : [[i1, -(i1 - i0)]];
-    for (const [h, len] of leaves) {
-      const hinge = add(A, add(mul(u, h), mul(n, (side * t) / 2)));
-      const dirU = Math.sign(len), L = Math.abs(len), dn = mul(n, side), du = mul(u, dirU * 40);
-      for (let i = 0; i < N; i++) {
-        const da = (L * i) / N, db = (L * (i + 1)) / N;
-        const xa = h + dirU * da - c, xb = h + dirU * db - c;
-        const [ba, ta] = inner(Math.max(-half + fw, Math.min(half - fw, xa))), [bb, tb] = inner(Math.max(-half + fw, Math.min(half - fw, xb)));
-        const pa = add(hinge, mul(dn, da)), pb = add(hinge, mul(dn, db));
-        if (Math.max(ta, tb) - Math.min(ba, bb) < 1) continue;
-        out.push({ t: 'prism', poly: [pa, pb, add(pb, du), add(pa, du)], z0: zPair(pa, dn, 0, db - da, base + ba, base + bb), z1: zPair(pa, dn, 0, db - da, base + ta, base + tb), color: leafColor, role: 'leaf' });
-      }
-    }
-    return decoFrame(om, base, t, out);
-  }
-  // Glass (windows, glass doors) or a closed leaf (other doors) filling the hole.
-  const glass = def.glass;
-  for (let i = 0; i < N; i++) {
-    const xa = -half + fw + ((2 * (half - fw)) * i) / N, xb = -half + fw + ((2 * (half - fw)) * (i + 1)) / N;
-    const [ba, ta] = inner(xa), [bb, tb] = inner(xb);
-    S(c + xa, c + xb, glass ? -10 : -20, glass ? 10 : 20, ba, bb, ta, tb, glass ? 'glass' : 'leaf', glass ? glassColor : leafColor);
-  }
-  if (o.variant === 'grid' && glass) {
-    // Radial and horizontal bars of a fanlight-like grid.
-    const spring = roundish ? o.sill + o.height / 2 : curve(-half)[1];
-    for (const k of [-0.5, 0, 0.5]) { const x = k * (half - fw); const [b, tp] = inner(x); S(c + x - 12, c + x + 12, -14, 14, b, b, tp, tp, 'frame', o.color); }
-    S(i0, i1, -14, 14, spring - 12, spring - 12, spring + 12, spring + 12, 'frame', o.color);
-  }
-  return decoFrame(om, base, t, out);
 }
 
 /**
@@ -422,6 +215,34 @@ function cutWorktops(items: Furniture[], solids: BSolid[], levelZ: number) {
   }
 }
 
+/**
+ * 6.1: every spot of the floor shows one finish. Floor zones are cut by the zones drawn after them, the room's floor by
+ * all of them (in the 3D pieces), and everything, slabs too, by the openings of sunken pools and tubs. Before this,
+ * layers that shared a height flickered through each other in 3D (a lawn showing through a path).
+ */
+function openFloors(solids: BSolid[], zones: string[], sunk: Vec2[][], z: number) {
+  if (!zones.length && !sunk.length) return;
+  const cut = (ps: BPrim[], by: Vec2[][], ex: { z0?: Lin } = {}): BPrim[] => ps.flatMap((q): BPrim[] => {
+    if (q.t !== 'prism') return [q];
+    const p = { ...q, ...ex };
+    const near = by.filter((c) => boxesMeet(p.poly, c));
+    if (!near.length) return [p];
+    return difference(p.poly, [...(p.holes ?? []), ...near]).map((r) => ({ ...p, poly: r.outer, holes: r.holes.length ? r.holes : undefined }));
+  });
+  const order = new Map(zones.map((id, i) => [id, i]));
+  const shapes = solids.flatMap((s) => { const i = s.type === 'room' ? order.get(s.id) : undefined, p = s.prims[0]; return i !== undefined && p.t === 'prism' ? [{ i, poly: p.poly }] : []; });
+  for (const s of solids) {
+    if (s.type === 'room') {
+      const own = order.get(s.id);
+      const over = shapes.filter((x) => own === undefined || x.i > own).map((x) => x.poly);
+      const base = s.prims;
+      s.prims = cut(base, own === undefined ? sunk : [...over, ...sunk]);
+      // In 3D a zone fills the opening it makes in the room's floor, down to the slab.
+      s.view = cut(base, [...over, ...sunk], own === undefined ? {} : { z0: flat(z) });
+    } else if (s.type === 'slab' && sunk.length) s.prims = cut(s.prims, sunk);
+  }
+}
+
 /** Plan outline of a furniture item (its footprint rectangle). */
 export function furnitureOutline(f: Furniture): Vec2[] {
   return [v2(-f.w / 2, -f.d / 2), v2(f.w / 2, -f.d / 2), v2(f.w / 2, f.d / 2), v2(-f.w / 2, f.d / 2)].map((q) => rotatePt(v2(f.p.x + q.x, f.p.y + q.y), f.rot, f.p));
@@ -495,6 +316,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
   for (const level of levels) {
     const L = level.id;
     const z = level.elevation;
+    const levelFirst = solids.length;
     const wallsAll = d.walls.filter((w) => w.levelId === L && show(w.phase));
     const wallsSolid = wallsAll.filter((w) => solidShow(w.phase));
     const outlines = wallOutlines(wallsAll);
@@ -530,13 +352,18 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         const anchor = <F extends FinishLike>(f: F, side: 'L' | 'R'): F => (f.ox === undefined && f.oy === undefined ? f : { ...f, ...patternAnchor(f, faceFrame(outline, w, side).a0, z) });
         const sideTex = isRich(w.left) || isRich(w.right) ? { n, ...(isRich(w.left) ? { L: anchor(w.left, 'L') } : {}), ...(isRich(w.right) ? { R: anchor(w.right, 'R') } : {}) } : undefined;
         const holes: HoleSpan[] = solidOps.map((om) => ({ s0: om.s0, s1: om.s1, o: om.o }));
-        for (const c of wallCells(h, holes, w.thickness)) {
+        const cells = wallCells(h, holes, w.thickness);
+        const put = (c: Cell, to: BPrim[]) => {
           let poly = clipRange(outline, w, c.s0, c.s1);
           if (c.tr && poly.length) { poly = clipHalfPlane(poly, add(w.a, mul(n, c.tr[0])), n); if (poly.length) poly = clipHalfPlane(poly, add(w.a, mul(n, c.tr[1])), mul(n, -1)); }
-          if (poly.length < 3) continue;
+          if (poly.length < 3) return;
           const sa = c.s0 ?? 0, sb = c.s1 ?? length;
-          prims.push({ t: 'prism', poly, z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: w.core, role: 'wall', side, ...(sideTex ? { sideTex } : {}) });
-        }
+          to.push({ t: 'prism', poly, z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: w.core, role: 'wall', side, ...(sideTex ? { sideTex } : {}) });
+        };
+        const hollow = pocketCells(cells, w, solidOps.map((om) => om.o), length);
+        for (const c of hollow) put(c, prims);
+        const view: BPrim[] | undefined = hollow === cells ? undefined : [];
+        if (view) for (const c of cells) put(c, view);
         // 4.0: partial finishes (zones): thin layers on the face, cut around the openings like the wall itself.
         const zones = zonesNow;
         zones.forEach((zn, zi) => {
@@ -547,10 +374,12 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
           const fin: FinishLike = anchor({ ...zn.finish, v: 4 }, zn.side);
           for (const c of zoneRects(zn, face, h, holes, w.thickness)) {
             const sa = c.s0!, sb = c.s1!;
-            prims.push({ t: 'prism', poly: rectPoly(w.a, u, n, sa, sb, tr[0], tr[1]), z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: zn.finish.color, role: 'finish', tex: fin });
+            const pr: BPrim = { t: 'prism', poly: rectPoly(w.a, u, n, sa, sb, tr[0], tr[1]), z0: zPair(w.a, u, sa, sb, z + c.b0, z + c.b1), z1: zPair(w.a, u, sa, sb, z + c.t0, z + c.t1), color: zn.finish.color, role: 'finish', tex: fin };
+            prims.push(pr);
+            view?.push(pr);
           }
         });
-        solids.push({ id: w.id, type: 'wall', levelId: L, phase: w.phase, prims });
+        solids.push({ id: w.id, type: 'wall', levelId: L, phase: w.phase, prims, ...(view ? { view } : {}) });
         for (const om of solidOps) solids.push({ id: om.o.id, type: 'opening', levelId: L, phase: om.o.phase, prims: openingSolids(om, z, w.thickness) });
       }
     }
@@ -633,6 +462,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       }
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);
+    openFloors(solids.slice(levelFirst, furnFirst), (d.floorZones ?? []).filter((x) => x.levelId === L).map((x) => x.id), furnShown.flatMap((f) => (f.elev < 100 ? [sunkOutline(f)] : [])).filter((x) => x !== null), z);
     for (const c of d.columns.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x))) {
       const h = c.height ?? level.ceilingHeight;
       solids.push({ id: c.id, type: 'column', levelId: L, phase: c.phase, prims: [c.round ? { t: 'cyl', c: c.p, r: c.w / 2, z0: z, z1: z + h, color: c.color, role: 'column' } : { t: 'prism', poly: columnOutline(c), z0: flat(z), z1: flat(z + h), color: c.color, role: 'column' }] });

@@ -146,8 +146,75 @@ function uvOf(f: FinishLike, a: number, b: number): [number, number] {
   return [(a * ca + b * sa) / rep.w, (-a * sa + b * ca) / rep.h];
 }
 
+// 6.1: a solid is often made of pieces that touch (a wall around its openings, the strips of a vault, the slices of an
+// arch). Faces hidden between two pieces are left out, and pieces that share an edge share its points, so no seams or
+// light lines show between them.
+
+const SEE_THROUGH = new Set(['glass', 'railing', 'screen', 'lamp']);
+const solidPiece = (pr: Extract<BPrim, { t: 'prism' }>) => !SEE_THROUGH.has(pr.role) && !pr.open && (pr.tex?.opacity ?? 1) > 0.99;
+const ptKey = (p: Vec2) => `${Math.round(p.x * 5)},${Math.round(p.y * 5)}`;
+
+interface Touch {
+  /** Side faces by their directed plan edge: heights at its start and end. */
+  sides: Map<string, { i: number; b0: number; t0: number; b1: number; t1: number }[]>;
+  /** Heights of the pieces' corners over each plan point. */
+  posts: Map<string, number[]>;
+}
+
+function touching(prims: BPrim[]): Touch | null {
+  if (prims.length < 2) return null;
+  const sides: Touch['sides'] = new Map(), posts: Touch['posts'] = new Map();
+  prims.forEach((pr, i) => {
+    if (pr.t !== 'prism' || !solidPiece(pr) || pr.poly.length < 3) return;
+    const holes = (pr.holes ?? []).filter((h) => h.length >= 3);
+    const rings = [signedArea(pr.poly) < 0 ? pr.poly.slice().reverse() : pr.poly, ...holes.map((h) => (signedArea(h) > 0 ? h.slice().reverse() : h))];
+    for (const ring of rings) {
+      const ks = ring.map(ptKey), zb = ring.map((p) => linAt(pr.z0, p)), zt = ring.map((p) => linAt(pr.z1, p));
+      ring.forEach((_, a) => {
+        const b = (a + 1) % ring.length, k = `${ks[a]}>${ks[b]}`;
+        const at = sides.get(k), f = { i, b0: zb[a], t0: zt[a], b1: zb[b], t1: zt[b] };
+        if (at) at.push(f); else sides.set(k, [f]);
+        const po = posts.get(ks[a]);
+        if (po) po.push(zb[a], zt[a]); else posts.set(ks[a], [zb[a], zt[a]]);
+      });
+    }
+  });
+  return { sides, posts };
+}
+
+/** The parts of a side face that no touching piece hides: heights at its start (b0…t0) and its end (b1…t1). */
+function openParts(tch: Touch | null, i: number, p: Vec2, q: Vec2, own: { b0: number; t0: number; b1: number; t1: number }): { b0: number; t0: number; b1: number; t1: number }[] {
+  const near = tch?.sides.get(`${ptKey(q)}>${ptKey(p)}`)?.filter((f) => f.i !== i);
+  if (!near?.length) return [own];
+  let parts = [own];
+  for (const f of near) {
+    // The neighbour runs the other way: its end is our start.
+    const nb0 = f.b1, nt0 = f.t1, nb1 = f.b0, nt1 = f.t0;
+    parts = parts.flatMap((o) => {
+      if (Math.min(nt0 - o.b0, nt1 - o.b1) < 0.05 && Math.max(nt0 - o.b0, nt1 - o.b1) < 0.05) return [o];
+      if (Math.min(o.t0 - nb0, o.t1 - nb1) < 0.05 && Math.max(o.t0 - nb0, o.t1 - nb1) < 0.05) return [o];
+      const cl = (z: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, z));
+      const lower = { b0: o.b0, t0: cl(nb0, o.b0, o.t0), b1: o.b1, t1: cl(nb1, o.b1, o.t1) };
+      const upper = { b0: cl(nt0, o.b0, o.t0), t0: o.t0, b1: cl(nt1, o.b1, o.t1), t1: o.t1 };
+      return [lower, upper].filter((x) => Math.max(x.t0 - x.b0, x.t1 - x.b1) > 0.05);
+    });
+  }
+  return parts;
+}
+
+/** Heights on one vertical edge between z0 and z1: its ends and the corners of touching pieces between them. */
+function chain(tch: Touch | null, p: Vec2, z0: number, z1: number): number[] {
+  const mids = tch?.posts.get(ptKey(p))?.filter((z) => z > z0 + 0.05 && z < z1 - 0.05);
+  if (!mids?.length) return [z0, z1];
+  const out = [z0];
+  for (const z of mids.sort((a, b) => a - b)) if (z - out[out.length - 1] > 0.05) out.push(z);
+  out.push(z1);
+  return out;
+}
+
 /** Top, bottom and sides of a prism (with holes, and with linear top / bottom heights for sloped roofs). */
-function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
+function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1, tch: Touch | null = null) {
+  if (tch && !solidPiece(pr)) tch = null;
   let poly = pr.poly;
   if (poly.length < 3) return;
   if (signedArea(poly) < 0) poly = poly.slice().reverse();
@@ -192,28 +259,37 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets) {
     for (let i = 0; i < n; i++) {
       const p = ring[i], q = ring[(i + 1) % n];
       const ip = off + i, iq = off + ((i + 1) % n);
-      const quad = [p.x, p.y, zb[ip], q.x, q.y, zb[iq], q.x, q.y, zt[iq], p.x, p.y, zb[ip], q.x, q.y, zt[iq], p.x, p.y, zt[ip]];
       let color = pr.color;
       let tex: FinishLike | undefined = texAll;
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
       if (pr.side || pr.sideTex) {
         // Outward normal of this side (right of p→q for a counter-clockwise ring).
-        const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
         const nx = dy / len, ny = -dx / len;
         const sn = (pr.side ?? pr.sideTex)!.n;
         const dt = nx * sn.x + ny * sn.y;
         if (dt > 0.7) { if (pr.side) color = pr.side.L; tex = pr.sideTex?.L ?? tex; }
         else if (dt < -0.7) { if (pr.side) color = pr.side.R; tex = pr.sideTex?.R ?? tex; }
       }
-      if (tex) {
-        // Along the side (projected on its direction, so that pieces of one wall continue the pattern) and up.
-        const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
-        const ex = dx / len, ey = dy / len;
-        const sp = p.x * ex + p.y * ey, sq = q.x * ex + q.y * ey;
-        // 5.0: on a side taller than it is long (a cabinet door, a tall panel) the grain runs up.
-        const tS = pr.grain !== undefined && Math.max(zt[ip], zt[iq]) - Math.min(zb[ip], zb[iq]) > len * 1.15 ? { ...tex, angle: (tex.angle ?? 0) + 90 } : tex;
-        const [a1, b1] = uvOf(tS, sp, zb[ip]), [a2, b2] = uvOf(tS, sq, zb[iq]), [a3, b3] = uvOf(tS, sq, zt[iq]), [a4, b4] = uvOf(tS, sp, zt[ip]);
-        out.add(color, pr.role, quad, [a1, b1, a2, b2, a3, b3, a1, b1, a3, b3, a4, b4], undefined, tex);
-      } else out.add(color, pr.role, quad, undefined, undefined, undefined, pr.gt);
+      // Along the side (projected on its direction, so that pieces of one wall continue the pattern) and up.
+      const ex = dx / len, ey = dy / len;
+      const sp = p.x * ex + p.y * ey, sq = q.x * ex + q.y * ey;
+      // 5.0: on a side taller than it is long (a cabinet door, a tall panel) the grain runs up.
+      const tS = tex && pr.grain !== undefined && Math.max(zt[ip], zt[iq]) - Math.min(zb[ip], zb[iq]) > len * 1.15 ? { ...tex, angle: (tex.angle ?? 0) + 90 } : tex;
+      for (const w of openParts(tch, index, p, q, { b0: zb[ip], t0: zt[ip], b1: zb[iq], t1: zt[iq] })) {
+        const cp = chain(tch, p, w.b0, w.t0), cq = chain(tch, q, w.b1, w.t1);
+        const pos: number[] = [], uvs: number[] = [];
+        const put = (onQ: boolean, z: number) => { const o = onQ ? q : p; pos.push(o.x, o.y, z); if (tS) uvs.push(...uvOf(tS, onQ ? sq : sp, z)); };
+        // A ladder of triangles between the two vertical edges.
+        let a = 0, b = 0;
+        while (a < cp.length - 1 || b < cq.length - 1) {
+          const goQ = a === cp.length - 1 || (b < cq.length - 1 && cq[b + 1] <= cp[a + 1]);
+          if (goQ) { if (cq[b + 1] - cq[b] > 1e-6) { put(false, cp[a]); put(true, cq[b]); put(true, cq[b + 1]); } b++; }
+          else { if (cp[a + 1] - cp[a] > 1e-6) { put(false, cp[a]); put(true, cq[b]); put(false, cp[a + 1]); } a++; }
+        }
+        if (!pos.length) continue;
+        if (tex) out.add(color, pr.role, pos, uvs, undefined, tex);
+        else out.add(color, pr.role, pos, undefined, undefined, undefined, pr.gt);
+      }
     }
     off += n;
   }
@@ -243,8 +319,9 @@ export function solidGroup(s: BSolid): THREE.Group {
       else if (b.uv) for (let i = 0; i < pos.length / 3; i++) b.uv.push(0, 0);
     },
   };
-  for (const pr of s.prims) {
-    if (pr.t === 'prism') prismInto(pr, out);
+  const tch = touching(s.prims);
+  for (const [i, pr] of s.prims.entries()) {
+    if (pr.t === 'prism') prismInto(pr, out, i, tch);
     else {
       const h = pr.z1 - pr.z0;
       if (h <= 0 || pr.r <= 0) continue;
@@ -321,7 +398,8 @@ export interface View3DOpts {
 }
 
 export function visibleSolids(m: BuildingModel, o: View3DOpts): BSolid[] {
-  const list = m.solids.filter((s) => (!o.levels || o.levels.has(s.levelId)) && (o.roofs || s.type !== 'roof') && (o.ceilings || s.type !== 'ceiling') && (o.furniture || s.type !== 'furniture'));
+  const list = m.solids.filter((s) => (!o.levels || o.levels.has(s.levelId)) && (o.roofs || s.type !== 'roof') && (o.ceilings || s.type !== 'ceiling') && (o.furniture || s.type !== 'furniture'))
+    .map((s) => (s.view ? { id: s.id, type: s.type, levelId: s.levelId, phase: s.phase, prims: s.view } : s));
   return o.cutZ === undefined ? list : list.map((s) => cutSolid(s, o.cutZ!)).filter((s): s is BSolid => !!s);
 }
 

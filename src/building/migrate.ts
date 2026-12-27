@@ -116,6 +116,11 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('screen' in o && !SCREEN_KINDS.has(o.screen as string)) delete o.screen;
       for (const k of ['screenClosed', 'divV', 'divH', 'frameW', 'leaves'] as const) if (k in o && !isNum(o[k])) delete o[k];
       if ('fold' in o && typeof o.fold !== 'boolean') delete o.fold;
+      // 6.1: pocket doors, how far a door stands open, and the leaf.
+      if ('pocket' in o && o.pocket !== 'single' && o.pocket !== 'double') delete o.pocket;
+      if ('open' in o) { if (isNum(o.open)) o.open = Math.max(0, Math.min(1, o.open)); else delete o.open; }
+      if ('leafGlass' in o && typeof o.leafGlass !== 'boolean') delete o.leafGlass;
+      if ('leafFin' in o) { if (isObj(o.leafFin)) o.leafFin = cleanFinish(o.leafFin, { material: 'paint', color: isStr(o.leaf) ? o.leaf : '#f5f5f2' }); else delete o.leafFin; }
       return o;
     }),
     rooms: keep(raw.rooms, (x) => onLevel(x) && isVec(x.seed), (x) => {

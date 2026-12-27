@@ -16,7 +16,7 @@ import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
-import { batchGroup, elementGroup, presetDir, siteBounds, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
+import { batchGroup, elementGroup, presetDir, siteBounds, surfaceLayers, terrainGroup, unbatch, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -350,10 +350,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const q6 = QUALITY[q.mode];
     const leafy = q.mode !== 'performance';
     let windy = false;
+    const layers = surfaceLayers(model);
     for (const it of model.items) {
       const green = leafy && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
       if (green && q6.wind) windy = true;
-      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind } : undefined);
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind } : undefined, layers.get(it.s));
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }

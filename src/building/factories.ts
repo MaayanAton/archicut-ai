@@ -73,6 +73,15 @@ export function presetOpening(id: string, wallId: string, pr: OpeningPreset, pos
     // 6.0 options (glass type, screen, divisions, leaves, frame width).
     ...(pr.glassType ? { glassType: pr.glassType } : {}), ...(pr.screen ? { screen: pr.screen } : {}), ...(pr.screenClosed !== undefined ? { screenClosed: pr.screenClosed } : {}),
     ...(pr.divV ? { divV: pr.divV } : {}), ...(pr.divH ? { divH: pr.divH } : {}), ...(pr.leaves ? { leaves: pr.leaves } : {}), ...(pr.frameW ? { frameW: pr.frameW } : {}), ...(pr.fold ? { fold: true } : {}),
+    ...presetDoor(pr),
+  };
+}
+
+/** 6.1: the pocket, the open amount and the leaf of a designed door. */
+export function presetDoor(pr: OpeningPreset): Partial<Opening> {
+  return {
+    ...(pr.pocket ? { pocket: pr.pocket } : {}), ...(pr.open !== undefined ? { open: pr.open } : {}), ...(pr.leafGlass ? { leafGlass: true } : {}),
+    ...(pr.leafMat ? { leafFin: richFinish(pr.leafMat, pr.leaf) } : {}),
   };
 }
 

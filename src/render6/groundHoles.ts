@@ -2,8 +2,8 @@
 // out, so the basin below the floor can be seen. Shared by the plain ground (5.0 look) and the landscape's near ground.
 
 import * as THREE from 'three';
-import type { BuildingData, Furniture } from '../building/types';
-import { SUNKEN_KINDS } from '../building/furniture6';
+import type { BuildingData } from '../building/types';
+import { sunkHole } from '../building/sunken';
 
 const MAX = 8;
 
@@ -21,16 +21,11 @@ export function holesOf(d: BuildingData): GroundHole[] {
   const out: GroundHole[] = [];
   const lv = new Map(d.levels.map((l) => [l.id, l.elevation]));
   for (const f of d.furniture) {
-    if (!SUNKEN_KINDS.has(f.kind)) continue;
-    if ((lv.get(f.levelId) ?? 0) > d.groundLevel + 200) continue;
-    out.push(holeOf(f));
+    const h = sunkHole(f);
+    if (!h || (lv.get(f.levelId) ?? 0) > d.groundLevel + 200) continue;
+    out.push({ cx: f.p.x, cy: f.p.y, hw: h.hw, hh: h.hh, rot: (f.rot * Math.PI) / 180, round: h.round });
   }
   return out.slice(0, MAX);
-}
-
-function holeOf(f: Furniture): GroundHole {
-  const coping = f.kind === 'pool-lap' ? 250 : 300;
-  return { cx: f.p.x, cy: f.p.y, hw: Math.max(50, f.w / 2 - coping), hh: Math.max(50, f.d / 2 - coping), rot: (f.rot * Math.PI) / 180, round: f.kind === 'pool-round' };
 }
 
 export function setGroundHoles(list: GroundHole[]) {

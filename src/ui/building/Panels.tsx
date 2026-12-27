@@ -25,12 +25,13 @@ import { SmartDesignPanel } from './Design6';
 import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
+import { DoorProps61, OpenState } from './Door61';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
 import { stairCheck, stairGeom } from '../../building/stairs';
 import { newLevel } from '../../building/migrate';
-import { newRoom, newWall, WALL_DEFAULTS } from '../../building/factories';
+import { newRoom, newWall, presetDoor, WALL_DEFAULTS } from '../../building/factories';
 import { roofFrame } from '../../building/roofs';
 import { furnitureSymbol } from '../../building/render/plan';
 import { AREA_EXPLAIN } from '../../building/quantities';
@@ -232,7 +233,8 @@ export function FurnPreview({ item }: { item: FurnItem }) {
 export function OpeningPalette() {
   const tool = useBldUi((s) => s.tool);
   const presets = useBldUi((s) => s.presets);
-  const cur = tool.t === 'opening' ? openingDef(tool.kind) : null;
+  const pocket = tool.t === 'opening' && tool.preset ? OPENING_PRESETS.find((x) => x.id === tool.preset && x.pocket) : undefined;
+  const cur = pocket ? { ...openingDef(pocket.kind), w: pocket.w, h: pocket.h } : tool.t === 'opening' ? openingDef(tool.kind) : null;
   const setP = (patch: Partial<typeof presets>) => useBldUi.setState({ presets: { ...presets, ...patch } });
   return (
     <div className="panel-section">
@@ -241,6 +243,12 @@ export function OpeningPalette() {
         {OPENINGS.map((o) => {
           const on = tool.t === 'opening' && tool.kind === o.kind;
           return <button key={o.kind} className={`lib-item ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => { useBldUi.getState().setTool({ t: 'opening', kind: o.kind }); setP({ openW: null, openH: null, openSill: null }); }}><OpeningIcon kind={o.kind} /><span>{o.label}</span></button>;
+        })}
+        {/* 6.1: pocket doors, next to the basic kinds because they are used often. */}
+        {POCKET_TILES.map(({ id, label }) => {
+          const pr = OPENING_PRESETS.find((x) => x.id === id)!;
+          const on = tool.t === 'opening' && tool.preset === id;
+          return <button key={id} className={`lib-item ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => { useBldUi.getState().setTool({ t: 'opening', kind: pr.kind, preset: id }); setP({ openW: null, openH: null, openSill: null }); }}><PocketIcon two={pr.pocket === 'double'} /><span>{label}</span></button>;
         })}
       </div>
       {cur && (
@@ -251,6 +259,20 @@ export function OpeningPalette() {
         </div>
       )}
     </div>
+  );
+}
+
+const POCKET_TILES = [{ id: 'door-pocket', label: 'דלת כיס' }, { id: 'door-pocket-double', label: 'דלת כיס כפולה' }];
+
+/** 6.1: plan symbol of a pocket door: the leaf half inside its pocket in the wall. */
+export function PocketIcon({ two }: { two: boolean }) {
+  return (
+    <svg viewBox="0 0 60 46" width={60} height={46} aria-hidden="true">
+      <rect x={2} y={18} width={two ? 16 : 22} height={11} fill="#353b43" /><rect x={two ? 42 : 46} y={18} width={two ? 16 : 12} height={11} fill="#353b43" />
+      <rect x={4} y={21} width={two ? 14 : 20} height={5} fill="#fff" /><rect x={8} y={22} width={two ? 16 : 26} height={3} fill="#b98d5f" stroke="#222" strokeWidth={0.8} />
+      {two && <><rect x={42} y={21} width={14} height={5} fill="#fff" /><rect x={36} y={22} width={16} height={3} fill="#b98d5f" stroke="#222" strokeWidth={0.8} /></>}
+      <path d={two ? 'M24 38L10 38M13 35.5L10 38L13 40.5M36 38L50 38M47 35.5L50 38L47 40.5' : 'M34 38L14 38M17 35.5L14 38L17 40.5'} fill="none" stroke="#555" />
+    </svg>
   );
 }
 
@@ -586,12 +608,13 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
   const change = (patch: Partial<Opening>, record = true) => {
     const no = { ...o, ...patch };
     const probs = checkWallOpenings(w, d.openings.map((x) => (x.id === o.id ? no : x)), wh).filter((p) => p.id === o.id && p.severe);
-    if (probs.length) { toast(`לא ניתן: ${probs[0].msg}`); return; }
+    if (probs.length) { toast(`לא ניתן: ${probs[0].msg}`); return false; }
     setData((dd) => ({ ...dd, openings: dd.openings.map((x) => (x.id === o.id ? no : x)) }), record);
+    return true;
   };
   return (
     <>
-      <label className="field"><span>סוג</span><select className="input" value={o.kind} onChange={(e) => { const nd = openingDef(e.target.value); change({ kind: nd.kind, sill: nd.door ? 0 : o.sill || nd.sill, color: nd.color, material: nd.material }); }} aria-label="סוג פתח">{OPENINGS.map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}</select></label>
+      <label className="field"><span>סוג</span><select className="input" value={o.kind} onChange={(e) => { const nd = openingDef(e.target.value); change({ kind: nd.kind, sill: nd.door ? 0 : o.sill || nd.sill, color: nd.color, material: nd.material, pocket: undefined, open: undefined, ...(nd.door ? {} : { leafFin: undefined, leafGlass: undefined }) }); }} aria-label="סוג פתח">{OPENINGS.map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}</select></label>
       <div className="grid2">
         <MField label="רוחב" value={o.width} min={200} onChange={(v) => change({ width: v })} />
         <MField label="גובה" value={o.height} min={200} onChange={(v) => change({ height: v })} />
@@ -603,9 +626,11 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
       {def.door && (
         <>
           <label className="field"><span>כיוון פתיחה</span><Seg value={o.side} options={[{ v: 'L', label: 'לצד שמאל של הקיר' }, { v: 'R', label: 'לצד ימין' }]} onChange={(v) => change({ side: v })} ariaLabel="כיוון פתיחה" /></label>
-          {def.style === 'swing' && <label className="field"><span>צד הצירים</span><Seg value={o.hinge} options={[{ v: 'start', label: 'ליד תחילת הקיר' }, { v: 'end', label: 'ליד סוף הקיר' }]} onChange={(v) => change({ hinge: v })} ariaLabel="צד הצירים" /></label>}
+          {def.style === 'swing' && !o.pocket && <label className="field"><span>צד הצירים</span><Seg value={o.hinge} options={[{ v: 'start', label: 'ליד תחילת הקיר' }, { v: 'end', label: 'ליד סוף הקיר' }]} onChange={(v) => change({ hinge: v })} ariaLabel="צד הצירים" /></label>}
         </>
       )}
+      <OpenState o={o} def={def} projectId={project.id} change={change} />
+      <DoorProps61 o={o} def={def} project={project} adv={adv} change={change} />
       <h3 style={{ marginTop: 6 }}>צורה ועיצוב (4.0)</h3>
       <label className="field"><span>עיצוב מוכן</span>
         <select className="input" value={o.preset ?? ''} aria-label="עיצוב מוכן לפתח" onChange={(e) => {
@@ -613,20 +638,22 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
           if (!pr) return;
           change({ kind: pr.kind, preset: pr.id, shape: pr.shape && pr.shape !== 'rect' ? pr.shape : undefined, variant: pr.variant, rise: pr.rise, depth: pr.depth, width: pr.w, height: pr.h, sill: pr.sill, color: pr.color ?? o.color, leaf: pr.leaf, glass: pr.glass,
             // 6.0: glass, screen, leaves and divisions of the design (cleared when the design has none).
-            glassType: pr.glassType, screen: pr.screen, screenClosed: pr.screenClosed, divV: pr.divV, divH: pr.divH, leaves: pr.leaves, frameW: pr.frameW, fold: pr.fold });
+            glassType: pr.glassType, screen: pr.screen, screenClosed: pr.screenClosed, divV: pr.divV, divH: pr.divH, leaves: pr.leaves, frameW: pr.frameW, fold: pr.fold,
+            // 6.1: the pocket and the leaf of the design.
+            pocket: undefined, open: undefined, leafGlass: undefined, leafFin: undefined, ...presetDoor(pr) });
         }}>
           <option value="">{o.preset ? '' : 'בחרי עיצוב…'}</option>
           {(['דלתות', 'חלונות', 'מעברים ונישות'] as const).map((g) => <optgroup key={g} label={g}>{OPENING_PRESETS.filter((x) => x.group === g).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</optgroup>)}
         </select>
       </label>
       <label className="field"><span>צורת הפתח</span>
-        <select className="input" value={o.shape ?? 'rect'} aria-label="צורת הפתח" onChange={(e) => { const sh = e.target.value as OpeningShape; change({ shape: sh === 'rect' ? undefined : sh, ...(sh === 'round' ? { height: o.width } : {}) }); }}>
+        <select className="input" value={o.shape ?? 'rect'} aria-label="צורת הפתח" onChange={(e) => { const sh = e.target.value as OpeningShape; change({ shape: sh === 'rect' ? undefined : sh, ...(sh === 'round' ? { height: o.width } : {}), ...(sh === 'rect' ? {} : { pocket: undefined }) }); }}>
           {(Object.keys(OPENING_SHAPE_LABELS) as OpeningShape[]).map((k) => <option key={k} value={k}>{OPENING_SHAPE_LABELS[k]}</option>)}
         </select>
       </label>
       {(o.shape === 'segment' || o.shape === 'pointed' || o.shape === 'ellipse') && <MField label="גובה הקשת (מעל קו הזינוק)" value={openingRise(o)} min={20} max={o.height - 10} onChange={(v) => change({ rise: v })} />}
       <label className="field"><span>סוג מיוחד</span>
-        <select className="input" value={o.variant ?? ''} aria-label="סוג מיוחד של פתח" onChange={(e) => change({ variant: (e.target.value || undefined) as OpeningVariant | undefined })}>
+        <select className="input" value={o.variant ?? ''} aria-label="סוג מיוחד של פתח" onChange={(e) => change({ variant: (e.target.value || undefined) as OpeningVariant | undefined, ...(e.target.value && e.target.value !== 'metal' ? { pocket: undefined } : {}) })}>
           <option value="">רגיל</option>
           <option value="passage">מעבר פתוח (בלי דלת ומשקוף)</option>
           <option value="niche">נישה (לא עוברת את הקיר)</option>
@@ -643,7 +670,7 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
       {isCurved(o) && <span className="small muted">הפתח הקשתי נחתך בקיר באמת: הוא נראה זהה בתוכנית, בתלת־ממד, בחתכים ובחזיתות.</span>}
       <div className="grid2"><MatSelect label="חומר מסגרת" use="object" value={o.material} onChange={(m) => change({ material: m })} /></div>
       <ColorField label="צבע המסגרת" value={o.color} projectId={project.id} onChange={(c, r) => change({ color: c }, r)} />
-      {o.variant !== 'passage' && o.variant !== 'niche' && (adv || o.leaf) && <ColorField label={def.glass || !def.door ? 'צבע הכנף / הזכוכית' : 'צבע הכנף'} value={(def.glass || !def.door ? o.glass : o.leaf) ?? (def.glass || !def.door ? '#a9cde0' : o.color)} projectId={project.id} onChange={(c, r) => change(def.glass || !def.door ? { glass: c } : { leaf: c }, r)} />}
+      {o.variant !== 'passage' && o.variant !== 'niche' && (def.glass || !def.door) && (adv || o.glass) && <ColorField label={def.glass || !def.door ? 'צבע הכנף / הזכוכית' : 'צבע הכנף'} value={(def.glass || !def.door ? o.glass : o.leaf) ?? (def.glass || !def.door ? '#a9cde0' : o.color)} projectId={project.id} onChange={(c, r) => change(def.glass || !def.door ? { glass: c } : { leaf: c }, r)} />}
       {def.glass && o.variant !== 'passage' && o.variant !== 'niche' && <Glazing6 o={o} def={def} change={change} />}
       <Measures items={[['ראש הפתח', fmtM(o.sill + o.height)], ['גובה הקיר', fmtM(wh)], ['אורך הקיר', fmtM(L)]]} />
     </>
