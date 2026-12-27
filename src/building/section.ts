@@ -10,6 +10,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import { clipHalfPlane, convexHull, dot, lerp, mul, norm, perpL, segmentInsideIntervals, sub } from '../site/poly';
 import { linAt, type Lin } from '../site/prims';
 import { boxesMeet } from '../geometry/polybool';
+import { joinFlat } from './flatFaces';
 import type { BldSection, BuildingData } from './types';
 import { sortedLevels, type BPrim, type BRole, type BuildingModel, type SolidType } from './model';
 
@@ -22,6 +23,11 @@ export interface SShape {
   line?: boolean;
   /** 6.1: openings in it (the frame of a roof window seen from the front). */
   holes?: SPt[][];
+  /** 6.1: a face parallel to the drawing. */
+  flat?: boolean;
+  /** 6.1: when it joins other pieces in the same plane: the edges to draw (not those between the pieces) and its real corners. */
+  lines?: SPt[][];
+  corners?: SPt[];
 }
 
 export interface BSectionResult {
@@ -95,7 +101,7 @@ function clipS(poly: Vec2[], L: number): Vec2[] {
   return p;
 }
 
-function beyondPrim(f: Frame, pr: BPrim, depth: number, from: number): { poly: SPt[]; depth: number } | null {
+function beyondPrim(f: Frame, pr: BPrim, depth: number, from: number): { poly: SPt[]; depth: number; flat?: boolean } | null {
   if (pr.t === 'prism') {
     let poly = clipHalfPlane(pr.poly, v2(f.a.x + f.n.x * from, f.a.y + f.n.y * from), f.n);
     if (poly.length) poly = clipHalfPlane(poly, v2(f.a.x + f.n.x * depth, f.a.y + f.n.y * depth), mul(f.n, -1));
@@ -104,7 +110,11 @@ function beyondPrim(f: Frame, pr: BPrim, depth: number, from: number): { poly: S
     for (const q of poly) { const s = sOf(f, q); pts.push(v2(s, linAt(pr.z0, q)), v2(s, linAt(pr.z1, q))); }
     const hull = clipS(convexHull(pts), f.L);
     if (hull.length < 3) return null;
-    return { poly: hull.map((q) => ({ s: q.x, z: q.y })), depth: Math.min(...poly.map((q) => dOf(f, q))) };
+    // How much of it is a face that looks straight at the viewer. A wall that only touches that plane with the corner
+    // of its joint is behind the wall whose face lies in it.
+    const near = Math.min(...poly.map((q) => dOf(f, q))), at = poly.filter((q) => dOf(f, q) < near + 1).map((q) => sOf(f, q)), all = poly.map((q) => sOf(f, q));
+    const front = Math.max(...at) - Math.min(...at), wide = Math.max(...all) - Math.min(...all);
+    return { poly: hull.map((q) => ({ s: q.x, z: q.y })), depth: pr.role === 'wall' && front < 1 ? near + 0.02 : near, flat: front >= Math.max(1, wide / 2) };
   }
   const dc = dOf(f, pr.c);
   if (dc + pr.r <= from || dc - pr.r > depth) return null;
@@ -202,7 +212,7 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
     for (const pr of so.prims) {
       if (isSection) {
         const cs = cutPrim(f, pr);
-        for (const poly of cs) cut.push({ id: so.id, type: so.type, role: pr.role, color: pr.color, poly, depth: 0, ...(pr.t === 'prism' && pr.smooth ? { smooth: true } : {}) });
+        for (const poly of cs) cut.push({ id: so.id, type: so.type, role: pr.role, color: pr.color, poly, depth: 0, flat: true, ...(pr.t === 'prism' && pr.smooth ? { smooth: true } : {}) });
         if (cs.length) cutIds.add(so.id);
       }
       // Beyond: what lies behind the plane (for a section, starting just behind the cut).
@@ -215,11 +225,13 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
       const b = q && beyondPrim(f, q, depth, isSection ? 0.5 : -1e9);
       if (!b || !q) continue;
       const holes = seat && q.t === 'prism' && q.holes ? { holes: q.holes.map((h) => h.map((x) => ({ s: sOf(f, x), z: linAt((q as Prism).z1, x) }))) } : {};
-      beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, depth: seat ? seat.depth : b.depth, ...(pr.t === 'prism' && pr.smooth && !(seat && pr.role !== 'glass') ? { smooth: true } : {}), ...holes });
+      beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, depth: seat ? seat.depth : b.depth, ...(pr.t === 'prism' && pr.smooth && !(seat && pr.role !== 'glass') ? { smooth: true } : {}), ...(b.flat && !seat ? { flat: true } : {}), ...holes });
     }
     if (so.prims.some((p) => p.t === 'prism' && p.smooth)) beyond.push(...curveEdges(f, so.prims, depth, isSection ? 0.5 : -1e9, seats).map((e) => ({ id: so.id, type: so.type, ...e })));
   }
   beyond.sort((p, q) => q.depth - p.depth);
+  joinFlat(beyond, (c) => `${c.type}|${c.role}|${c.color}`);
+  joinFlat(cut, (c) => `${c.type}|${c.role}`);
   // Openings the plane passes through: heights for the dimensions.
   const end = v2(f.a.x + f.u.x * f.L, f.a.y + f.u.y * f.L);
   const openings: BSectionResult['openings'] = [];

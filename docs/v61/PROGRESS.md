@@ -23,7 +23,13 @@ Nothing here is merged or published without the owner's explicit approval.
       turning angle with one real thickness and smooth normals. `roofGlass.ts`: glass parts between bars and windows cut
       into a roof of any form. Panels: `Roofs61.tsx`. Elevations draw a curved surface by its outline (`curveEdges`) and
       put windows in front of their slope (`seatOf` in `section.ts`).
-- [ ] 1d Measurements
+- [x] 1d Measurements. `src/measure/`: kinds, snapping, points that stay attached to the edges they sit on (`anchor.ts`:
+      a measured point is found again when a wall moves). `building/measures.ts`: what can be snapped to, sizes of rooms and
+      items, automatic dimension chains. `building/measureEdit.ts`: typing a number moves the wall, the opening, the item or
+      the ceiling (`levels.ts` raises what is above). UI: `ui/measure/`, `PlanEditor`, `SectionCanvas`; 3D: `ruler3d.ts`
+      (not saved). Units of a project: `d.units` (m / cm, typed values may carry a unit). Sheets, PDF and print include them.
+- [x] Elevations: pieces of one flat face show no seams between them (`flatFaces.ts`).
+- [x] A change that does not touch the building (a dimension, a sheet, a title) keeps the built model (`NOT_BUILT`).
 - [ ] 1e Spa tubs
 
 ## Development page

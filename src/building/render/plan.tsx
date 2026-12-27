@@ -8,7 +8,7 @@ import { Dimension } from '../../drawing/dimension';
 import { addPt, emptyBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import { add, mul, norm, perpL, rotatePt, sub } from '../../site/poly';
 import { tone, Halo } from '../../site/render/plan';
-import { fmtArea, mToStr } from '../../site/units';
+import { dimText, fmtArea } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
 import { furn, itemParts, partBottom, partColor, partTop } from '../furniture';
@@ -353,9 +353,9 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
   }
 
   // Annotations.
-  for (const a of dd.annotations.filter((x) => x.levelId === levelId && shownEl(dd, x))) {
+  for (const a of dd.annotations.filter((x) => x.levelId === levelId && shownEl(dd, x) && !(x.type === 'dim' && dd.measureView?.hide))) {
     const col = sel.has(a.id) ? SEL : '#222';
-    nodes.push(<g key={a.id} data-el={a.id}>{a.type === 'dim' ? <Dimension a={a.a} b={a.b} offset={a.offset} ctx={ctx} color={col} text={mToStr(Math.hypot(a.b.x - a.a.x, a.b.y - a.a.y), 2)} /> : <Txt p={a.p} ctx={ctx} size={a.size} color={col}>{a.text}</Txt>}</g>);
+    nodes.push(<g key={a.id} data-el={a.id}>{a.type === 'dim' ? <Dimension a={a.a} b={a.b} offset={a.offset} ctx={ctx} color={col} text={dimText(Math.hypot(a.b.x - a.a.x, a.b.y - a.a.y), dd.units)} /> : <Txt p={a.p} ctx={ctx} size={a.size} color={col}>{a.text}</Txt>}</g>);
   }
 
   // Overall dimensions of the building (outside faces).
@@ -367,8 +367,8 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     for (const s of dd.slabs.filter((x) => x.levelId === levelId)) for (const p of s.pts) e = addPt(e, p);
     for (const r of lm.roofs) for (const p of r.g.outline) e = addPt(e, p);
     const off = 8 * ctx.pu / ctx.k;
-    nodes.push(<Dimension key="dimW" a={v2(b.minX, b.minY)} b={v2(b.maxX, b.minY)} offset={-(off + b.minY - e.minY)} ctx={ctx} color="#222" text={mToStr(b.maxX - b.minX, 2)} />);
-    nodes.push(<Dimension key="dimH" a={v2(b.maxX, b.minY)} b={v2(b.maxX, b.maxY)} offset={-(off + e.maxX - b.maxX)} ctx={ctx} color="#222" text={mToStr(b.maxY - b.minY, 2)} />);
+    nodes.push(<Dimension key="dimW" a={v2(b.minX, b.minY)} b={v2(b.maxX, b.minY)} offset={-(off + b.minY - e.minY)} ctx={ctx} color="#222" text={dimText(b.maxX - b.minX, dd.units)} />);
+    nodes.push(<Dimension key="dimH" a={v2(b.maxX, b.minY)} b={v2(b.maxX, b.maxY)} offset={-(off + e.maxX - b.maxX)} ctx={ctx} color="#222" text={dimText(b.maxY - b.minY, dd.units)} />);
   }
 
   // Section marks.

@@ -3,6 +3,7 @@
 
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
+import { cleanMeasures } from '../measure/model';
 
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
 import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
@@ -226,6 +227,17 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
   if ('alternatives' in raw) {
     const al = keep(raw.alternatives, (x) => isStr(x.name) && isObj(x.data), (x) => x as unknown as NonNullable<BuildingData['alternatives']>[number]);
     if (al.length) data.alternatives = al; else delete data.alternatives;
+  }
+  // 6.1: the unit of lengths, measurements and which dimensions are shown.
+  if ('units' in raw && raw.units !== 'cm' && raw.units !== 'm') delete data.units;
+  if ('measures' in raw) {
+    const secs = new Set(data.sections.map((x) => x.id));
+    const ms = cleanMeasures(raw.measures, (x) => (x.sectionId !== undefined ? secs.has(x.sectionId) : lids.has(x.levelId)));
+    if (ms?.length) data.measures = ms; else delete data.measures;
+  }
+  if ('measureView' in raw) {
+    const v = raw.measureView, on = isObj(v) ? (['hide', 'outer', 'chain', 'rooms'] as const).filter((k) => v[k] === true) : [];
+    if (on.length) data.measureView = Object.fromEntries(on.map((k) => [k, true])); else delete data.measureView;
   }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
   repairSinks(data);

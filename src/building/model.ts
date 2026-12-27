@@ -306,10 +306,17 @@ function ceilingPrims(net: Vec2[], cd: NonNullable<Room['ceiling']>, top: number
   return out;
 }
 
-let cache: { d: BuildingData; state: ViewState; m: BuildingModel } | null = null;
+let cache: { parts: ReturnType<typeof partsOf>; state: ViewState; m: BuildingModel } | null = null;
+
+/** Parts of a project that the model is not made of: changing them (a dimension, a sheet, a title) keeps the model. */
+const NOT_BUILT = new Set<keyof BuildingData>(['annotations', 'measures', 'measureView', 'units', 'sections', 'sheets', 'info', 'grid', 'cameras']);
+/** The parts of a project, with the lengths of its lists (a demo that is being put together adds to them in place). */
+const partsOf = (d: BuildingData) => new Map(Object.entries(d).filter(([k]) => !NOT_BUILT.has(k as keyof BuildingData)).map(([k, v]) => [k, [v, Array.isArray(v) ? v.length : 0] as const]));
+const sameParts = (a: ReturnType<typeof partsOf>, b: ReturnType<typeof partsOf>) => a.size === b.size && [...a].every(([k, [v, n]]) => { const o = b.get(k); return !!o && o[0] === v && o[1] === n; });
 
 export function buildModel(d: BuildingData, state: ViewState = 'proposed'): BuildingModel {
-  if (cache && cache.d === d && cache.state === state) return cache.m;
+  const parts = partsOf(d);
+  if (cache && cache.state === state && sameParts(cache.parts, parts)) return cache.m;
   const solids: BSolid[] = [];
   const lights: SceneLight[] = [];
   const warnings: { id: string; msg: string }[] = [];
@@ -494,7 +501,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     levelModels.push({ level, walls: wms, faces, rooms: rms, gross, grossArea, netArea: rms.reduce((a, r) => a + r.area, 0), stairs: sts, roofs: rfs });
   }
   const m: BuildingModel = { levels: levelModels, solids, lights, warnings, state };
-  cache = { d, state, m };
+  cache = { parts, state, m };
   return m;
 }
 

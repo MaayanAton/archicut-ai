@@ -143,7 +143,7 @@ describe('6.1 floors', () => {
     const slab = m.solids.find((s) => s.type === 'slab')!;
     expect(flatIn(slab.prims, v2(4000, 2500))).toBe(false);
     expect(flatIn(slab.prims, v2(1000, 1000))).toBe(true);
-    d.furniture[0] = { ...d.furniture[0], kind: 'garden-table' };
+    d.furniture = [{ ...d.furniture[0], kind: 'garden-table' }];
     expect(flatIn(buildModel({ ...d }).solids.find((s) => s.type === 'slab')!.prims, v2(4000, 2500))).toBe(true);
   });
 });

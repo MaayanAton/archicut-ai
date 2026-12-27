@@ -26,6 +26,9 @@ import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
 import { DoorProps61, OpenState } from './Door61';
+import { MeasureProps, UnitsToggle } from '../measure/MeasurePanel';
+import type { Measure } from '../../measure/model';
+import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
@@ -131,7 +134,7 @@ export function LevelsPanel({ project, setData }: { project: BProject; setData: 
     if (!(await confirmDialog('מחיקת קומה', `למחוק את "${cur.name}" ואת כל האלמנטים שבה?`, 'מחיקה', true))) return;
     const wallIds = new Set(d.walls.filter((w) => w.levelId === cur.id).map((w) => w.id));
     const keep = <T extends { levelId: string }>(l: T[]) => l.filter((x) => x.levelId !== cur.id);
-    setData((dd) => ({ ...dd, levels: dd.levels.filter((l) => l.id !== cur.id), walls: keep(dd.walls), openings: dd.openings.filter((o) => !wallIds.has(o.wallId)), rooms: keep(dd.rooms), furniture: keep(dd.furniture), stairs: keep(dd.stairs), columns: keep(dd.columns), beams: keep(dd.beams), slabs: keep(dd.slabs), roofs: keep(dd.roofs), annotations: keep(dd.annotations), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'plan' && it.levelId === cur.id)) })) }));
+    setData((dd) => ({ ...dd, levels: dd.levels.filter((l) => l.id !== cur.id), walls: keep(dd.walls), openings: dd.openings.filter((o) => !wallIds.has(o.wallId)), rooms: keep(dd.rooms), furniture: keep(dd.furniture), stairs: keep(dd.stairs), columns: keep(dd.columns), beams: keep(dd.beams), slabs: keep(dd.slabs), roofs: keep(dd.roofs), annotations: keep(dd.annotations), ...(dd.measures ? { measures: keep(dd.measures) } : {}), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'plan' && it.levelId === cur.id)) })) }));
     useBldUi.setState({ levelId: sortedLevels(d).find((l) => l.id !== cur.id)!.id, sel: [] });
   };
   const swap = (dir: 1 | -1) => {
@@ -426,6 +429,7 @@ export function SettingsPanel({ project, setData }: { project: BProject; setData
   return (
     <div className="panel-section">
       <h3>{Icons.settings} הגדרות</h3>
+      <div className="field"><span>יחידות מידה בפרויקט</span><UnitsToggle d={d} setData={setData} /></div>
       <div className="grid2">
         <MField label="גודל משבצת" value={d.grid.size} min={10} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, size: v } }))} />
         <MField label="מפלס הקרקע סביב המבנה" value={d.groundLevel} allowNegative onChange={(v) => setData((dd) => ({ ...dd, groundLevel: v }))} />
@@ -474,12 +478,13 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
   if (!els.length) return null;
   const pid = project.id;
   const del = () => { const r = deleteUnlocked(d, sel); setData(() => r.data); useBldUi.getState().select(r.kept); if (r.note) toast(r.note); };
-  const dup = () => { const r = duplicateIds(d, sel, v2(500, -500), uid); setData(() => r.data); useBldUi.getState().select(r.ids); };
-  const rot = (deg: number) => setData((dd) => rotateIds(dd, sel, deg, selectionCenter(dd, sel)));
+  const base = els.some((e) => e.type === 'measure') ? bakeMeasures(d, model) : d;
+  const dup = () => { const r = duplicateIds(base, sel, v2(500, -500), uid); setData(() => r.data); useBldUi.getState().select(r.ids); };
+  const rot = (deg: number) => setData((dd) => { const x = base === d ? dd : base; return rotateIds(x, sel, deg, selectionCenter(x, sel)); });
   const actions = (
     <div className="row">
       <button className="btn sm" onClick={dup}>{Icons.copy} שכפול</button>
-      {els.some((e) => e.type !== 'opening' && e.type !== 'room') && <button className="btn sm" onClick={() => rot(90)}>{Icons.rotate} סיבוב 90°</button>}
+      {els.some((e) => e.type !== 'opening' && e.type !== 'room' && e.type !== 'measure') && <button className="btn sm" onClick={() => rot(90)}>{Icons.rotate} סיבוב 90°</button>}
       <button className="btn sm ghost danger" onClick={del}>{Icons.trash} מחיקה</button>
     </div>
   );
@@ -506,6 +511,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'furniture': return <FurnProps f={el as Furniture} project={project} setData={setData} adv={adv} />;
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
       case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
+      case 'measure': { const m = levelMeasures(d, model, (el as Measure).levelId).find((x) => x.m.id === el.id); return m ? <MeasureProps key={el.id} d={d} model={model} setData={setData} drawn={m} look={buildingLook(d, model)} projectId={project.id} /> : null; }
       default: return <OtherProps id={el.id} type={type} project={project} setData={setData} />;
     }
   })();
@@ -513,7 +519,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
   return (
     <div className="panel-section">
       <h3>{title}{type === 'furniture' ? `: ${furn((el as Furniture).kind).label}` : type === 'opening' ? `: ${openingLabel(el as Opening)}` : ''}</h3>
-      <ElCommon ids={sel} project={project} setData={setData} />
+      {type !== 'measure' && <ElCommon ids={sel} project={project} setData={setData} />}
       {(el as { locked?: boolean }).locked && <span className="small muted">האלמנט נעול: אי אפשר להזיז, לסובב או למחוק אותו עד ששוחררה הנעילה. אפשר לשנות מאפיינים.</span>}
       {body}
       {(type === 'furniture' || type === 'column' || type === 'stair' || type === 'floorZone') && <FloorBelow d={d} model={model} el={el} type={type} />}

@@ -5,17 +5,20 @@
 import type { ReactNode } from 'react';
 import { type Vec2, v2 } from '../../geometry/vec';
 import { PAPER_MM, MARGIN, HText, CalibrationRuler, scaleLabel } from '../../drawing/page';
-import { boxH, boxValid, boxW, padBox, type Box, type ViewCtx } from '../../drawing/viewport';
+import { addPt, boxH, boxValid, boxW, padBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import { fmt } from '../../geometry/vec';
 import { NorthArrow } from '../../site/render/plan';
-import { mToStr } from '../../site/units';
+import { dimText, UNIT_LABEL } from '../../site/units';
 import type { BSheet, BSheetItem, BuildingData, PlanKind, ViewState } from '../types';
 import { PLAN_KIND_LABELS } from '../types';
 import { buildModel, sortedLevels, type BuildingModel } from '../model';
 import { computeBSection } from '../section';
 import { quantities } from '../quantities';
+import { autoDimRoom, autoDims, levelMeasures, sectionMeasures, shownMeasurePts } from '../measures';
 import { levelBox, renderBuildingPlan } from './plan';
+import { renderMeasures, renderPlanDims } from './measures';
 import { bSectionBox, renderBSection } from './section';
+import type { BSectionResult } from '../section';
 
 export const B_SHEET_SCALES = [20, 25, 50, 100, 200, 250, 500];
 
@@ -49,10 +52,26 @@ class Models {
   get(s: ViewState) { let x = this.m.get(s); if (!x) { x = buildModel(this.d, this.d.renovation ? s : 'proposed'); this.m.set(s, x); } return x; }
 }
 
+type PlanItem = Extract<BSheetItem, { type: 'plan' }>;
+type SecItem = Extract<BSheetItem, { type: 'section' }>;
+/** 6.1: are measurements and automatic dimensions drawn on this item? */
+const measured = (d: BuildingData, it: { measures?: boolean }) => it.measures !== false && !d.measureView?.hide;
+
 /** The same box for every plan kind of a level (so existing and proposed plans line up). */
-function planBox(d: BuildingData, ms: Models, levelId: string, dims: boolean): Box {
-  const b = levelBox(d, ms.get(d.renovation ? 'compare' : 'proposed'), levelId);
-  return boxValid(b) ? padBox(b, dims ? 1600 : 900) : { minX: 0, minY: 0, maxX: 8000, maxY: 6000 };
+function planBox(d: BuildingData, ms: Models, it: Pick<PlanItem, 'levelId' | 'dims' | 'scale' | 'measures'>): Box {
+  const m = ms.get(d.renovation ? 'compare' : 'proposed');
+  let b = levelBox(d, m, it.levelId);
+  if (!boxValid(b)) return { minX: 0, minY: 0, maxX: 8000, maxY: 6000 };
+  const pad = it.dims ? 1600 : 900;
+  // 6.1: the automatic dimension chains need room on paper; measurements may lie outside the walls.
+  b = padBox(b, measured(d, it) ? Math.max(pad, autoDimRoom(autoDims(d, m, it.levelId)) * it.scale) : pad);
+  if (measured(d, it)) for (const p of shownMeasurePts(levelMeasures(d, m, it.levelId))) b = addPt(b, p, 6 * it.scale);
+  return b;
+}
+
+function secBox(d: BuildingData, ms: Models, r: BSectionResult, it: Pick<SecItem, 'sectionId' | 'scale' | 'measures'>): Box {
+  const b = bSectionBox(r);
+  return measured(d, it) ? shownMeasurePts(sectionMeasures(d, ms.get('proposed'), r, it.sectionId)).reduce((q, p) => addPt(q, p, 6 * it.scale), b) : b;
 }
 
 const openingRows = (d: BuildingData, ms: Models) => quantities(d, ms.get('proposed')).openings;
@@ -70,7 +89,7 @@ export function bItemSize(d: BuildingData, ms: Models, it: BSheetItem): { w: num
   switch (it.type) {
     case 'plan': {
       if (!d.levels.some((l) => l.id === it.levelId)) return { w: 60, h: 12, empty: 'הקומה נמחקה' };
-      const b = planBox(d, ms, it.levelId, it.dims);
+      const b = planBox(d, ms, it);
       return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP + 6 };
     }
     case 'section': {
@@ -78,7 +97,7 @@ export function bItemSize(d: BuildingData, ms: Models, it: BSheetItem): { w: num
       if (!sec) return { w: 60, h: 12, empty: 'החתך נמחק' };
       const r = computeBSection(d, ms.get('proposed'), sec);
       if (!r) return { w: 60, h: 12, empty: 'קו החתך קצר מדי' };
-      const b = bSectionBox(r);
+      const b = secBox(d, ms, r, it);
       return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP };
     }
     case 'view3d': return { w: it.w, h: it.h + TITLE_GAP };
@@ -90,6 +109,9 @@ export function bItemSize(d: BuildingData, ms: Models, it: BSheetItem): { w: num
     case 'info': return { w: INFO_W, h: INFO_FIELDS.length * INFO_ROW + 2 };
   }
 }
+
+/** 6.1: drawings in centimetres say so beside the scale (metres are the default and need no note). */
+const unitNote = (d: BuildingData) => (d.units === 'cm' ? `  (מידות ב${UNIT_LABEL.cm})` : '');
 
 export interface SheetProblem { id: string; msg: string }
 
@@ -219,9 +241,9 @@ function openingsNode(d: BuildingData, ms: Models, x: number, y: number, title: 
           <HText x={col(0)} y={y + 17.5 + i * 5} size={2.5} bold>{r.tag}</HText>
           <HText x={col(12)} y={y + 17.5 + i * 5} size={2.5}>{r.type}</HText>
           <HText x={col(44)} y={y + 17.5 + i * 5} size={2.5}>{r.level}</HText>
-          <HText x={col(66)} y={y + 17.5 + i * 5} size={2.5}>{mToStr(r.width, 2)}</HText>
-          <HText x={col(78)} y={y + 17.5 + i * 5} size={2.5}>{mToStr(r.height, 2)}</HText>
-          <HText x={col(90)} y={y + 17.5 + i * 5} size={2.5}>{r.door ? '–' : mToStr(r.sill, 2)}</HText>
+          <HText x={col(66)} y={y + 17.5 + i * 5} size={2.5}>{dimText(r.width, d.units)}</HText>
+          <HText x={col(78)} y={y + 17.5 + i * 5} size={2.5}>{dimText(r.height, d.units)}</HText>
+          <HText x={col(90)} y={y + 17.5 + i * 5} size={2.5}>{r.door ? '–' : dimText(r.sill, d.units)}</HText>
         </g>
       ))}
     </g>
@@ -261,8 +283,8 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
     const key = it.id;
     if (it.type === 'plan') {
       if (z.empty) return;
-      const b = planBox(d, ms, it.levelId, it.dims);
-      const k = 1 / it.scale;
+      const b = planBox(d, ms, it);
+      const k = 1 / it.scale, show = measured(d, it);
       const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
       const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
       const dh = boxH(b) * k;
@@ -271,8 +293,8 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
       nodes.push(
         <g key={key}>
           <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} /></clipPath></defs>
-          <g clipPath={`url(#${clipBase}-${idx})`}>{renderBuildingPlan(d, m, it.levelId, ctx, { state: d.renovation ? state : 'proposed', kind: it.plan, furniture: it.plan !== 'plan' && it.plan !== 'demolition', dims: it.dims, sections: it.plan === 'plan' || it.plan === 'proposed' || it.plan === 'furniture' ? d.sections : undefined, labels: true })}</g>
-          <HText x={it.x + boxW(b) * k} y={it.y + dh + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}`}</HText>
+          <g clipPath={`url(#${clipBase}-${idx})`}>{renderBuildingPlan(d, m, it.levelId, ctx, { state: d.renovation ? state : 'proposed', kind: it.plan, furniture: it.plan !== 'plan' && it.plan !== 'demolition', dims: it.dims && !(show && d.measureView?.chain), sections: it.plan === 'plan' || it.plan === 'proposed' || it.plan === 'furniture' ? d.sections : undefined, labels: true })}{show && renderPlanDims(d, m, it.levelId, ctx)}</g>
+          <HText x={it.x + boxW(b) * k} y={it.y + dh + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}${unitNote(d)}`}</HText>
           <ScaleBar x={it.x} y={it.y + dh + 3} scale={it.scale} />
         </g>,
       );
@@ -280,14 +302,15 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
       const sec = d.sections.find((x) => x.id === it.sectionId);
       const r = sec ? computeBSection(d, ms.get('proposed'), sec) : null;
       if (sec && r) {
-        const b = bSectionBox(r);
+        const b = secBox(d, ms, r, it), show = measured(d, it);
         const k = 1 / it.scale;
         const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
         const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
         nodes.push(
           <g key={key}>
-            {renderBSection(r, ctx, { mode: sec.mode, showDims: sec.showDims, showLevels: sec.showLevels })}
-            <HText x={it.x + boxW(b) * k} y={it.y + boxH(b) * k + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}`}</HText>
+            {renderBSection(r, ctx, { mode: sec.mode, showDims: sec.showDims && !d.measureView?.hide, showLevels: sec.showLevels, units: d.units })}
+            {show && renderMeasures(sectionMeasures(d, ms.get('proposed'), r, sec.id), ctx)}
+            <HText x={it.x + boxW(b) * k} y={it.y + boxH(b) * k + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}${unitNote(d)}`}</HText>
           </g>,
         );
       }
@@ -328,13 +351,14 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
   return { svg, paper, boxes, problems };
 }
 
-/** Largest standard scale (smallest denominator) at which a drawing of the given size fits. */
-export function bFitScale(worldW: number, worldH: number, availW: number, availH: number, extraH = 0): number | null {
-  for (const sc of B_SHEET_SCALES) if (worldW / sc <= availW && worldH / sc + extraH <= availH) return sc;
+export function bItemSizeFor(d: BuildingData, it: BSheetItem) { return bItemSize(d, new Models(d), it); }
+
+/** 6.1: the largest standard scale at which a drawing fits, with its dimensions (they keep their size on paper). */
+export function bFitItem(d: BuildingData, it: PlanItem | SecItem, availW: number, availH: number): number | null {
+  const ms = new Models(d);
+  for (const scale of B_SHEET_SCALES) { const z = bItemSize(d, ms, { ...it, scale }); if (z.w <= availW && z.h <= availH) return scale; }
   return null;
 }
-
-export function bItemSizeFor(d: BuildingData, it: BSheetItem) { return bItemSize(d, new Models(d), it); }
 
 /**
  * A first layout: plans in a row at the top (all levels, or existing / demolition / proposed for a renovation),
@@ -354,21 +378,23 @@ export function autoBSheet(d: BuildingData, base: Omit<BSheet, 'items'>, ids: ()
     ? (['existing', 'demolition', 'proposed'] as PlanKind[]).map((p) => ({ levelId: main.id, plan: p }))
     : levels.map((l) => ({ levelId: l.id, plan: 'furniture' as PlanKind }));
   const secs = [...d.sections.filter((x) => x.mode === 'section').slice(0, 2), ...d.sections.filter((x) => x.mode === 'elevation').slice(0, 2)];
-  const pBoxes = plans.map((p) => planBox(d, ms, p.levelId, true));
-  const sBoxes = secs.map((x) => { const r = computeBSection(d, ms.get('proposed'), x); return r ? bSectionBox(r) : null; });
+  const secRes = secs.map((x) => computeBSection(d, ms.get('proposed'), x));
+  // 6.1: dimensions take the same room on paper at every scale, so the boxes depend on it.
+  const plansAt = (sc: number) => plans.map((p) => planBox(d, ms, { levelId: p.levelId, dims: true, scale: sc }));
+  const secsAt = (sc: number) => secs.map((x, i) => (secRes[i] ? secBox(d, ms, secRes[i], { sectionId: x.id, scale: sc }) : null));
   const rowW = (bs: (Box | null)[], sc: number) => bs.reduce((a, b) => a + (b ? boxW(b) / sc + 8 : 0), 0) - 8;
   const rowH = (bs: (Box | null)[], sc: number, extra: number) => Math.max(0, ...bs.map((b) => (b ? boxH(b) / sc + extra : 0)));
   // Sections may wrap to a second row.
-  const secRows = (sc: number) => { const rows: (Box | null)[][] = [[]]; let w = 0; for (const b of sBoxes) { const bw2 = b ? boxW(b) / sc + 8 : 0; if (w + bw2 > avail.w + 8 && rows[rows.length - 1].length) { rows.push([]); w = 0; } rows[rows.length - 1].push(b); w += bw2; } return rows; };
+  const secRows = (sc: number) => { const rows: (Box | null)[][] = [[]]; let w = 0; for (const b of secsAt(sc)) { const bw2 = b ? boxW(b) / sc + 8 : 0; if (w + bw2 > avail.w + 8 && rows[rows.length - 1].length) { rows.push([]); w = 0; } rows[rows.length - 1].push(b); w += bw2; } return rows; };
   let scale = 200;
   for (const sc of [50, 100, 200]) {
-    const h = rowH(pBoxes, sc, TITLE_GAP + 10) + secRows(sc).reduce((a, r) => a + rowH(r, sc, TITLE_GAP + 6), 0);
-    if (rowW(pBoxes, sc) <= avail.w && h <= avail.h) { scale = sc; break; }
+    const pb = plansAt(sc), h = rowH(pb, sc, TITLE_GAP + 10) + secRows(sc).reduce((a, r) => a + rowH(r, sc, TITLE_GAP + 6), 0);
+    if (rowW(pb, sc) <= avail.w && h <= avail.h) { scale = sc; break; }
   }
   // Rows centred in the space beside the side column, and the whole block centred vertically.
   const left = area.x + side + 6, right = area.x + area.w;
   const cx = (left + right) / 2;
-  const sRows = secRows(scale);
+  const sRows = secRows(scale), pBoxes = plansAt(scale);
   const blockH = rowH(pBoxes, scale, TITLE_GAP + 10) + sRows.reduce((a, r) => a + rowH(r, scale, TITLE_GAP + 6), 0);
   let y = area.y + 3 + Math.max(0, (area.h - 6 - blockH) / 2);
   let x = cx + rowW(pBoxes, scale) / 2;

@@ -7,6 +7,8 @@
 
 import type { Vec2 } from '../geometry/vec';
 import type { BackgroundImage } from '../document/types';
+import type { Measure } from '../measure/model';
+import type { Units } from '../site/units';
 
 /** Version of the building data inside a project. Raised when the shape changes; see migrate.ts. */
 export const BUILDING_SCHEMA = 1;
@@ -502,8 +504,8 @@ export const PLAN_KIND_LABELS: Record<PlanKind, string> = {
 };
 
 export type BSheetItem =
-  | { id: string; type: 'plan'; x: number; y: number; scale: number; levelId: string; plan: PlanKind; dims: boolean; title: string }
-  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string }
+  | { id: string; type: 'plan'; x: number; y: number; scale: number; levelId: string; plan: PlanKind; dims: boolean; title: string; /** 6.1: false = without the project's measurements. */ measures?: boolean }
+  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string; measures?: boolean }
   /** 6.0: rich = the 6.0 materials and light; imageKey 'studio' = a studio image (kept as it is, not re-taken). */
   | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string; rich?: boolean }
   | { id: string; type: 'legend'; x: number; y: number; title: string }
@@ -575,6 +577,23 @@ export interface BuildingData {
   underlay?: Underlay | null;
   /** 6.0: design alternatives (copies of the finishes and furniture, compared and restored). */
   alternatives?: DesignAlt[];
+  /** 6.1: the unit in which lengths are typed and written (stored in mm always). Missing = metres. */
+  units?: Units;
+  /** 6.1: measurements in plans, sections and elevations. */
+  measures?: Measure[];
+  /** 6.1: which dimensions are shown. */
+  measureView?: MeasureView;
+}
+
+/** 6.1: display of dimensions: hide = none at all; the others are drawn by the app from the model. */
+export interface MeasureView {
+  hide?: boolean;
+  /** The whole building, outside. */
+  outer?: boolean;
+  /** Every outside wall: corners and openings. */
+  chain?: boolean;
+  /** Inside of every room. */
+  rooms?: boolean;
 }
 
 /** 6.0: visualisation settings saved with the project. All fields optional; missing = defaults. */

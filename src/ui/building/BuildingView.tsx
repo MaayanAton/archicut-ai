@@ -25,6 +25,9 @@ import { Building3D } from './Building3D';
 import { SectionsTab } from './SectionsTab';
 import { SheetsTab } from './SheetsTab';
 import { SmartDesignPanel } from './Design6';
+import { MeasurePanel } from '../measure/MeasurePanel';
+import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
+import { useProjectUnits } from '../units';
 import { useBldUi, type BTab, type BTool } from './bldUi';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -57,6 +60,7 @@ export function BuildingView({ project }: { project: BProject }) {
   const update = useStore((s) => s.update);
   const setData: SetB = useCallback((fn: (dd: BuildingData) => BuildingData, record = true) => update(project.id, (p) => (p.type === 'building' ? { ...p, data: fn(p.data) } : p), record), [update, project.id]);
 
+  useProjectUnits(d.units);
   const viewState = d.renovation ? ui.state : 'proposed';
   const model = useMemo(() => buildModel(d, viewState), [d, viewState]);
 
@@ -73,6 +77,8 @@ export function BuildingView({ project }: { project: BProject }) {
       const data = dd.data;
       const sel = s.sel.filter((id) => elLevel(data, id) !== null);
       const mod = e.ctrlKey || e.metaKey;
+      // 6.1: measurements are moved and copied from where they are now, not from where they were first drawn.
+      const now = (x: BuildingData, ids: string[]) => (ids.some((id) => x.measures?.some((q) => q.id === id)) ? bakeMeasures(x, buildModel(x, x.renovation ? s.state : 'proposed')) : x);
       if ((e.key === 'Delete' || (e.key === 'Backspace' && s.tool.t === 'select')) && sel.length) {
         e.preventDefault();
         const r = deleteUnlocked(data, sel);
@@ -82,7 +88,7 @@ export function BuildingView({ project }: { project: BProject }) {
       } else if (mod && e.key.toLowerCase() === 'd' && sel.length) {
         e.preventDefault();
         const off = Math.max(data.grid.size, 500);
-        const r = duplicateIds(data, sel, v2(off, -off), uid);
+        const r = duplicateIds(now(data, sel), sel, v2(off, -off), uid);
         setData(() => r.data);
         s.select(r.ids);
       } else if (mod && e.key.toLowerCase() === 'a') {
@@ -91,21 +97,21 @@ export function BuildingView({ project }: { project: BProject }) {
         const ids = [
           ...data.walls.filter((x) => x.levelId === lid), ...data.rooms.filter((x) => x.levelId === lid), ...data.furniture.filter((x) => x.levelId === lid),
           ...data.stairs.filter((x) => x.levelId === lid), ...data.columns.filter((x) => x.levelId === lid), ...data.beams.filter((x) => x.levelId === lid),
-          ...data.slabs.filter((x) => x.levelId === lid), ...data.roofs.filter((x) => x.levelId === lid), ...data.annotations.filter((x) => x.levelId === lid),
+          ...data.slabs.filter((x) => x.levelId === lid), ...data.roofs.filter((x) => x.levelId === lid), ...data.annotations.filter((x) => x.levelId === lid), ...(data.measures ?? []).filter((x) => x.levelId === lid),
         ].map((x) => x.id);
         s.select(ids);
       } else if (!mod && e.key.toLowerCase() === 'r' && sel.length && s.tool.t === 'select') {
         e.preventDefault();
         const deg = e.shiftKey ? 15 : 90;
-        setData((x) => rotateIds(x, sel, deg, selectionCenter(x, sel)));
+        setData((x) => { const y = now(x, sel); return rotateIds(y, sel, deg, selectionCenter(y, sel)); });
       } else if (e.key.startsWith('Arrow') && sel.length && s.tool.t === 'select') {
         e.preventDefault();
         const g = (data.grid.size || 100) * (e.shiftKey ? 10 : 1);
         const dv = e.key === 'ArrowLeft' ? v2(-g, 0) : e.key === 'ArrowRight' ? v2(g, 0) : e.key === 'ArrowUp' ? v2(0, g) : v2(0, -g);
-        setData((x) => translateIds(x, sel, dv));
+        setData((x) => translateIds(now(x, sel), sel, dv));
       } else if (!mod && !e.altKey) {
         const key = e.key.toLowerCase();
-        const map: Record<string, BTool> = { v: { t: 'select' }, w: { t: 'wall' }, m: { t: 'measure' }, d: { t: 'opening', kind: 'door' }, n: { t: 'opening', kind: 'window' } };
+        const map: Record<string, BTool> = { v: { t: 'select' }, w: { t: 'wall' }, m: { t: 'measure', kind: 'dist' }, d: { t: 'opening', kind: 'door' }, n: { t: 'opening', kind: 'window' } };
         if (map[key] && s.tab === 'plan') { s.setTool(map[key]); return; }
         if (e.key === '?') setHelp(true);
       }
@@ -121,6 +127,7 @@ export function BuildingView({ project }: { project: BProject }) {
 
   const toolPanel = (): ReactNode => {
     const t = ui.tool;
+    if (t.t === 'measure') return <MeasurePanel d={d} setData={setData} list={levelMeasures(d, model, levelId)} look={buildingLook(d, model)} inSection={false} />;
     if (t.t === 'wall') return <WallToolPanel />;
     if (t.t === 'opening') return <><OpeningPresets /><OpeningPalette /></>;
     if (t.t === 'floorZone') return (
@@ -289,9 +296,8 @@ function PlanToolbar({ project, levelId }: { project: BProject; levelId: string 
       {adv && b({ t: 'column' }, 'עמוד', 'column', tool.t === 'column')}
       {adv && b({ t: 'beam' }, 'קורה', 'line', tool.t === 'beam')}
       <span className="tool-sep" />
-      {b({ t: 'dim' }, 'מידה', 'dim', tool.t === 'dim')}
+      {b({ t: 'measure', kind: tool.t === 'measure' ? tool.kind : 'dist' }, 'מדידות', 'ruler', tool.t === 'measure', 'מרחקים, שטחים, זוויות ומידות אוטומטיות (M)')}
       {b({ t: 'text' }, 'טקסט', 'text', tool.t === 'text')}
-      {b({ t: 'measure' }, 'מדידה', 'ruler', tool.t === 'measure', 'מדידה (M)')}
       {b({ t: 'section' }, 'קו חתך', 'section', tool.t === 'section')}
     </div>
   );
@@ -299,8 +305,8 @@ function PlanToolbar({ project, levelId }: { project: BProject; levelId: string 
 
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
-    ['V', 'כלי בחירה'], ['W', 'שרטוט קירות'], ['D', 'דלת'], ['N', 'חלון'], ['M', 'מדידה'],
-    ['Esc', 'ביטול השרטוט / סיום הכלי / ביטול הבחירה'], ['Enter', 'סיום קיר, חדר ידני, משטח או גג'], ['הקלדת מספר + Enter', 'אורך מדויק לקטע הקיר הבא'],
+    ['V', 'כלי בחירה'], ['W', 'שרטוט קירות'], ['D', 'דלת'], ['N', 'חלון'], ['M', 'מדידות'],
+    ['Esc', 'ביטול השרטוט / סיום הכלי / ביטול הבחירה'], ['Enter', 'סיום קיר, חדר ידני, משטח או גג'], ['הקלדת מספר + Enter', 'אורך מדויק לקטע הבא בזמן שרטוט או מדידה (אפשר גם "250 ס״מ")'],
     ['Backspace', 'מחיקת הנקודה האחרונה בזמן שרטוט'], ['Delete', 'מחיקת הבחירה'], ['Ctrl+D', 'שכפול'], ['Ctrl+A', 'בחירת כל האלמנטים בקומה'],
     ['R / Shift+R', 'סיבוב הבחירה ב-90° / ב-15° (בזמן הצבת רהיט: סיבוב הרהיט)'], ['חיצים', 'הזזה במשבצת (עם Shift: פי 10)'], ['Shift+לחיצה', 'הוספה לבחירה'], ['Alt בזמן גרירה', 'בלי הצמדה'],
     ['Ctrl+Z / Ctrl+Y', 'ביטול / שחזור'],

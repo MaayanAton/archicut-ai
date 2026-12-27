@@ -15,10 +15,11 @@ import { Icons } from '../icons';
 import { MField } from '../site/fields';
 import { PLAN_KIND_LABELS, type BSheet, type BSheetItem, type BuildingData, type PlanKind, type SheetPaper } from '../../building/types';
 import { buildModel, sortedLevels } from '../../building/model';
-import { autoBSheet, bFitScale, bItemLabel, bItemSizeFor, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES } from '../../building/render/sheet';
+import { autoBSheet, bFitItem, bItemLabel, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES } from '../../building/render/sheet';
 import { renderBSnapshot } from '../../building/three';
 import { BModeToggle, BPanelAside } from './Panels';
 import { bSectionTitle } from './SectionsTab';
+import { setMeasureView } from '../measure/MeasurePanel';
 import type { SetB } from './PlanEditor';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -85,13 +86,11 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
     const base = { id: uid(), x: area.x + 6, y: area.y + 6 };
     let it: BSheetItem;
     if (type === 'plan') {
-      const probe: BSheetItem = { ...base, type: 'plan', scale: 1, levelId: String(extra.levelId ?? levelId), plan: (extra.plan as PlanKind) ?? 'plan', dims: true, title: '' };
-      const z = bItemSizeFor(d, probe);
-      it = { ...probe, scale: bFitScale(z.w, z.h - 14, area.w - 12, area.h - 12, 14) ?? 200 };
+      const probe: Extract<BSheetItem, { type: 'plan' }> = { ...base, type: 'plan', scale: 1, levelId: String(extra.levelId ?? levelId), plan: (extra.plan as PlanKind) ?? 'plan', dims: true, title: '' };
+      it = { ...probe, scale: bFitItem(d, probe, area.w - 12, area.h - 12) ?? 200 };
     } else if (type === 'section') {
-      const probe: BSheetItem = { ...base, type: 'section', scale: 1, sectionId: String(extra.sectionId), title: '' };
-      const z = bItemSizeFor(d, probe);
-      it = { ...probe, scale: bFitScale(z.w, z.h - 8, area.w - 12, area.h - 12, 8) ?? 200 };
+      const probe: Extract<BSheetItem, { type: 'section' }> = { ...base, type: 'section', scale: 1, sectionId: String(extra.sectionId), title: '' };
+      it = { ...probe, scale: bFitItem(d, probe, area.w - 12, area.h - 12) ?? 200 };
     } else if (type === 'view3d') {
       it = { ...base, type: 'view3d', w: 120, h: 80, view: 'iso', image: null, imageKey: '', title: 'מבט תלת־ממדי' };
       it.image = bSnapshotFor(d, it);
@@ -235,6 +234,11 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
                       {(B_SHEET_SCALES.includes(item.scale) ? B_SHEET_SCALES : [...B_SHEET_SCALES, item.scale].sort((a, b) => a - b)).map((sc) => <option key={sc} value={sc}>{scaleLabel(sc)}</option>)}
                     </select>
                   </label>
+                )}
+                {(item.type === 'plan' || item.type === 'section') && (d.measures?.length || d.measureView) && (
+                  d.measureView?.hide
+                    ? <div className="notice info">{Icons.info}<span>המידות מוסתרות כרגע בכל הפרויקט. <button className="btn sm" onClick={() => setData((dd) => setMeasureView(dd, { hide: false }))}>הצגת המידות</button></span></div>
+                    : <Check checked={item.measures !== false} onChange={(v) => setItem(item.id, { measures: v ? undefined : false })}>המדידות והמידות האוטומטיות</Check>
                 )}
                 {item.type === 'plan' && (
                   <>

@@ -49,3 +49,53 @@ export const fmtSlope = (ratio: number) => {
   const oneIn = Math.abs(ratio) > 1e-9 ? ` (1:${fmt(1 / Math.abs(ratio), 1)})` : '';
   return `${fmt(pct, 2)}%${oneIn}`;
 };
+
+// ---------------------------------------------------------------- 6.1: metres or centimetres
+
+/** Unit in which a project's lengths are typed and written. Heights (levels) stay in metres, as is usual. */
+export type Units = 'm' | 'cm';
+export const UNIT_LABEL: Record<Units, string> = { m: 'מ׳', cm: 'ס״מ' };
+
+/** Decimal places from a typed unit to millimetres. Longer words first, so that "מ״מ" is not read as "מ". */
+const UNIT_WORDS: [RegExp, number][] = [
+  [/^(?:mm|מ[״"”'׳]*מ|מילימטרים|מילימטר|מ[״"”])/i, 0],
+  [/^(?:cm|c|ס[״"”'׳]*מ|סנטימטרים|סנטימטר|סנטים|סנטי|ס[״"”'׳]*)/i, 1],
+  [/^(?:m|מטרים|מטר|מ[׳']?)/i, 3],
+];
+
+/**
+ * A typed length in millimetres, exactly as typed. A number alone is in the given unit; a unit written after it wins:
+ * "2.5" (metres), "250" (centimetres), "250 ס״מ", "2.5m", "1200 מ״מ", "2 מ׳ 35 ס״מ".
+ * Empty -> null. Anything else -> 'invalid'.
+ */
+export function parseLength(s: string, units: Units = 'm'): number | null | 'invalid' {
+  let t = s.trim().replace(/[\u200e\u200f\u202a-\u202e]/g, '').replace(/,/g, '.');
+  if (t === '') return null;
+  let total = 0, parts = 0, neg = false;
+  while (t) {
+    const m = t.match(/^([+-]?)(\d*)(?:\.(\d*))?/)!;
+    if (m[2] === '' && (m[3] ?? '') === '') return 'invalid';
+    if (m[1] && parts) return 'invalid';
+    neg ||= m[1] === '-';
+    t = t.slice(m[0].length).trimStart();
+    let places = units === 'm' ? 3 : 1, named = false;
+    for (const [re, k] of UNIT_WORDS) { const u = t.match(re); if (u) { places = k; named = true; t = t.slice(u[0].length).trimStart(); break; } }
+    if (t && !named) return 'invalid';
+    // Shift the decimal point in the string, then parse once: no 12344.999… from floating point.
+    const frac = (m[3] ?? '').padEnd(places, '0');
+    const v = Number(`${m[2] || '0'}${frac.slice(0, places)}${frac.length > places ? `.${frac.slice(places)}` : ''}`);
+    if (!Number.isFinite(v)) return 'invalid';
+    total += v;
+    if (++parts > 3) return 'invalid';
+  }
+  return neg ? -total : total;
+}
+
+/** Editable text of a length in the unit, without trailing zeros and without the unit's name. */
+export const lengthText = (mm: number | null, units: Units) => (units === 'm' ? mmToMetersText(mm) : mm === null || !Number.isFinite(mm) ? '' : String(Number((mm / 10).toFixed(3))));
+
+/** A dimension as written in drawings: metres with two decimals ("3.45"), or centimetres ("345", "12.5"). */
+export const dimText = (mm: number, units: Units = 'm', digits = 2) => (units === 'm' ? mToStr(mm, digits) : fmt(mm / 10, 1));
+
+/** A length with its unit: "3.45 מ׳", "345 ס״מ". */
+export const fmtLenU = (mm: number, units: Units = 'm', digits = 2) => `${dimText(mm, units, digits)} ${UNIT_LABEL[units]}`;

@@ -3,7 +3,8 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
-const OUT = path.join(__dirname, '.output');
+// E2E_OUT: a folder of its own for a suite that runs beside others.
+const OUT = process.env.E2E_OUT ? path.resolve(process.env.E2E_OUT) : path.join(__dirname, '.output');
 for (const sub of ['shots', 'out']) fs.mkdirSync(path.join(OUT, sub), { recursive: true });
 fs.copyFileSync(path.join(__dirname, 'fixtures', 'test-sheet.jpg'), path.join(OUT, 'exercise.jpg'));
 process.chdir(OUT);

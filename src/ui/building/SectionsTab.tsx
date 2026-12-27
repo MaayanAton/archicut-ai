@@ -6,8 +6,7 @@ import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import { v2 } from '../../geometry/vec';
 import { boxValid } from '../../drawing/viewport';
-import { PanZoomCanvas } from '../PanZoomCanvas';
-import { Check, Seg, confirmDialog } from '../common';
+import { Check, Seg, confirmDialog, toast } from '../common';
 import { Icons } from '../icons';
 import { fmtM } from '../../site/units';
 import { MField } from '../site/fields';
@@ -15,8 +14,12 @@ import type { BldSection, BuildingData } from '../../building/types';
 import { sortedLevels, type BuildingModel } from '../../building/model';
 import { computeBSection, elevationLine } from '../../building/section';
 import { buildingBox } from '../../building/render/plan';
-import { bSectionBox, renderBSection } from '../../building/render/section';
-import { EL_LABELS, findEl } from '../../building/edit';
+import { bSectionBox } from '../../building/render/section';
+import { EL_LABELS, deleteUnlocked, findEl } from '../../building/edit';
+import { sectionPlace } from '../../building/measureEdit';
+import { buildingLook, sectionMeasures } from '../../building/measures';
+import { MeasurePanel, MeasureProps } from '../measure/MeasurePanel';
+import { SectionCanvas } from './SectionCanvas';
 import { PlanEditor, type SetB } from './PlanEditor';
 import { BModeToggle, BPanelAside } from './Panels';
 import { useBldUi } from './bldUi';
@@ -43,8 +46,11 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
   const ui = useBldUi();
   const [pane, setPane] = useState<'plan' | 'section'>('section');
   const cur = d.sections.find((s) => s.id === ui.selSection) ?? d.sections[0] ?? null;
-  const res = useMemo(() => (cur ? computeBSection(d, model, cur) : null), [d, model, cur]);
+  // 6.1: a change that does not touch the model (a dimension, a sheet) does not compute the section again.
+  const res = useMemo(() => (cur ? computeBSection(d, model, cur) : null), [model, cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = useMemo(() => (res ? bSectionBox(res) : null), [res]);
+  const drawn = res && cur ? sectionMeasures(d, model, res, cur.id) : [], look = buildingLook(d, model, res);
+  const measuring = ui.tool.t === 'measure', selM = ui.sel.length === 1 ? drawn.find((x) => x.m.id === ui.sel[0]) : undefined;
   const setSec = (patch: Partial<BldSection>) => cur && setData((dd) => ({ ...dd, sections: dd.sections.map((s) => (s.id === cur.id ? { ...s, ...patch } : s)) }));
 
   // A section line just drawn in the plan becomes the current one.
@@ -57,7 +63,7 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
   const remove = async () => {
     if (!cur) return;
     if (!(await confirmDialog('מחיקת חתך', `למחוק את ${bSectionTitle(cur)}? חתכים שמופיעים בגיליון יוסרו ממנו.`, 'מחיקה', true))) return;
-    setData((dd) => ({ ...dd, sections: dd.sections.filter((s) => s.id !== cur.id), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'section' && it.sectionId === cur.id)) })) }));
+    setData((dd) => ({ ...dd, sections: dd.sections.filter((s) => s.id !== cur.id), ...(dd.measures ? { measures: dd.measures.filter((x) => x.sectionId !== cur.id) } : {}), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'section' && it.sectionId === cur.id)) })) }));
     useBldUi.setState({ selSection: null });
   };
   const addElevation = (sec: Omit<BldSection, 'id'>) => {
@@ -72,6 +78,17 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
     <div className="workspace">
       <BPanelAside label="חתכים וחזיתות">
         <BModeToggle />
+        {measuring && <MeasurePanel d={d} setData={setData} list={drawn} look={look} inSection />}
+        {selM && !measuring && (
+          <div className="panel-section">
+            <h3>{Icons.ruler} מדידה</h3>
+            <MeasureProps key={selM.m.id} d={d} model={model} setData={setData} drawn={selM} look={look} projectId={project.id} place={sectionPlace(res!, cur!)} />
+            <div className="row">
+              <button className="btn sm ghost danger" onClick={() => { const r = deleteUnlocked(d, [selM.m.id]); setData(() => r.data); ui.select(r.kept); if (r.note) toast(r.note); }}>{Icons.trash} מחיקה</button>
+              <button className="btn sm ghost" onClick={() => ui.select([])}>סיום עריכה</button>
+            </div>
+          </div>
+        )}
         <div className="panel-section">
           <h3>{Icons.section} חתכים וחזיתות</h3>
           <button className={`btn ${sectionTool ? 'active' : 'primary'}`} onClick={() => { useBldUi.getState().setTool(sectionTool ? { t: 'select' } : { t: 'section' }); setPane('plan'); }}>{Icons.section} {sectionTool ? 'מסמנים קו חתך בתוכנית…' : 'קו חתך חדש'}</button>
@@ -128,6 +145,11 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
         )}
       </BPanelAside>
       <section className="stage">
+        <div className="toolbar" role="toolbar" aria-label="כלי חתך">
+          <button className={`tool ${ui.tool.t === 'select' ? 'on' : ''}`} aria-pressed={ui.tool.t === 'select'} onClick={() => ui.setTool({ t: 'select' })}>{Icons.select}בחירה</button>
+          <button className={`tool ${sectionTool ? 'on' : ''}`} aria-pressed={sectionTool} onClick={() => { ui.setTool({ t: 'section' }); setPane('plan'); }}>{Icons.section}קו חתך</button>
+          <button className={`tool ${measuring ? 'on' : ''}`} aria-pressed={measuring} disabled={!res} title="מרחקים, גבהים, שטחים וזוויות בחתך או בחזית" onClick={() => { ui.setTool({ t: 'measure', kind: 'dist' }); setPane('section'); }}>{Icons.ruler}מדידות</button>
+        </div>
         <div className="view-tabs">
           <Seg value={pane} options={[{ v: 'section', label: 'החתך' }, { v: 'plan', label: 'התוכנית' }]} onChange={setPane} ariaLabel="תצוגה" />
           <select className="input level-pick" value={levelId} onChange={(e) => useBldUi.setState({ levelId: e.target.value, sel: [] })} aria-label="קומה בתוכנית">
@@ -136,12 +158,11 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
         </div>
         <div className="split sections-split">
           <div className={pane === 'plan' ? '' : 'hidden-mobile'}>
-            <PlanEditor project={project} model={model} setData={setData} levelId={levelId} />
+            <PlanEditor project={project} model={model} setData={setData} levelId={levelId} plain={!measuring} />
           </div>
           <div className={pane === 'section' ? '' : 'hidden-mobile'}>
             {res && box && boxValid(box) ? (
-              <PanZoomCanvas testId="bld-section" box={box} fitKey={`${cur!.id}-${cur!.mode}-${cur!.side}`} label={bSectionTitle(cur!)} keepInView
-                render={(ctx) => renderBSection(res, ctx, { mode: cur!.mode, showDims: cur!.showDims, showLevels: cur!.showLevels, highlight: new Set(ui.sel) })} />
+              <SectionCanvas projectId={project.id} d={d} model={model} res={res} sec={cur!} title={bSectionTitle(cur!)} setData={setData} />
             ) : (
               <div className="empty-stage"><div className="notice info">{Icons.info}<span>{d.sections.length ? 'קו החתך קצר מדי.' : 'כדי לראות חתך, לחצי על "קו חתך חדש" וסמני קו בתוכנית, או הוסיפי חזית.'}</span></div></div>
             )}

@@ -386,7 +386,7 @@ export function patchEls(d: BuildingData, ids: string[], patch: Record<string, u
   return {
     ...d,
     walls: fix(d.walls)!, openings: fix(d.openings)!, rooms: fix(d.rooms)!, furniture: fix(d.furniture)!, stairs: fix(d.stairs)!, columns: fix(d.columns)!,
-    beams: fix(d.beams)!, slabs: fix(d.slabs)!, roofs: fix(d.roofs)!, annotations: fix(d.annotations)!, ...(d.floorZones ? { floorZones: fix(d.floorZones) } : {}),
+    beams: fix(d.beams)!, slabs: fix(d.slabs)!, roofs: fix(d.roofs)!, annotations: fix(d.annotations)!, ...(d.floorZones ? { floorZones: fix(d.floorZones) } : {}), ...(d.measures ? { measures: fix(d.measures) } : {}),
   };
 }
 

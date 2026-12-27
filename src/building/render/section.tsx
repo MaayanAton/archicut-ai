@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { type Vec2, v2 } from '../../geometry/vec';
 import { Dimension } from '../../drawing/dimension';
 import type { Box, ViewCtx } from '../../drawing/viewport';
-import { fmtLevel, mToStr } from '../../site/units';
+import { dimText, fmtLevel, type Units } from '../../site/units';
 import type { BSectionResult, SPt, SShape } from '../section';
 
 const P = (q: SPt): Vec2 => v2(q.s, q.z);
@@ -17,7 +17,7 @@ export function bSectionBox(r: BSectionResult): Box {
   return { minX: r.sMin - pad * 1.6, minY: Math.min(r.zMin, r.ground) - 2600, maxX: r.sMax + pad * 2.6, maxY: r.zMax + 1400 };
 }
 
-export interface BSecOpts { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string> }
+export interface BSecOpts { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string>; units?: Units }
 
 const tone = (hex: string, k: number) => {
   const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16);
@@ -52,6 +52,13 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
     const fill = bw ? '#ffffff' : glass ? '#dcebf3' : c.type === 'furniture' ? tone(c.color, 0.55) : c.role === 'roof' ? tone(c.color, 0.45) : tone(c.color, 0.35);
     // 6.1: a piece of a curved surface has no edges of its own (its fill closes the hairline to its neighbours).
     if (c.smooth) return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={glass ? 'none' : c.role === 'frame' ? (bw ? '#8a8a8a' : tone(c.color, 0.2)) : fill} strokeWidth={lw(c.role === 'frame' ? 0.05 : 0.12)} strokeLinejoin="round" />;
+    // 6.1: a piece of a wall between openings: no line where it goes on into the next piece.
+    if (c.lines && !isHl) return (
+      <g key={`b${i}`}>
+        <path d={d(c.poly)} fill={fill} stroke={fill} strokeWidth={lw(0.12)} strokeLinejoin="round" />
+        {c.lines.length > 0 && <path d={c.lines.map((l) => d(l, false)).join('')} fill="none" stroke="#6b6b6b" strokeWidth={lw(0.13)} strokeLinejoin="round" strokeLinecap="round" />}
+      </g>
+    );
     return <path key={`b${i}`} d={d(c.poly) + (c.holes ?? []).map((h) => d(h)).join('')} fillRule="evenodd" fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
   });
 
@@ -125,15 +132,15 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
     for (const [i, op] of [...r.openings].sort((a, b) => a.s - b.s).entries()) {
       if (used.some((s) => Math.abs(s - op.s) < 7 * wpu)) continue;
       used.push(op.s);
-      dims.push(<Dimension key={`od${i}`} a={v2(op.s, op.z0)} b={v2(op.s, op.z1)} offset={-3 * wpu} ctx={ctx} color="#1f4fa8" width={0.15} text={mToStr(op.z1 - op.z0, 2)} />);
+      dims.push(<Dimension key={`od${i}`} a={v2(op.s, op.z0)} b={v2(op.s, op.z1)} offset={-3 * wpu} ctx={ctx} color="#1f4fa8" width={0.15} text={dimText(op.z1 - op.z0, o.units)} />);
     }
     // Level to level on the left.
     const zs = [...new Set(r.levels.map((l) => l.z))].sort((a, b) => a - b);
     const xl = r.sMin - 4 * wpu;
-    for (let i = 0; i + 1 < zs.length; i++) dims.push(<Dimension key={`ld${i}`} a={v2(xl, zs[i + 1])} b={v2(xl, zs[i])} offset={0} ctx={ctx} color="#222" width={0.15} text={mToStr(zs[i + 1] - zs[i], 2)} />);
-    if (zs.length && r.zMax - zs[zs.length - 1] > 100) dims.push(<Dimension key="ldt" a={v2(xl - 7 * wpu, r.zMax)} b={v2(xl - 7 * wpu, zs[0])} offset={0} ctx={ctx} color="#222" width={0.15} text={mToStr(r.zMax - zs[0], 2)} />);
+    for (let i = 0; i + 1 < zs.length; i++) dims.push(<Dimension key={`ld${i}`} a={v2(xl, zs[i + 1])} b={v2(xl, zs[i])} offset={0} ctx={ctx} color="#222" width={0.15} text={dimText(zs[i + 1] - zs[i], o.units)} />);
+    if (zs.length && r.zMax - zs[zs.length - 1] > 100) dims.push(<Dimension key="ldt" a={v2(xl - 7 * wpu, r.zMax)} b={v2(xl - 7 * wpu, zs[0])} offset={0} ctx={ctx} color="#222" width={0.15} text={dimText(r.zMax - zs[0], o.units)} />);
     // Overall width.
-    dims.push(<Dimension key="hd" a={v2(r.sMin, zDatum)} b={v2(r.sMax, zDatum)} offset={-5 * wpu} ctx={ctx} color="#222" width={0.15} text={mToStr(r.sMax - r.sMin, 2)} />);
+    dims.push(<Dimension key="hd" a={v2(r.sMin, zDatum)} b={v2(r.sMax, zDatum)} offset={-5 * wpu} ctx={ctx} color="#222" width={0.15} text={dimText(r.sMax - r.sMin, o.units)} />);
   }
 
   return (

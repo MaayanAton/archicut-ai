@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import type { OpeningKind, SlabKind, ViewState } from '../../building/types';
 import type { SurfRef } from '../../building/surfaces';
+import type { MeasureKind } from '../../measure/model';
 
 export type BTab = 'plan' | '3d' | 'sections' | 'tables' | 'sheets';
 
@@ -21,9 +22,9 @@ export type BTool =
   | { t: 'slab'; kind: SlabKind }
   | { t: 'roof' }
   | { t: 'lot' }
-  | { t: 'dim' }
   | { t: 'text' }
-  | { t: 'measure' }
+  /** 6.1: saved measurements (they replace the separate dimension and quick measuring tools). */
+  | { t: 'measure'; kind: MeasureKind }
   | { t: 'section' }
   | { t: 'calibrate' };
 
@@ -59,6 +60,8 @@ interface BldUi {
   selSection: string | null;
   /** 6.1: the roof window being edited (of the selected roof). */
   roofWin: string | null;
+  /** 6.1: a measurement is being drawn on the section beside the plan (its keys are not for the plan). */
+  measuring: 'section' | null;
   reset(projectId: string, levelId: string, renovation: boolean): void;
   setTool(t: BTool): void;
   select(ids: string[], surf?: SurfRef[]): void;
@@ -83,6 +86,7 @@ export const useBldUi = create<BldUi>((set, get) => ({
   focus: null,
   selSection: null,
   roofWin: null,
+  measuring: null,
   reset(projectId, levelId, renovation) {
     if (get().projectId === projectId) return;
     set({ projectId, tab: 'plan', levelId, tool: { t: 'select' }, sel: [], surf: [], state: renovation ? 'compare' : 'proposed', focus: null, selSection: null, roofWin: null });

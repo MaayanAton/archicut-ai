@@ -35,6 +35,9 @@ import { interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, 
 import { EnvPanel, QualityPick, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { fmtHour } from '../../render6/sun';
+import { UnitsToggle, Values } from '../measure/MeasurePanel';
+import { fmtLenU } from '../../site/units';
+import { Ruler3D, snap3, spanSizes } from './ruler3d';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -74,12 +77,16 @@ const DRAGGABLE = new Set(['furniture', 'column', 'stair']);
 /** Walking speeds, m/s. */
 const SPEEDS = [{ v: 0.7, label: 'איטי' }, { v: 1.4, label: 'רגיל' }, { v: 3, label: 'מהיר' }];
 
-type Panel = null | 'env' | 'cams' | 'studio';
+type Panel = null | 'env' | 'cams' | 'studio' | 'ruler';
 
 export function Building3D({ project, model, setData, levelId, compact = false }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string; compact?: boolean }) {
   const d = project.data;
   const host = useRef<HTMLDivElement>(null);
   const tagsRef = useRef<HTMLDivElement>(null);
+  const rulerSvg = useRef<SVGSVGElement>(null);
+  const [, rulerChanged] = useState(0);
+  /** 6.1: measuring between two points of the model. */
+  const [ruler] = useState(() => new Ruler3D(() => rulerSvg.current, () => st.current!.camera, () => rulerChanged((x) => x + 1)));
   const st = useRef<St | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [proj, setProj] = useState<'persp' | 'ortho'>('persp');
@@ -165,7 +172,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       }
     };
     let lastFrame = 0;
-    const plain = new THREE.Color(0xeef1f4);
+    const plain = new THREE.Color(0xeef1f4), vp = new THREE.Matrix4();
     const draw = (now: number) => {
       frame = 0;
       // A still or a panorama is being made: the view waits.
@@ -177,6 +184,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       eng.refreshNear();
       eng.render();
       placeTags();
+      if (ruler.on) ruler.draw();
+      // Where the picture was taken from, for the browser tests: the view-projection matrix.
+      canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
       // Automatic quality: frame times while the view keeps moving (a pause between interactions is not counted).
       if (s.auto) { if (now - lastFrame > 150) s.auto.pause(); s.auto.frame(now); }
       lastFrame = now;
@@ -214,12 +224,30 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       }
       return { ids, hits };
     };
+    /** 6.1: the point meant by the pointer while measuring. */
+    const measureAt = (ev: PointerEvent) => {
+      ray.setFromCamera(ndc(ev), s.camera);
+      const h = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id && x.object.visible);
+      if (!h) return null;
+      const so = modelRef.current.solids.find((x) => x.id === h.object.userData.id), r = canvas.getBoundingClientRect();
+      if (!so || so.type === 'furniture') return { p: h.point.clone(), at: 'face' as const };
+      const pointer = ray.ray.clone(), eye = new THREE.Vector3();
+      const seen = (p: THREE.Vector3) => {
+        const v = ruler.screen(p);
+        if (!v) return false;
+        ray.setFromCamera(new THREE.Vector2((v.x / r.width) * 2 - 1, 1 - (v.y / r.height) * 2), s.camera);
+        const f = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id);
+        return !f || f.distance > eye.copy(ray.ray.origin).distanceTo(p) - 40;
+      };
+      return snap3(so.view ?? so.prims, h.point, pointer, { x: ev.clientX - r.left, y: ev.clientY - r.top }, ruler.screen, seen);
+    };
+    let hoverAt = 0;
     /** A second click at the same spot selects the next element under it (the floor under a rug, a wall behind a lamp). */
     let lastClick: { x: number; y: number } | null = null;
     let down: { x: number; y: number; id: string | null; ids: string[]; hits: THREE.Intersection[]; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
       s.tween = null;
-      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
+      if (walkRef.current.on || ruler.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
       const { ids, hits } = pickAll(ev);
       const id = ids[0] ?? null;
       down = { x: ev.clientX, y: ev.clientY, id, ids, hits, drag: null };
@@ -240,6 +268,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     };
     const onMove = (ev: PointerEvent) => {
       const w = walkRef.current;
+      if (ruler.on && !ev.buttons) { const t = performance.now(); if (t - hoverAt > 30) { ruler.move(measureAt(ev), ev.shiftKey); hoverAt = performance.now(); } return; }
       if (w.on && down && ev.buttons) {
         w.yaw -= (ev.movementX || 0) * 0.004;
         w.pitch = Math.max(-1.2, Math.min(1.2, w.pitch - (ev.movementY || 0) * 0.004));
@@ -262,6 +291,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const wasDrag = down.drag?.moved;
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
       s.controls.enabled = !walkRef.current.on;
+      if (ruler.on) { if (click && ev.type === 'pointerup' && ev.button === 0) { ruler.move(measureAt(ev), ev.shiftKey); ruler.click(); } down = null; return; }
       if (!wasDrag && click && !walkRef.current.on) {
         let id = down.id;
         const ui = useBldUi.getState();
@@ -377,7 +407,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       st.current = null;
       fitted.current = false;
     };
-  }, [project.id, setData]);
+  }, [project.id, setData, ruler]);
+
+  // ---------- 6.1: measuring ----------
+  const units = d.units ?? 'm', measuring = panel === 'ruler';
+  useEffect(() => { ruler.on = measuring; ruler.units = units; if (measuring) ruler.draw(); else ruler.clear(); }, [measuring, units, ruler]);
+  // The numbers belong to the model as it was measured: when it changes, measuring starts again.
+  useEffect(() => { ruler.clear(); }, [model, ruler]);
+  const span = measuring ? ruler.current : null, sizes = span && spanSizes(span);
 
   // ---------- 4.0: custom images ----------
   useEffect(() => { setCustomImages(d.images); }, [d.images]);
@@ -582,6 +619,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'KeyM') { setPanel(panel === 'ruler' ? null : 'ruler'); return; }
+      if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
       if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
       if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
     };
@@ -686,6 +725,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           <Check checked={night} onChange={setNight}>מצב לילה (תאורה)</Check>
           <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
           <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
+          <button className={`btn sm ${measuring ? 'active' : ''}`} aria-pressed={measuring} onClick={() => setPanel(measuring ? null : 'ruler')} title="מדידת מרחק וגובה בין שתי נקודות (M)">{Icons.ruler} מדידה</button>
           <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
           <button className={`btn sm primary ${panel === 'studio' ? 'active' : ''}`} aria-pressed={panel === 'studio'} onClick={() => setPanel(panel === 'studio' ? null : 'studio')}>{Icons.photo} סטודיו להדמיה</button>
         </div>
@@ -695,6 +735,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         <div className="room-tags" ref={tagsRef} aria-hidden={!tags.length}>
           {tags.map((t) => <div key={t.id} className="room-tag"><b>{t.name || 'חדר'}</b><span>{t.area.toFixed(1)} מ״ר</span></div>)}
         </div>
+        <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור">
@@ -719,6 +760,21 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         )}
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && measuring && (
+          <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>מדידה בתלת־ממד</strong>
+              <button className="btn ghost icon sm" onClick={() => setPanel(null)} aria-label="סיום המדידה">{Icons.close}</button>
+            </div>
+            <div className="measure-step" role="status"><b>{ruler.start ? 2 : 1}/2</b><span>{ruler.start ? 'לחצי על הנקודה השנייה. עם Shift: ישר למעלה או למטה.' : 'לחצי על נקודה במודל. הסמן נצמד לפינות ולקצוות.'}</span></div>
+            {sizes && <Values testId="ruler-values" list={[{ label: 'מרחק', text: fmtLenU(sizes.length, units) }, { label: 'מרחק אופקי', text: fmtLenU(sizes.flat, units) }, { label: 'הפרש גובה', text: fmtLenU(sizes.rise, units) }]} />}
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <UnitsToggle d={d} setData={setData} />
+              <button className="btn sm" disabled={!ruler.spans.length && !ruler.start} onClick={() => ruler.clear()}>ניקוי</button>
+            </div>
+            <span className="small muted">המדידות כאן הן לבדיקה ואינן נשמרות. מידות שנשמרות ומודפסות: "מדידות" בתוכנית, בחתכים ובחזיתות.</span>
+          </div>
+        )}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
             <div className="row" style={{ justifyContent: 'space-between' }}>
