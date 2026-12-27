@@ -4,7 +4,7 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
-import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Room, Slab, ViewState, Wall, WallZone } from './types';
+import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, ViewState, Wall, WallZone } from './types';
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
 import { mat } from '../materials/catalog';
@@ -17,7 +17,7 @@ import { pocketCells } from './doors61';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
-import { roofGeom, type RoofGeom } from './roofs';
+import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
 import { furn, itemParts, partColor, type Part } from './furniture';
 import { boxesMeet, difference } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
@@ -29,7 +29,7 @@ export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture'
  * a wall, by the direction of their normal). Without them a piece keeps its plain 3.0 colour.
  */
 export type BPrim =
-  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain). */ open?: 'top' | 'bottom' | 'both'; /** 6.0: glass type of a glass piece. */ gt?: string }
+  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain); 6.1 'sheet': only the top face, seen from both sides (curved glass). */ open?: 'top' | 'bottom' | 'both' | 'sheet'; /** 6.0: glass type of a glass piece. */ gt?: string; /** 6.1: part of a curved surface, shaded smoothly with its neighbours. */ smooth?: boolean; /** 6.1: texture coordinates of the top and the under side, mm. */ uv?: [Lin, Lin]; /** 6.1: the under side's own colour and finish. */ under?: { color: string; tex?: FinishLike }; /** 6.1: the sloped face it is set into (T, and its under side U): drawings show it in front of that face. */ on?: { id: string; T: Lin; U?: Lin } }
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
@@ -41,6 +41,8 @@ export interface BSolid {
   id: string; type: SolidType; levelId: string; phase: Phase; prims: BPrim[];
   /** 6.1: the pieces the 3D view draws, when they differ: a wall without the hidden cavities of its pocket doors. */
   view?: BPrim[];
+  /** 6.1: identifies the content without comparing all pieces (roofs with hundreds of pieces). */
+  key?: string;
 }
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
@@ -252,6 +254,23 @@ export function columnOutline(c: Column): Vec2[] {
   return [v2(-c.w / 2, -c.d / 2), v2(c.w / 2, -c.d / 2), v2(c.w / 2, c.d / 2), v2(-c.w / 2, c.d / 2)].map((q) => rotatePt(v2(c.p.x + q.x, c.p.y + q.y), c.rot, c.p));
 }
 
+/** A piece of a roof as a solid. 5.0: a roof may have a material (its covering); gables and parapets keep their plain
+ *  colour. 6.1: glass, bars, window frames, and the under side's own finish. */
+function roofPiece(r: Roof, p: RoofPrim): BPrim {
+  const base = { t: 'prism' as const, poly: p.poly, ...(p.holes?.length ? { holes: p.holes } : {}), z0: p.z0, z1: p.z1, ...(p.smooth ? { smooth: true } : {}), ...(p.on ? { on: p.on } : {}) };
+  switch (p.part) {
+    case 'gable': return { ...base, color: '#e9e4da', role: 'wall' };
+    case 'glass': return { ...base, color: p.color ?? '#a9cde0', role: 'glass', gt: p.gt ?? 'clear', open: 'sheet' };
+    case 'bar': case 'frame': return { ...base, color: p.color ?? '#e9eaeb', role: 'frame' };
+    case 'lining': return { ...base, color: p.color ?? '#f3f1ec', role: 'finish' };
+    case 'parapet': return { ...base, color: r.color, role: 'roof' };
+    default: return {
+      ...base, color: r.color, role: 'roof', ...(r.finish ? { tex: { ...r.finish, v: 4 as const } } : {}), ...(p.uv && r.finish ? { uv: p.uv } : {}),
+      ...(r.under ? { under: { color: r.under.color, ...(isRich(r.under) ? { tex: { ...r.under, v: 4 as const } } : {}) } } : {}),
+    };
+  }
+}
+
 /** Room polygon (net) from its seed and the walls, or the drawn polygon. */
 function roomNet(room: Room, faces: Face[]): Vec2[] | null {
   if (room.mode === 'manual') return room.pts.length >= 3 ? room.pts : null;
@@ -445,9 +464,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       const g = roofGeom(r, z);
       rfs.push({ id: r.id, g });
       if (!solidShow(r.phase)) continue;
-      // 5.0: a roof may have a material (its covering); gables and parapets keep their plain colour.
-      const rtex = !!r.finish;
-      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => ({ t: 'prism' as const, poly: p.poly, z0: p.z0, z1: p.z1, color: p.part === 'gable' ? '#e9e4da' : r.color, role: (p.part === 'gable' ? 'wall' : 'roof') as BRole, ...(rtex && p.part === 'roof' ? { tex: { ...r.finish!, v: 4 as const } } : {}) })) });
+      solids.push({ id: r.id, type: 'roof', levelId: L, phase: r.phase, prims: g.prims.map((p) => roofPiece(r, p)), key: `${z}|${JSON.stringify(r)}` });
     }
 
     const furnShown = d.furniture.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x));

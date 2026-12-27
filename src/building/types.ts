@@ -359,6 +359,54 @@ export interface Roof extends ElExtra {
   corners?: number[];
   /** 5.0: the roof's material (absent = plain colour, as before). */
   finish?: Finish;
+  /** 6.1: the curve of a vault or a dome (absent = round). */
+  profile?: RoofProfile;
+  /** 6.1: a dome or a round roof with this many flat sides (absent or 0 = round). */
+  sides?: number;
+  /** 6.1: the flat roof under a dome is open, so the dome is seen from the room below. */
+  openBelow?: boolean;
+  /** 6.1: the material of the under side, seen from the room (absent = as the roof itself). */
+  under?: Finish;
+  /** 6.1: windows and skylights in the roof. */
+  windows?: RoofWindow[];
+  /** 6.1: a roof (or a part of it) made of glass between bars. */
+  glass?: RoofGlass;
+}
+
+export type RoofProfile = 'round' | 'pointed' | 'parabola' | 'bell';
+
+/** 6.1: a window in the roof. */
+export interface RoofWindow {
+  id: string;
+  kind: 'window' | 'fixed' | 'bubble';
+  /** Centre, as a part (0..1) of the roof's length and width at the wall line. */
+  x: number;
+  y: number;
+  /** Clear size along the level line and along the slope, mm. */
+  w: number;
+  h: number;
+  round?: boolean;
+  /** Frame colour. */
+  color: string;
+  glassType?: string;
+  /** Glass tint. */
+  tint?: string;
+  /** How far a roof window stands open, 0..1. */
+  open?: number;
+}
+
+/** 6.1: glass instead of the opaque roof: all of it, its middle (the top), one side or one end. */
+export interface RoofGlass {
+  part: 'all' | 'middle' | 'side1' | 'side2' | 'end1' | 'end2';
+  /** How much of the roof the part takes, 0..1 (all = 1). */
+  share: number;
+  type?: string;
+  tint?: string;
+  /** Colour and width (mm) of the bars, and the distances between them along the roof and up the slope, mm. */
+  bar: string;
+  barW: number;
+  stepA: number;
+  stepB: number;
 }
 
 export type RoofForm = 'flat' | 'shed' | 'gable' | 'hip' | 'pyramid' | 'spire' | 'cone' | 'dome' | 'vault' | 'multi' | 'butterfly' | 'free';

@@ -42,13 +42,17 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   // 5.0: a curved roof (dome, vault) is made of many small faces; their edges are drawn fine and light, like the
   // shading lines of a hand-drawn dome, so that the elevation does not turn into a dense net.
   const roofFaces = new Map<string, number>();
-  for (const c of r.beyond) if (c.role === 'roof') roofFaces.set(c.id, (roofFaces.get(c.id) ?? 0) + 1);
+  for (const c of r.beyond) if (c.role === 'roof' && !c.smooth && !c.line) roofFaces.set(c.id, (roofFaces.get(c.id) ?? 0) + 1);
   const beyond = r.beyond.map((c, i) => {
     const isHl = hl.has(c.id);
+    // 6.1: the outline and creases of a curved surface.
+    if (c.line) return <path key={`b${i}`} d={d(c.poly, false)} fill="none" stroke={isHl ? '#e8590c' : '#6b6b6b'} strokeWidth={lw(c.role === 'glass' ? 0.1 : 0.13)} strokeLinecap="round" />;
     const glass = c.role === 'glass' || c.role === 'railing' || c.role === 'screen';
     const curved = c.role === 'roof' && (roofFaces.get(c.id) ?? 0) > 24;
     const fill = bw ? '#ffffff' : glass ? '#dcebf3' : c.type === 'furniture' ? tone(c.color, 0.55) : c.role === 'roof' ? tone(c.color, 0.45) : tone(c.color, 0.35);
-    return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
+    // 6.1: a piece of a curved surface has no edges of its own (its fill closes the hairline to its neighbours).
+    if (c.smooth) return <path key={`b${i}`} d={d(c.poly)} fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={glass ? 'none' : c.role === 'frame' ? (bw ? '#8a8a8a' : tone(c.color, 0.2)) : fill} strokeWidth={lw(c.role === 'frame' ? 0.05 : 0.12)} strokeLinejoin="round" />;
+    return <path key={`b${i}`} d={d(c.poly) + (c.holes ?? []).map((h) => d(h)).join('')} fillRule="evenodd" fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
   });
 
   // Earth hatch.
@@ -71,6 +75,13 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
     const role = list[0].role, type = list[0].type;
     const isHl = hl.has(list[0].id);
     const line = isHl ? '#e8590c' : '#111';
+    // 6.1: cut pieces of a curved surface join into one shape: a wide outline first, then the fills.
+    if (list[0].smooth && role !== 'roof') {
+      const fill = role === 'glass' ? (bw ? '#fff' : '#cfe3ee') : bw ? '#fff' : tone(list[0].color, 0.3);
+      list.forEach((c, i) => light.push(<path key={`so${gi}-${i}`} d={d(c.poly)} fill="none" stroke={line} strokeWidth={lw(0.2) * 2} strokeLinejoin="round" />));
+      list.forEach((c, i) => light.push(<path key={`si${gi}-${i}`} d={d(c.poly)} fill={fill} stroke="none" />));
+      continue;
+    }
     if (role === 'glass' || role === 'railing' || role === 'screen') { list.forEach((c, i) => light.push(<path key={`g${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : '#cfe3ee'} stroke={line} strokeWidth={lw(0.18)} />)); continue; }
     if (role === 'frame' || role === 'leaf') { list.forEach((c, i) => light.push(<path key={`l${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.3)} stroke={line} strokeWidth={lw(0.2)} />)); continue; }
     if (role === 'finish') { list.forEach((c, i) => light.push(<path key={`w${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.15)} stroke={line} strokeWidth={lw(0.12)} />)); continue; }

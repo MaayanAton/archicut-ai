@@ -7,7 +7,8 @@ import { type Vec2, v2 } from '../../geometry/vec';
 import { PanZoomCanvas, type PointerApi } from '../PanZoomCanvas';
 import { addPt, boxValid, padBox, type ViewCtx } from '../../drawing/viewport';
 import { renderBackground, renderGrid, bgWorldSize } from '../../drawing/drawingRender';
-import { add, dist, dot, mul, norm, sub } from '../../site/poly';
+import { add, dist, dot, mul, norm, pointInPoly, sub } from '../../site/poly';
+import { roofFrame } from '../../building/roofs';
 import { fmtM, mToStr } from '../../site/units';
 import { Dialog, toast } from '../common';
 import { Icons } from '../icons';
@@ -59,7 +60,7 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
   const [calib, setCalib] = useState<[Vec2, Vec2] | null>(null);
   const [textAt, setTextAt] = useState<Vec2 | null>(null);
   const [len, setLen] = useState<number | null>(null);
-  const drag = useRef<null | { kind: 'move'; start: Vec2; ids: string[]; orig: BuildingData; moved: boolean } | { kind: 'end'; wallId: string; end: 'a' | 'b'; orig: BuildingData; moved: boolean } | { kind: 'opening'; id: string; orig: BuildingData; moved: boolean; off: number }>(null);
+  const drag = useRef<null | { kind: 'move'; start: Vec2; ids: string[]; orig: BuildingData; moved: boolean } | { kind: 'end'; wallId: string; end: 'a' | 'b'; orig: BuildingData; moved: boolean } | { kind: 'opening'; id: string; orig: BuildingData; moved: boolean; off: number } | { kind: 'roofWin'; roof: string; win: string; start: Vec2; orig: BuildingData; moved: boolean }>(null);
   const kRef = useRef(1);
   const lastClick = useRef(0);
   /** 5.0: the last click of the select tool and the elements under it (a second click at the same point picks the next one). */
@@ -150,6 +151,10 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
           const wl = d.walls.find((x) => x.id === ui.sel[0]);
           if (wl) for (const end of ['a', 'b'] as const) if (dist(wl[end], w) < tol * 1.4) { drag.current = { kind: 'end', wallId: wl.id, end, orig: d, moved: false }; return true; }
         }
+        // 6.1: a window of the selected roof is moved by dragging it.
+        const rf = ui.sel.length === 1 ? d.roofs.find((x) => x.id === ui.sel[0]) : undefined;
+        const rw = rf?.windows ? lm?.roofs.find((x) => x.id === rf.id)?.g.windows?.find((q) => pointInPoly(w, q.poly)) : undefined;
+        if (rf && rw) { drag.current = { kind: 'roofWin', roof: rf.id, win: rw.id, start: w, orig: d, moved: false }; useBldUi.setState({ roofWin: rw.id }); return true; }
         const hits = hitTestAll(d, model, levelId, w, tol);
         const again = !!lastSel.current && dist(lastSel.current, w) < tol * 0.8;
         lastSel.current = w;
@@ -285,6 +290,11 @@ export function PlanEditor({ project, model, setData, levelId }: { project: BPro
         const sp = e.altKey ? { p: w } : snapPoint({ ...dr.orig, walls: dr.orig.walls.filter((x) => x.id !== dr.wallId) }, levelId, w, tol, { grid: true, from: other, ortho: true });
         setData(() => moveWallEnd(dr.orig, dr.wallId, dr.end, sp.p), false);
         setHover({ p: sp.p, kind: 'end' });
+      } else if (dr.kind === 'roofWin') {
+        const rf = dr.orig.roofs.find((x) => x.id === dr.roof)!, f = roofFrame(rf.pts), dv = sub(w, dr.start);
+        const L = Math.max(1, f.u1 - f.u0), B = Math.max(1, f.v1 - f.v0);
+        const at = (from: number, len: number, by: number) => { const mm = from * len + by; return Math.max(0, Math.min(1, (e.altKey ? mm : Math.round(mm / 50) * 50) / len)); };
+        setData(() => ({ ...dr.orig, roofs: dr.orig.roofs.map((r) => (r.id !== dr.roof ? r : { ...r, windows: r.windows?.map((x) => (x.id !== dr.win ? x : { ...x, x: at(x.x, L, dot(dv, f.u)), y: at(x.y, B, dot(dv, f.v)) })) })) }), false);
       } else {
         const o = dr.orig.openings.find((x) => x.id === dr.id)!;
         const wl = dr.orig.walls.find((x) => x.id === o.wallId)!;

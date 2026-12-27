@@ -6,10 +6,32 @@ import { dot, insetPolygon, norm, perpL, segmentQuads, signedArea, sub } from '.
 import { flat, linAlong, type Lin } from '../site/prims';
 import type { Roof, RoofForm } from './types';
 import { clipHalfPlane } from '../site/poly';
+import { glassShell, profileCurve, revolveCells, shellOf, vaultCells, xAtShare, type Shell, type ShellCell, type Sweep, type XZ } from './roofShell';
+import { addRoofWindows, barStep, clipBy, glassCut, glassLook, glazeRoof } from './roofGlass';
 
-export interface RoofPrim { poly: Vec2[]; z0: Lin; z1: Lin; part: 'roof' | 'parapet' | 'gable' }
+export interface RoofPrim {
+  poly: Vec2[]; z0: Lin; z1: Lin;
+  /** 6.1: glass, bar (between panes), frame and lining (roof windows). */
+  part: 'roof' | 'parapet' | 'gable' | 'glass' | 'bar' | 'frame' | 'lining';
+  holes?: Vec2[][];
+  /** 6.1: a piece of a curved surface: shaded smoothly with its neighbours. */
+  smooth?: boolean;
+  /** 6.1: texture coordinates of the top, mm (along the level line, down the slope). */
+  uv?: [Lin, Lin];
+  /** 6.1: colour, glass and owner (a roof window's id) of glass, bars and frames. */
+  color?: string; gt?: string; win?: string;
+  /** 6.1: the roof's face it sits on (T, and its under side U for a window), so that drawings put it in front of it. */
+  on?: { id: string; T: Lin; U?: Lin };
+}
 
-export interface RoofGeom { prims: RoofPrim[]; notes: string[]; top: number; outline: Vec2[]; ridge: [Vec2, Vec2] | null; /** 5.0: ridges, hips and valleys for the plan. */ lines?: [Vec2, Vec2][] }
+export interface RoofGeom {
+  prims: RoofPrim[]; notes: string[]; top: number; outline: Vec2[]; ridge: [Vec2, Vec2] | null;
+  /** 5.0: ridges, hips and valleys for the plan. */
+  lines?: [Vec2, Vec2][];
+  /** 6.1: outlines of the roof windows and of the glass part, for the plan. */
+  windows?: { id: string; poly: Vec2[]; /** Not on the roof (or on another window): not built. */ off?: boolean }[];
+  glass?: Vec2[][];
+}
 
 /** Rectangle frame along the first edge: origin, axis u (ridge direction), v (across), length, depth. */
 export function roofFrame(pts: Vec2[]) {
@@ -128,11 +150,26 @@ export const ROOF_FORMS: { id: RoofForm; label: string; shape: Roof['shape'] }[]
 
 export const roofForm = (r: Pick<Roof, 'shape' | 'form'>): RoofForm => r.form ?? r.shape;
 
+const geomCache = new WeakMap<Roof, { z: number; g: RoofGeom }>();
+
 /** The roof's geometry: 3.0 / 4.0 roofs exactly as before; 5.0 forms and heights with the new builder. */
 export function roofGeom(r: Roof, levelElevation: number): RoofGeom {
+  const hit = geomCache.get(r);
+  if (hit && hit.z === levelElevation) return hit.g;
+  const g = buildRoof(r, levelElevation);
+  geomCache.set(r, { z: levelElevation, g });
+  return g;
+}
+
+function buildRoof(r: Roof, levelElevation: number): RoofGeom {
   const form = roofForm(r);
   const legacy = !r.form || ((form === 'flat' || form === 'shed' || form === 'gable') && (r.rise === undefined || r.rise === null));
-  return legacy ? legacyRoof(r.form ? { ...r, shape: form as Roof['shape'] } : r, levelElevation) : formRoof(r, form, levelElevation);
+  let g = legacy ? legacyRoof(r.form ? { ...r, shape: form as Roof['shape'] } : r, levelElevation) : formRoof(r, form, levelElevation);
+  if (r.pts.length >= 3) {
+    if (r.glass && form !== 'vault' && form !== 'dome' && form !== 'cone') g = glazeRoof(r, form, g);
+    if (r.windows?.length) g = addRoofWindows(r, g);
+  }
+  return g;
 }
 
 /** z = c + ka·a + kb·b, in the roof's frame (a along the first edge, b across), above the eaves. */
@@ -207,19 +244,50 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
       for (let k = 0; k < fp.length; k++) { const a = fp[k], b = fp[(k + 1) % fp.length]; if (Math.hypot(a.x - b.x, a.y - b.y) > 50 && !onBoundary(a, b) && i < planes.length) lines.push([W(a.x, a.y), W(b.x, b.y)]); }
     }
   };
-  /** A triangle of a curved surface (frame coordinates and heights above the eaves). */
-  /** A triangle of the roof surface with its thickness; th gives the vertical thickness at each corner (6.0: then
-   *  neighbouring triangles share the top corners exactly, and a curved roof is shaded smoothly). */
-  const tri = (A: [number, number, number], B: [number, number, number], C: [number, number, number], z0 = base, th?: [number, number, number]) => {
-    const pl = plane3(A, B, C);
-    const tv = t * Math.sqrt(1 + Math.min(16, pl.ka * pl.ka + pl.kb * pl.kb));
-    const lin = linOf(f, pl, z0);
-    const z1 = th ? linOf(f, plane3([A[0], A[1], A[2] + th[0]], [B[0], B[1], B[2] + th[1]], [C[0], C[1], C[2] + th[2]]), z0) : { ...lin, c: lin.c + tv };
-    prims.push({ poly: [W(A[0], A[1]), W(B[0], B[1]), W(C[0], C[1])], z0: lin, z1, part: 'roof' });
-    top = Math.max(top, z0 + Math.max(A[2] + (th?.[0] ?? tv), B[2] + (th?.[1] ?? tv), C[2] + (th?.[2] ?? tv)));
+  /** A triangle of a curved surface (frame coordinates, heights above the eaves) with the vertical thickness at each
+   *  corner, so that neighbours share their corners exactly and the surface is shaded smoothly. */
+  const tri = (A: [number, number, number], B: [number, number, number], C: [number, number, number], th: [number, number, number]) => {
+    const z1 = plane3([A[0], A[1], A[2] + th[0]], [B[0], B[1], B[2] + th[1]], [C[0], C[1], C[2] + th[2]]);
+    prims.push({ poly: [W(A[0], A[1]), W(B[0], B[1]), W(C[0], C[1])], z0: linOf(f, plane3(A, B, C), base), z1: linOf(f, z1, base), part: 'roof', smooth: true });
+    top = Math.max(top, base + Math.max(A[2] + th[0], B[2] + th[1], C[2] + th[2]));
   };
-  /** Vertical thickness of a layer t on a surface of slope s (rise over run), as the flat parts use. */
-  const tvOf = (s: number) => t * Math.sqrt(1 + Math.min(16, s * s));
+  // 6.1: pieces of a smooth shell; the glass part of it is panes between bars (the middle: from the crown down).
+  const gl = r.glass, middle = gl?.part === 'middle' ? Math.max(0.05, Math.min(1, gl.share)) : null;
+  const glassArea: Vec2[][] = [];
+  const curved = (curve: XZ[], eave: number, both: boolean, cells: (s: Shell) => ShellCell[], sw: Sweep, zb: number): Shell => {
+    const s0 = shellOf(curve, t, eave, [], both), xg = middle === null ? 0 : xAtShare(s0, middle);
+    const sh = middle === null ? s0 : shellOf(curve, t, eave, [xg], both);
+    top = Math.max(top, zb + sh.hi(0));
+    const cut = gl && gl.part !== 'all' && gl.part !== 'middle' ? glassCut(r) : null;
+    // The glass part's outline, for the plan.
+    const ring = (x: number) => (sw.t === 'round' ? Array.from({ length: sw.n }, (_, i) => { const q = sw.turn + (i * 2 * Math.PI) / sw.n; return W(sw.um + sw.ka * x * Math.cos(q), sw.vm + sw.kb * x * Math.sin(q)); }) : [W(sw.a0, sw.bm - x), W(sw.a1, sw.bm - x), W(sw.a1, sw.bm + x), W(sw.a0, sw.bm + x)]);
+    if (middle !== null) glassArea.push(ring(xg)); else if (cut) glassArea.push(clipBy(ring(sh.end), cut));
+    if (gl?.part !== 'all') for (const c of cells(sh)) {
+      if (middle !== null && (c.xa + c.xb) / 2 < xg) continue;
+      const poly = c.poly.map((q) => W(q.x, q.y)), rest = cut ? clipBy(poly, (q) => -cut(q)) : poly;
+      if (rest.length) prims.push({ poly: rest, z0: linOf(f, c.lo, zb), z1: linOf(f, c.hi, zb), part: 'roof', smooth: true, uv: [linOf(f, c.u, 0), linOf(f, c.v, 0)] });
+    }
+    if (gl) {
+      const bw = Math.max(20, Math.min(300, gl.barW));
+      for (const g of glassShell(curve, t, middle === null ? Infinity : sh.len(xg), sw, { barW: bw, depth: Math.min(t, 140), stepA: gl.stepA, stepB: gl.stepB })) {
+        const poly = g.poly.map((q) => W(q.x, q.y)), z0 = linOf(f, g.lo, zb), z1 = linOf(f, g.hi, zb), look = g.part === 'glass' ? glassLook(gl) : { color: gl.bar };
+        const inn = cut ? clipBy(poly, cut) : poly;
+        if (inn.length) prims.push({ poly: inn, z0, z1, part: g.part, smooth: g.smooth, ...look });
+        // A bar along the straight edge of the glass.
+        const edge = cut && g.part === 'glass' ? clipBy(inn, (q) => bw - cut(q)) : [];
+        if (edge.length) prims.push({ poly: edge, z0: { ...z0, c: z0.c - 40 }, z1: { ...z1, c: z1.c + 30 }, part: 'bar', smooth: true, color: gl.bar });
+      }
+    }
+    return sh;
+  };
+  /** Wedges of a round roof: enough for a smooth edge, a multiple of its bars when it is glazed; or its flat sides. */
+  const wedges = (D: number) => {
+    if (r.sides && r.sides >= 3) { const n = Math.min(24, Math.round(r.sides)); return { n, turn: Math.PI / n, every: 1 }; }
+    const smooth = D > 6000 ? 96 : D > 2500 ? 72 : 48;
+    if (!r.glass) return { n: smooth, turn: 0, every: 1 };
+    const bars = barStep(2 * Math.PI * D, r.glass.stepA);
+    return { n: bars * Math.ceil(smooth / bars), turn: 0, every: Math.ceil(smooth / bars) };
+  };
   /** Height of the roof above the eaves at a point on the wall line (for gable walls). */
   let zWall: ((pa: number, pb: number) => number) | null = null;
   let creases: number[] = [];
@@ -271,62 +339,59 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
       break;
     }
     case 'cone': {
-      // Round roof: a cone over the ellipse through the wall corners (plus the overhang).
-      const A = hu * Math.SQRT2 + o, B = hv * Math.SQRT2 + o;
-      const H = rise(Math.min(hu, hv) * Math.SQRT2 * tan);
-      const n = 36;
-      const ring = Array.from({ length: n }, (_, i) => { const q = (i * 2 * Math.PI) / n; return [um + A * Math.cos(q), vm + B * Math.sin(q)] as [number, number]; });
-      const zr = -o * (H / Math.max(1, Math.min(hu, hv) * Math.SQRT2));
-      for (let i = 0; i < n; i++) { const p = ring[i], q = ring[(i + 1) % n]; tri([p[0], p[1], zr], [q[0], q[1], zr], [um, vm, H]); }
-      outline = ring.map(([x, y]) => W(x, y));
-      for (const q of [0, n / 4, n / 2, (3 * n) / 4]) lines.push([W(um, vm), W(ring[q][0], ring[q][1])]);
+      // Round roof: over the ellipse through the wall corners (or the given radius), plus the overhang.
+      const R0 = r.radius && r.radius > 0 ? r.radius : null;
+      const A = R0 ?? hu * Math.SQRT2, B = R0 ?? hv * Math.SQRT2, D = Math.min(A, B);
+      const H = Math.max(1, rise(Math.min(hu, hv) * Math.SQRT2 * tan));
+      const curve = profileCurve(!r.profile || r.profile === 'round' ? 'straight' : r.profile, D, H, 14, false);
+      const { n, turn, every } = wedges(D);
+      const ka = (A + o) / (D + o), kb = (B + o) / (D + o);
+      const sh = curved(curve, o, true, (s) => revolveCells(s, um, vm, ka, kb, n, turn), { t: 'round', um, vm, ka, kb, n, turn, every }, base);
+      outline = Array.from({ length: n }, (_, i) => { const q = turn + (i * 2 * Math.PI) / n; return W(um + ka * sh.end * Math.cos(q), vm + kb * sh.end * Math.sin(q)); });
+      if (r.sides && r.sides >= 3) for (const q of outline) lines.push([W(um, vm), q]);
+      else for (const q of [0, 1, 2, 3]) lines.push([W(um, vm), W(um + ka * sh.end * Math.cos((q * Math.PI) / 2), vm + kb * sh.end * Math.sin((q * Math.PI) / 2))]);
       break;
     }
     case 'dome': {
       // A flat roof with a dome on it (inside the walls); radius: the dome's, or the largest that fits.
-      legacyRoof({ ...r, shape: 'flat', parapet: 0 }, levelElevation).prims.forEach((p) => prims.push(p));
-      top = base + t;
+      const zb = base + t;
+      const fitR = (h: number) => Math.max(200, h + o - t);
       const R0 = r.radius && r.radius > 0 ? Math.min(r.radius, Math.min(hu, hv)) : null;
-      const A = R0 ?? hu * 0.9, B = R0 ?? hv * 0.9;
-      const H = rise(Math.min(A, B));
-      const K = 8, n = 32, zb = base + t;
-      const pt = (k: number, i: number): [number, number, number] => {
-        const ph = (k / K) * (Math.PI / 2), q = (i * 2 * Math.PI) / n;
-        return [um + A * Math.cos(ph) * Math.cos(q), vm + B * Math.cos(ph) * Math.sin(q), H * Math.sin(ph)];
-      };
-      // slope of the dome surface at ring k (the same all round): |dz/dr| = (H / R) · cot(φ)
-      const thk = (k: number) => { const ph = (k / K) * (Math.PI / 2); return tvOf(k >= K ? 0 : (H / Math.min(A, B)) / Math.tan(Math.max(1e-3, ph))); };
-      for (let k = 0; k < K; k++) for (let i = 0; i < n; i++) {
-        const a = pt(k, i), b = pt(k, i + 1), c = pt(k + 1, i + 1), dd = pt(k + 1, i);
-        tri(a, b, c, zb, [thk(k), thk(k), thk(k + 1)]);
-        if (k < K - 1) tri(a, c, dd, zb, [thk(k), thk(k + 1), thk(k + 1)]);
+      const A = Math.min(R0 ?? hu * 0.9, fitR(hu)), B = Math.min(R0 ?? hv * 0.9, fitR(hv)), D = Math.min(A, B);
+      const H = Math.max(1, rise(Math.min(R0 ?? hu * 0.9, R0 ?? hv * 0.9)));
+      const curve = profileCurve(r.profile ?? 'round', D, H, 16, false);
+      const { n, turn, every } = wedges(D);
+      const ka = (A + t) / (D + t), kb = (B + t) / (D + t);
+      for (const p of legacyRoof({ ...r, shape: 'flat', parapet: 0 }, levelElevation).prims) {
+        // Open to the room below: the flat roof has a hole the size of the dome's inner foot.
+        const hole = r.openBelow ? Array.from({ length: n }, (_, i) => { const q = turn + (i * 2 * Math.PI) / n; return W(um + ka * D * Math.cos(q), vm + kb * D * Math.sin(q)); }) : null;
+        prims.push(hole ? { ...p, holes: [hole] } : p);
       }
-      for (let i = 0; i < 4; i++) { const q = pt(0, (i * n) / 4); lines.push([W(um, vm), W(q[0], q[1])]); }
+      top = base + t;
+      const sh = curved(curve, 0, !!r.openBelow, (s) => revolveCells(s, um, vm, ka, kb, n, turn), { t: 'round', um, vm, ka, kb, n, turn, every }, zb);
+      const C = Array.from({ length: n }, (_, i) => { const q = turn + (i * 2 * Math.PI) / n; return W(um + ka * sh.end * Math.cos(q), vm + kb * sh.end * Math.sin(q)); });
+      if (r.sides && r.sides >= 3) for (const q of C) lines.push([W(um, vm), q]);
+      else for (let i = 0; i < 4; i++) lines.push([W(um, vm), W(um + ka * sh.end * Math.cos((i * Math.PI) / 2), vm + kb * sh.end * Math.sin((i * Math.PI) / 2))]);
+      for (let i = 0; i < n; i++) lines.push([C[i], C[(i + 1) % n]]);
       break;
     }
     case 'vault': {
-      // Barrel vault across the short… across the first edge's depth: a circular arc of radius R and rise H.
-      const D = hv;
-      const R = r.radius && r.radius >= D ? r.radius : null;
-      const H = R ? R - Math.sqrt(R * R - D * D) : rise(D);
-      const Rr = R ?? (D * D + H * H) / (2 * Math.max(1, H));
-      const zArc = (pb: number) => { const x = Math.min(Math.abs(pb - vm), Rr); return Math.sqrt(Rr * Rr - x * x) - (Rr - H); };
-      const N = 18;
-      const bs = Array.from({ length: N + 1 }, (_, i) => V0 + ((V1 - V0) * i) / N);
-      // 6.0: the thickness at each strip edge follows the arc's slope there, so neighbouring strips share their top
-      // edges and the vault is shaded smoothly (it used to show its strips).
-      const thAt = (pb: number) => { const x = Math.min(Math.abs(pb - vm), Rr * 0.999); return tvOf(x / Math.sqrt(Rr * Rr - x * x)); };
-      for (let i = 0; i < N; i++) {
-        const ba = bs[i], bb = bs[i + 1], za = zArc(ba), zb2 = zArc(bb);
-        const pl: Plane = { c: za - ((zb2 - za) / (bb - ba)) * ba, ka: 0, kb: (zb2 - za) / (bb - ba) };
-        const ta = za + thAt(ba), tb = zb2 + thAt(bb);
-        const plT: Plane = { c: ta - ((tb - ta) / (bb - ba)) * ba, ka: 0, kb: (tb - ta) / (bb - ba) };
-        prims.push({ poly: [W(U0, ba), W(U1, ba), W(U1, bb), W(U0, bb)], z0: linOf(f, pl, base), z1: linOf(f, plT, base), part: 'roof' });
-        top = Math.max(top, base + Math.max(ta, tb));
-      }
+      // Barrel vault across the first edge's depth: an arc of a circle (radius R, rise H), or another curve.
+      const R = r.radius && r.radius >= hv && (!r.profile || r.profile === 'round') ? r.radius : null;
+      const H = Math.max(1, R ? R - Math.sqrt(R * R - hv * hv) : rise(hv));
+      // A steep vault stands on the walls: its outer face ends at the wall line (or the overhang), not past it.
+      const first = profileCurve(r.profile ?? 'round', hv, H, 40, true);
+      const a = first[first.length - 2], bq = first[first.length - 1];
+      const steep = Math.atan2(a.z - bq.z, bq.x - a.x) > Math.PI / 3;
+      const D = steep ? Math.max(hv * 0.5, hv - Math.max(0, t - o)) : hv;
+      const curve = steep ? profileCurve(r.profile ?? 'round', D, H, 40, true) : first;
+      const sh = curved(curve, steep ? hv + o - D : o, true, (s) => vaultCells(s, U0, U1, vm), { t: 'vault', a0: U0, a1: U1, bm: vm }, base);
       lines.push([W(U0, vm), W(U1, vm)]);
-      zWall = (_pa, pb) => zArc(pb);
-      creases = Array.from({ length: 13 }, (_, i) => v0 + ((v1 - v0) * i) / 12);
+      // The gable walls follow the curve in fewer steps and reach a little into the roof, so no gap shows.
+      const inner = (x: number) => (x >= D ? 0 : sh.lo(x) + Math.min(14, t * 0.2));
+      zWall = (_pa, pb) => inner(Math.abs(pb - vm));
+      creases = sh.xs.filter((x, i) => x < D - 1 && i % 3 === 0).flatMap((x) => [vm - x, vm + x]).concat([vm - D, vm + D]);
+      outline = [W(U0, vm - sh.end), W(U1, vm - sh.end), W(U1, vm + sh.end), W(U0, vm + sh.end)];
       break;
     }
     case 'free': {
@@ -336,12 +401,13 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
         const s = (pa - u0) / Math.max(1, u1 - u0), q = (pb - v0) / Math.max(1, v1 - v0);
         return c[0] * (1 - s) * (1 - q) + c[1] * s * (1 - q) + c[2] * s * q + c[3] * (1 - s) * q;
       };
-      const N = 8;
+      const N = 12;
       const as = Array.from({ length: N + 1 }, (_, i) => U0 + ((U1 - U0) * i) / N), bs = Array.from({ length: N + 1 }, (_, i) => V0 + ((V1 - V0) * i) / N);
       for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
         const P = (ii: number, jj: number): [number, number, number] => [as[ii], bs[jj], zAt(as[ii], bs[jj])];
-        tri(P(i, j), P(i + 1, j), P(i + 1, j + 1));
-        tri(P(i, j), P(i + 1, j + 1), P(i, j + 1));
+        const th = (ii: number, jj: number) => t * Math.hypot(1, (zAt(as[ii] + 1, bs[jj]) - zAt(as[ii] - 1, bs[jj])) / 2, (zAt(as[ii], bs[jj] + 1) - zAt(as[ii], bs[jj] - 1)) / 2);
+        tri(P(i, j), P(i + 1, j), P(i + 1, j + 1), [th(i, j), th(i + 1, j), th(i + 1, j + 1)]);
+        tri(P(i, j), P(i + 1, j + 1), P(i, j + 1), [th(i, j), th(i + 1, j + 1), th(i, j + 1)]);
       }
       zWall = zAt;
       creases = Array.from({ length: 9 }, (_, i) => v0 + ((v1 - v0) * i) / 8);
@@ -359,7 +425,8 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
         const za = Math.max(0, zWall!(ua, ba)), zb = Math.max(0, zWall!(ua, bb));
         if (za < 1 && zb < 1) continue;
         const topLin = linAlong(W(0, ba), W(0, bb), base + za, base + zb);
-        prims.push({ poly: [W(ua, ba), W(ub, ba), W(ub, bb), W(ua, bb)], z0: flat(base), z1: topLin, part: 'gable' });
+        // One wall made of strips: drawings show no lines between them.
+        prims.push({ poly: [W(ua, ba), W(ub, ba), W(ub, bb), W(ua, bb)], z0: flat(base), z1: topLin, part: 'gable', ...(bsx.length > 2 ? { smooth: true } : {}) });
       }
     };
     end(u0, u0 + wt); end(u1 - wt, u1);
@@ -379,5 +446,5 @@ function formRoof(r: Roof, form: RoofForm, levelElevation: number): RoofGeom {
     }
   }
   const ridge = form === 'gable' || form === 'vault' ? [W(U0, vm), W(U1, vm)] as [Vec2, Vec2] : null;
-  return { prims, notes, top, outline, ridge, lines };
+  return { prims, notes, top, outline, ridge, lines, ...(glassArea.length ? { glass: glassArea } : {}) };
 }

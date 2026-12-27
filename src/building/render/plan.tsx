@@ -264,6 +264,9 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     }
   }
 
+  // 6.1: light comes in under the glass part of a roof: a pale tint on the floor there.
+  if (!bw) for (const r of lm.roofs) r.g.glass?.forEach((g, i) => nodes.push(<path key={`rgf${r.id}-${i}`} data-roof-glass={r.id} d={d(g, ctx)} fill="#bfe0ee" fillOpacity={0.4} stroke="none" pointerEvents="none" />));
+
   // Furniture (under the walls' outline so that items touching walls look tidy).
   if (showFurn) for (const f of dd.furniture.filter((x) => x.levelId === levelId && inState(x.phase, state, ren) && shownEl(dd, x))) {
     const ps = phaseStyle(f.phase, state, ren);
@@ -326,6 +329,16 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     nodes.push(<path key={`ro${r.id}`} data-el={r.id} d={d(r.g.outline, ctx)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
     if (r.g.lines?.length) r.g.lines.forEach((l, i) => nodes.push(<path key={`rl${r.id}-${i}`} d={d(l, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />));
     else if (r.g.ridge) nodes.push(<path key={`rr${r.id}`} d={d(r.g.ridge, ctx, false)} fill="none" stroke={sel.has(r.id) ? SEL : '#7a5a3a'} strokeWidth={pw(0.2)} strokeDasharray={`${pw(3)} ${pw(1)} ${pw(0.6)} ${pw(1)}`} />);
+    // 6.1: the edge of the roof's glass part, and its windows (a rectangle with a cross; dashed, being above the cut).
+    const rc = sel.has(r.id) ? SEL : bw ? '#444' : '#2b7a9b';
+    r.g.glass?.forEach((g, i) => nodes.push(<path key={`rg${r.id}-${i}`} d={d(g, ctx)} fill="none" stroke={rc} strokeWidth={pw(0.15)} strokeDasharray={`${pw(1.4)} ${pw(0.7)}`} pointerEvents="none" />));
+    r.g.windows?.forEach((w) => {
+      const n = w.poly.length, q = (k: number) => w.poly[Math.round((k * n) / 4) % n];
+      nodes.push(<g key={`rw${r.id}-${w.id}`} data-roof-window={w.id} pointerEvents="none">
+        <path d={d(w.poly, ctx)} fill={bw ? 'none' : w.off ? '#ffd9d9' : '#bfe0ee'} fillOpacity={0.45} stroke={w.off ? RED : rc} strokeWidth={pw(0.22)} strokeDasharray={`${pw(1.4)} ${pw(0.7)}`} />
+        <path d={`${d([q(0), q(2)], ctx, false)}${d([q(1), q(3)], ctx, false)}`} stroke={rc} strokeWidth={pw(0.12)} />
+      </g>);
+    });
   }
 
   // Room names and areas.

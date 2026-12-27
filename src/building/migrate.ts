@@ -44,6 +44,9 @@ const isStr = (x: unknown): x is string => typeof x === 'string';
 /** A finish with its 4.0 fields checked: fields of the wrong type are dropped, the 3.0 fields are kept as they are. */
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const hex = (x: unknown, fallback: string) => (isStr(x) && HEX.test(x) ? x : fallback);
+
 export function cleanFinish<T extends { material: string; color: string }>(f: unknown, fallback: T): T {
   if (!isObj(f) || !isStr(f.material) || !isStr(f.color)) return fallback;
   const out: Record<string, unknown> = { ...f };
@@ -145,6 +148,24 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('peaks' in r && !isNum(r.peaks)) delete r.peaks;
       if ('corners' in r && !(Array.isArray(r.corners) && r.corners.length === 4 && r.corners.every(isNum))) delete r.corners;
       if ('finish' in r) { if (isObj(r.finish)) r.finish = cleanFinish(r.finish, { material: 'concrete', color: r.color }); else delete r.finish; }
+      // 6.1: curve, flat sides, open dome, under side, windows and glass.
+      if ('profile' in r && !['round', 'pointed', 'parabola', 'bell'].includes(r.profile as string)) delete r.profile;
+      if ('sides' in r && !isNum(r.sides)) delete r.sides;
+      if ('openBelow' in r && typeof r.openBelow !== 'boolean') delete r.openBelow;
+      if ('under' in r) { if (isObj(r.under)) r.under = cleanFinish(r.under, { material: 'plaster', color: '#f4f2ec' }); else delete r.under; }
+      if ('windows' in r) {
+        const ws = keep(r.windows, (x) => isNum(x.x) && isNum(x.y) && isNum(x.w) && isNum(x.h) && ['window', 'fixed', 'bubble'].includes(x.kind as string), (x) => ({
+          id: String(x.id), kind: x.kind, x: clamp01(x.x as number), y: clamp01(x.y as number), w: Math.max(200, Math.min(12000, x.w as number)), h: Math.max(200, Math.min(12000, x.h as number)), color: hex(x.color, '#e9eaeb'),
+          ...(x.round === true ? { round: true } : {}), ...(isStr(x.glassType) ? { glassType: x.glassType } : {}), ...(isStr(x.tint) && HEX.test(x.tint) ? { tint: x.tint } : {}), ...(isNum(x.open) ? { open: clamp01(x.open) } : {}),
+        }) as NonNullable<BuildingData['roofs'][number]['windows']>[number]);
+        if (ws.length) r.windows = ws; else delete r.windows;
+      }
+      if ('glass' in r) {
+        const g = r.glass as unknown;
+        if (isObj(g) && ['all', 'middle', 'side1', 'side2', 'end1', 'end2'].includes(g.part as string))
+          r.glass = { part: g.part as 'all', share: isNum(g.share) ? Math.max(0.05, Math.min(1, g.share)) : 0.5, ...(isStr(g.type) ? { type: g.type } : {}), ...(isStr(g.tint) && HEX.test(g.tint) ? { tint: g.tint } : {}), bar: hex(g.bar, '#e9eaeb'), barW: isNum(g.barW) ? Math.max(20, Math.min(300, g.barW)) : 60, stepA: isNum(g.stepA) ? Math.max(300, g.stepA) : 1200, stepB: isNum(g.stepB) ? Math.max(300, g.stepB) : 1500 };
+        else delete r.glass;
+      }
       return r;
     }),
     furniture: keep(raw.furniture, (x) => onLevel(x) && isVec(x.p) && typeof x.kind === 'string', (x) => {

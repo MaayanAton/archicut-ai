@@ -109,7 +109,7 @@ export function newSlab(id: string, levelId: string, kind: SlabKind, pts: Vec2[]
 }
 
 export function newRoof(id: string, levelId: string, pts: Vec2[], level: Level, phase: Phase = 'new'): Roof {
-  return { id, levelId, shape: 'flat', pts, base: level.ceilingHeight, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', phase };
+  return { id, levelId, shape: 'flat', pts, base: level.ceilingHeight, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', phase, under: { material: 'plaster', color: '#f4f2ec' } };
 }
 
 export const rectPts = (a: Vec2, b: Vec2): Vec2[] => {

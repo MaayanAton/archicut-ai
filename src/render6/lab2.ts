@@ -2,6 +2,7 @@
 // the browser: build a small building or a site from the app's own factories and look at it from any camera.
 //   await lab.building(data, { pos, target, fov, w, h, q, hour, land, look, samples }) → JPEG data URL
 //   await lab.site(data, { … }) → JPEG data URL
+//   await lab.draw(data, { kind: 'plan' | 'south' | … | 'section', a, b }) → JPEG data URL of the drawing
 
 import * as THREE from 'three';
 import * as bFactories from '../building/factories';
@@ -13,6 +14,12 @@ import * as bStairs from '../building/stairs';
 import * as demo6 from '../building/demo6';
 import * as bThree from '../building/three';
 import * as bModel from '../building/model';
+import * as bPlan from '../building/render/plan';
+import * as bSection from '../building/section';
+import * as bSecDraw from '../building/render/section';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement, ReactNode } from 'react';
+import type { ViewCtx } from '../drawing/viewport';
 import * as sLibrary from '../site/library';
 import * as sMigrate from '../site/migrate';
 import * as sTemplates from '../site/templates6';
@@ -117,9 +124,33 @@ async function site(d: SiteData, s: Shot = {}) {
   return finish(e, s, W, H);
 }
 
+/** A plan (kind 'plan'), section or elevation of a building as an image, drawn by the app's own renderers. */
+async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; dims?: boolean }) {
+  const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[0].id;
+  const world = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+  let body: (ctx: ViewCtx) => ReactNode;
+  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, {}); } else {
+    const box = bPlan.buildingBox(d, m), ln = o.kind === 'section' ? { a: { x: o.a![0], y: o.a![1] }, b: { x: o.b![0], y: o.b![1] }, side: 1 as const } : bSection.elevationLine(box, o.kind);
+    const r = bSection.computeBSection(d, m, { id: 'x', label: 'A', mode: o.kind === 'section' ? 'section' : 'elevation', ...ln, depth: o.depth ?? 60000, showDims: o.dims ?? true, showLevels: true, showFurniture: true })!;
+    Object.assign(world, bSecDraw.bSectionBox(r));
+    body = (ctx) => bSecDraw.renderBSection(r, ctx, { mode: o.kind === 'section' ? 'section' : 'elevation', showDims: o.dims ?? true, showLevels: true });
+  }
+  if (o.box) Object.assign(world, { minX: o.box[0], minY: o.box[1], maxX: o.box[2], maxY: o.box[3] });
+  const kk = Math.min(W / (world.maxX - world.minX), H / (world.maxY - world.minY));
+  const ctx: ViewCtx = { k: kk, pu: 3.4, bw: false, screen: false, T: (p) => ({ x: (p.x - world.minX) * kk, y: H - (p.y - world.minY) * kk }) };
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/>${renderToStaticMarkup(body(ctx) as ReactElement)}</svg>`;
+  const img = new Image();
+  img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  c.getContext('2d')!.drawImage(img, 0, 0);
+  return c.toDataURL('image/jpeg', 0.95);
+}
+
 let k = 0;
 (window as unknown as { lab: unknown }).lab = {
-  THREE, building, site, id: () => `L${++k}`,
+  THREE, building, site, draw, id: () => `L${++k}`,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo6, buildModel: bModel.buildModel },
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
 };

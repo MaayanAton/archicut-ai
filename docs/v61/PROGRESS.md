@@ -18,7 +18,11 @@ Nothing here is merged or published without the owner's explicit approval.
 - [x] 1b Pocket doors and the open / closed state of every door (`doors61.ts`, `openingSolids.ts`, `Door61.tsx`).
       A pocket door is stored as a sliding door with `pocket`, so 6.0 shows an ordinary sliding door.
 - [x] Walls in 3D: pieces of one solid that touch are welded (`three.ts`), no light seams around openings.
-- [ ] 1c Round roofs, skylights, glass roofs
+- [x] 1c Round roofs, skylights, glass roofs. The stripes at the sides came from a thickness measured straight up (four
+      times too thick at a steep foot), strips of equal width and flat shading. Now `roofShell.ts` builds the curve by its
+      turning angle with one real thickness and smooth normals. `roofGlass.ts`: glass parts between bars and windows cut
+      into a roof of any form. Panels: `Roofs61.tsx`. Elevations draw a curved surface by its outline (`curveEdges`) and
+      put windows in front of their slope (`seatOf` in `section.ts`).
 - [ ] 1d Measurements
 - [ ] 1e Spa tubs
 

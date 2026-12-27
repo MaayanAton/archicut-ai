@@ -11,7 +11,6 @@ import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, setV6 } from '../materials/three';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { normalMapOf, plasterNormal, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 
@@ -54,8 +53,8 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
 // ---------------------------------------------------------------- materials
 
 const matCache = new Map<string, THREE.Material>();
-export function bMaterial(color: string, role: string, gt?: string): THREE.Material {
-  const key = `${color}|${role}|${gt ?? ''}`;
+export function bMaterial(color: string, role: string, gt?: string, smooth = false): THREE.Material {
+  const key = `${color}|${role}|${gt ?? ''}${smooth && !bV6.on ? '|s' : ''}`;
   let m = matCache.get(key);
   if (!m && bV6.on) { m = v6Material(color, role, gt); matCache.set(key, m); }
   if (!m) {
@@ -64,7 +63,7 @@ export function bMaterial(color: string, role: string, gt?: string): THREE.Mater
       m = new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.1, transparent: true, opacity: role === 'glass' ? 0.32 : 0.45, depthWrite: false, side: THREE.DoubleSide });
     else if (role === 'metal') m = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 });
     else if (role === 'lamp') m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 });
-    else m = new THREE.MeshStandardMaterial({ color, roughness: role === 'roof' ? 0.9 : 0.8, metalness: 0, flatShading: true });
+    else m = new THREE.MeshStandardMaterial({ color, roughness: role === 'roof' ? 0.9 : 0.8, metalness: 0, flatShading: !smooth });
     matCache.set(key, m);
   }
   return m;
@@ -132,7 +131,7 @@ function floorMaterial(f: FloorFinish): THREE.Material {
 
 // ---------------------------------------------------------------- geometry
 
-interface Buckets { add(color: string, role: string, pos: number[], uv?: number[], floor?: FloorFinish, tex?: FinishLike, gt?: string): void }
+interface Buckets { add(color: string, role: string, pos: number[], uv?: number[], floor?: FloorFinish, tex?: FinishLike, gt?: string, smooth?: boolean): void }
 
 /** Key of a 4.0 finish's material (everything but the texture angle, which lives in the texture coordinates). */
 const finishKey = (f: FinishLike) => [f.material, f.color, f.color2, f.tw ?? f.tileW, f.th ?? f.tileH, f.layout, f.grout, f.groutW, f.rough, f.metal, f.opacity, f.img].join('|');
@@ -225,8 +224,9 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
     .map(([i, j, k]) => ((all[j].x - all[i].x) * (all[k].y - all[i].y) - (all[j].y - all[i].y) * (all[k].x - all[i].x) >= 0 ? [i, j, k] : [i, k, j]));
   const zb = all.map((p) => linAt(pr.z0, p)), zt = all.map((p) => linAt(pr.z1, p));
   const caps: number[] = [], top: number[] = [], uv: number[] = [];
-  // 5.0: bands of one sheet (curtains) leave out the faces where they meet.
-  const noTop = pr.open === 'top' || pr.open === 'both', noBot = pr.open === 'bottom' || pr.open === 'both';
+  // 5.0: bands of one sheet (curtains) leave out the faces where they meet. 6.1: a sheet is its top face alone.
+  const sheet = pr.open === 'sheet';
+  const noTop = pr.open === 'top' || pr.open === 'both', noBot = pr.open === 'bottom' || pr.open === 'both' || sheet;
   for (const [i, j, k] of noTop && noBot ? [] : tris) {
     if (!noTop) top.push(all[i].x, all[i].y, zt[i], all[j].x, all[j].y, zt[j], all[k].x, all[k].y, zt[k]);
     if (!noBot) caps.push(all[i].x, all[i].y, zb[i], all[k].x, all[k].y, zb[k], all[j].x, all[j].y, zb[j]);
@@ -235,14 +235,16 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
   if (texAll) {
     // 4.0: the finish on the top and bottom faces, in plan coordinates (5.0: a grain turned along the part).
     const tTop = pr.grain !== undefined ? { ...texAll, angle: (texAll.angle ?? 0) + pr.grain } : texAll;
+    // 6.1: a curved surface has its own coordinates, measured along it.
+    const at = pr.uv ? (q: Vec2) => uvOf(tTop, linAt(pr.uv![0], q), linAt(pr.uv![1], q)) : (q: Vec2) => uvOf(tTop, q.x, q.y);
     if (top.length) {
-      for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push(...uvOf(tTop, q.x, q.y));
-      out.add(pr.color, pr.role, top, uv, undefined, texAll);
+      for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push(...at(q));
+      out.add(pr.color, pr.role, top, uv, undefined, texAll, undefined, pr.smooth);
     }
-    if (caps.length) {
+    if (caps.length && !pr.under) {
       const uvb: number[] = [];
-      for (const [i, j, k] of tris) for (const q of [all[i], all[k], all[j]]) uvb.push(...uvOf(tTop, q.x, q.y));
-      out.add(pr.color, pr.role, caps, uvb, undefined, texAll);
+      for (const [i, j, k] of tris) for (const q of [all[i], all[k], all[j]]) uvb.push(...at(q));
+      out.add(pr.color, pr.role, caps, uvb, undefined, texAll, undefined, pr.smooth);
     }
   } else if (pr.floor) {
     // Texture coordinates: one unit per tile, turned by the laying angle.
@@ -250,8 +252,14 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
     const tw = pr.floor.tileW || 1000, th = pr.floor.tileH || 1000;
     for (const [i, j, k] of tris) for (const q of [all[i], all[j], all[k]]) uv.push((q.x * ca - q.y * sa) / tw, (q.x * sa + q.y * ca) / th);
     out.add(pr.color, 'finish', top, uv, pr.floor);
-  } else out.add(pr.color, pr.role, top, undefined, undefined, undefined, pr.gt);
-  if (!texAll) out.add(pr.color, pr.role, caps, undefined, undefined, undefined, pr.gt);
+  } else out.add(pr.color, pr.role, top, undefined, undefined, undefined, pr.gt, pr.smooth);
+  if (pr.under && caps.length) {
+    // 6.1: the under side of a roof has its own finish.
+    const ut = pr.under.tex, uvb: number[] = [];
+    if (ut) for (const [i, j, k] of tris) for (const q of [all[i], all[k], all[j]]) uvb.push(...(pr.uv ? uvOf(ut, linAt(pr.uv[0], q), linAt(pr.uv[1], q)) : uvOf(ut, q.x, q.y)));
+    out.add(pr.under.color, 'ceiling', caps, ut ? uvb : undefined, undefined, ut, undefined, pr.smooth);
+  } else if (!texAll) out.add(pr.color, pr.role, caps, undefined, undefined, undefined, pr.gt, pr.smooth);
+  if (sheet) return;
   // Sides: outer ring counter-clockwise, holes clockwise, so every side faces out of the solid.
   let off = 0;
   for (const ring of [poly, ...holes]) {
@@ -287,8 +295,8 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
           else { if (cp[a + 1] - cp[a] > 1e-6) { put(false, cp[a]); put(true, cq[b]); put(false, cp[a + 1]); } a++; }
         }
         if (!pos.length) continue;
-        if (tex) out.add(color, pr.role, pos, uvs, undefined, tex);
-        else out.add(color, pr.role, pos, undefined, undefined, undefined, pr.gt);
+        if (tex) out.add(color, pr.role, pos, uvs, undefined, tex, undefined, pr.smooth);
+        else out.add(color, pr.role, pos, undefined, undefined, undefined, pr.gt, pr.smooth);
       }
     }
     off += n;
@@ -300,18 +308,18 @@ const groupCache = new Map<string, THREE.Group>();
 /** Drops the cached groups (after the texture quality changes). */
 export function clearGroupCache() { for (const g of groupCache.values()) g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); groupCache.clear(); }
 export function solidGroup(s: BSolid): THREE.Group {
-  const key = `${s.id}|${JSON.stringify(s.prims)}`;
+  const key = `${s.id}|${s.key ?? JSON.stringify(s.prims)}`;
   const hit = groupCache.get(key);
   if (hit) return hit;
-  const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string }>();
+  const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean }>();
   const out: Buckets = {
-    add(color, role, pos, uv, floor, tex, gt) {
-      const k = tex ? `T|${finishKey(tex)}` : floor ? `F|${floor.material}|${color}|${floor.tileW}|${floor.tileH}` : `${color}|${role}|${gt ?? ''}`;
+    add(color, role, pos, uv, floor, tex, gt, smooth = false) {
+      const k = `${tex ? `T|${finishKey(tex)}` : floor ? `F|${floor.material}|${color}|${floor.tileW}|${floor.tileH}` : `${color}|${role}|${gt ?? ''}`}${smooth ? '|s' : ''}`;
       let b = buckets.get(k);
       if (!b) {
-        const mat = tex ? finishMaterial(tex) : floor ? floorMaterial(floor) : bMaterial(color, role, gt);
+        const mat = tex ? finishMaterial(tex) : floor ? floorMaterial(floor) : bMaterial(color, role, gt, smooth);
         const clearTex = tex && (mat as THREE.MeshStandardMaterial).transparent;
-        b = { mat, pos: [], uv: floor || tex ? [] : null, role: clearTex ? 'glass' : role };
+        b = { mat, pos: [], uv: floor || tex ? [] : null, role: clearTex ? 'glass' : role, smooth };
         buckets.set(k, b);
       }
       b.pos.push(...pos);
@@ -356,9 +364,9 @@ export function solidGroup(s: BSolid): THREE.Group {
         g.computeVertexNormals();
         boxUVmm(g, (b.mat.userData.rep as number) ?? PLASTER_REP);
       }
-      const sm = toCreasedNormals(g, THREE.MathUtils.degToRad(35));
-      if (sm !== g) { g.dispose(); g = sm; }
-    } else g.computeVertexNormals();
+      creasedNormals(g, 35);
+    } else if (b.smooth) creasedNormals(g, 35);
+    else g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, b.mat);
     mesh.userData.id = s.id;
     const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen';
@@ -370,6 +378,50 @@ export function solidGroup(s: BSolid): THREE.Group {
   if (groupCache.size > 4000) { for (const [k, g] of groupCache) { groupCache.delete(k); g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); if (groupCache.size < 2500) break; } }
   groupCache.set(key, group);
   return group;
+}
+
+/**
+ * 6.1: normals of a list of separate triangles, shared between faces that meet at less than the crease angle. Every face
+ * counts by its angle at the corner, so the shading of a curved surface does not depend on how it was cut into triangles.
+ */
+export function creasedNormals(g: THREE.BufferGeometry, creaseDeg: number) {
+  const p = g.getAttribute('position').array as ArrayLike<number>, nv = p.length / 3, nt = nv / 3;
+  const fn = new Float32Array(nt * 3), ang = new Float32Array(nv);
+  for (let t = 0; t < nt; t++) {
+    const i = t * 9;
+    const ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2];
+    const bx = p[i + 6] - p[i], by = p[i + 7] - p[i + 1], bz = p[i + 8] - p[i + 2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    fn[t * 3] = nx; fn[t * 3 + 1] = ny; fn[t * 3 + 2] = nz;
+    const cx = bx - ax, cy = by - ay, cz = bz - az;
+    const la = Math.hypot(ax, ay, az) || 1, lb = Math.hypot(bx, by, bz) || 1, lc = Math.hypot(cx, cy, cz) || 1;
+    const A = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by + az * bz) / (la * lb)))), B = Math.acos(Math.max(-1, Math.min(1, -(ax * cx + ay * cy + az * cz) / (la * lc))));
+    ang[t * 3] = A; ang[t * 3 + 1] = B; ang[t * 3 + 2] = Math.max(0, Math.PI - A - B);
+  }
+  // Corners at the same place (within 0.1 mm).
+  const at = new Map<string, number[]>();
+  const keys: string[] = new Array(nv);
+  for (let v = 0; v < nv; v++) {
+    const k = `${Math.round(p[v * 3] * 10)},${Math.round(p[v * 3 + 1] * 10)},${Math.round(p[v * 3 + 2] * 10)}`;
+    keys[v] = k;
+    const l = at.get(k);
+    if (l) l.push(v); else at.set(k, [v]);
+  }
+  const cosC = Math.cos((creaseDeg * Math.PI) / 180), out = new Float32Array(nv * 3);
+  for (let v = 0; v < nv; v++) {
+    const t = (v / 3) | 0, fx = fn[t * 3], fy = fn[t * 3 + 1], fz = fn[t * 3 + 2];
+    let x = 0, y = 0, z = 0;
+    for (const o of at.get(keys[v])!) {
+      const s = (o / 3) | 0, gx = fn[s * 3], gy = fn[s * 3 + 1], gz = fn[s * 3 + 2];
+      if (fx * gx + fy * gy + fz * gz < cosC) continue;
+      x += gx * ang[o]; y += gy * ang[o]; z += gz * ang[o];
+    }
+    const l = Math.hypot(x, y, z);
+    if (l > 1e-9) { out[v * 3] = x / l; out[v * 3 + 1] = y / l; out[v * 3 + 2] = z / l; } else { out[v * 3] = fx; out[v * 3 + 1] = fy; out[v * 3 + 2] = fz; }
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(out, 3));
 }
 
 /** Box-projected texture coordinates in mm / rep (each face takes the two axes it is most parallel to). */
@@ -415,7 +467,7 @@ function cutSolid(s: BSolid, z: number): BSolid | null {
     // Sloped tops are not cut exactly; they are flattened at the cut (roofs are hidden in a cut view anyway).
     prims.push({ ...pr, z1: { c: z, cx: 0, cy: 0 } });
   }
-  return prims.length ? { ...s, prims } : null;
+  return prims.length ? { ...s, prims, ...(s.key ? { key: `${s.key}|cut${z}` } : {}) } : null;
 }
 
 export function solidsBounds(solids: BSolid[]): { c: THREE.Vector3; R: number; box: THREE.Box3 } {

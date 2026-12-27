@@ -8,12 +8,21 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { clipHalfPlane, convexHull, dot, lerp, mul, norm, perpL, segmentInsideIntervals, sub } from '../site/poly';
-import { linAt } from '../site/prims';
+import { linAt, type Lin } from '../site/prims';
+import { boxesMeet } from '../geometry/polybool';
 import type { BldSection, BuildingData } from './types';
 import { sortedLevels, type BPrim, type BRole, type BuildingModel, type SolidType } from './model';
 
 export interface SPt { s: number; z: number }
-export interface SShape { id: string; type: SolidType; role: BRole; color: string; poly: SPt[]; depth: number }
+export interface SShape {
+  id: string; type: SolidType; role: BRole; color: string; poly: SPt[]; depth: number;
+  /** 6.1: a piece of a curved surface: drawn without its own edges. */
+  smooth?: boolean;
+  /** 6.1: an edge of a curved surface (its outline, a crease): poly has two points. */
+  line?: boolean;
+  /** 6.1: openings in it (the frame of a roof window seen from the front). */
+  holes?: SPt[][];
+}
 
 export interface BSectionResult {
   L: number;
@@ -105,6 +114,73 @@ function beyondPrim(f: Frame, pr: BPrim, depth: number, from: number): { poly: S
   return { poly: hull.map((q) => ({ s: q.x, z: q.y })), depth: Math.max(0, dc - pr.r) };
 }
 
+type Prism = Extract<BPrim, { t: 'prism' }>;
+/** How a piece set into a sloped face is seen: from outside or from below, and the depth of that face. */
+interface Seat { from: 'outside' | 'below'; depth: number }
+
+/** 6.1: windows and bars set into a sloped face are drawn right after that face, else its near edge would hide them.
+ *  A face seen edge-on (and a flat roof) needs nothing: what stands above it shows by itself. */
+function seatOf(f: Frame, prims: BPrim[], pr: Prism, depth: number, from: number): Seat | null {
+  const { T, id } = pr.on!, g = T.cx * f.n.x + T.cy * f.n.y;
+  if (Math.abs(g) < 0.02) return null;
+  const mine = prims.filter((p): p is Prism => p.t === 'prism' && p.on?.id === id).flatMap((p) => p.poly);
+  let near = Infinity;
+  for (const p of prims) if (p.t === 'prism' && !p.on && (p.role === 'roof' || p.role === 'glass') && boxesMeet(p.poly, mine)) { const b = beyondPrim(f, p, depth, from); if (b) near = Math.min(near, b.depth); }
+  return Number.isFinite(near) ? { from: g > 0 ? 'outside' : 'below', depth: near - 0.02 } : null;
+}
+
+/** The visible part of such a piece: what stands above the face, or its opening in the under side. */
+function seatedPrim(pr: Prism, from: Seat['from']): Prism | null {
+  const { T, U } = pr.on!, along = (l: Lin) => Math.hypot(l.cx - T.cx, l.cy - T.cy) < 1e-6;
+  if (from === 'outside') return { ...pr, z0: along(pr.z0) && pr.z0.c < T.c ? T : pr.z0, ...(pr.role === 'finish' ? { holes: undefined } : {}) };
+  if (!U) return pr;
+  if (pr.role === 'frame' || (pr.role === 'glass' && !pr.smooth && !along(pr.z0))) return null;
+  return { ...pr, z0: U, z1: U, holes: undefined };
+}
+
+/**
+ * 6.1: the edges that a curved surface shows from the side: where it turns away from the viewer, where it ends and
+ * where it is creased. Its many small faces show no edges of their own. An edge is drawn just after the faces it
+ * belongs to, so nearer faces hide it like everything else.
+ */
+function curveEdges(f: Frame, prims: BPrim[], depth: number, from: number, seats: Map<string, Seat | null>): { role: BRole; color: string; poly: SPt[]; depth: number; line: true }[] {
+  interface E { p: Vec2; q: Vec2; zp: number; zq: number; n: number; faces: { x: number; y: number; z: number; d: number }[]; role: BRole; color: string }
+  const edges = new Map<string, E>();
+  const k = (p: Vec2, z: number) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)},${Math.round(z * 2)}`;
+  for (const pr of prims) {
+    if (pr.t !== 'prism' || !pr.smooth || pr.role === 'frame' || pr.poly.length < 3) continue;
+    const seat = pr.on ? seats.get(pr.on.id) : null;
+    if (seat?.from === 'below' || (seat && pr.role !== 'glass')) continue;
+    const near = seat ? seat.depth : Math.min(...pr.poly.map((q) => dOf(f, q)));
+    if (near > depth || Math.max(...pr.poly.map((q) => dOf(f, q))) < from) continue;
+    for (const [face, l] of pr.open === 'sheet' ? [[1, pr.z1] as const] : [[1, pr.z1] as const, [-1, pr.z0] as const]) {
+      const len = Math.hypot(l.cx, l.cy, 1), nn = { x: (-l.cx / len) * face, y: (-l.cy / len) * face, z: face / len, d: near };
+      pr.poly.forEach((p, i) => {
+        const q = pr.poly[(i + 1) % pr.poly.length], zp = linAt(l, p), zq = linAt(l, q), a = `${face}${k(p, zp)}`, b = `${face}${k(q, zq)}`;
+        if (a === b) return;
+        const key = a < b ? `${a}|${b}` : `${b}|${a}`, e = edges.get(key);
+        if (e) { e.n++; e.faces.push(nn); } else edges.set(key, { p, q, zp, zq, n: 1, faces: [nn], role: pr.role, color: pr.color });
+      });
+    }
+  }
+  const out: { role: BRole; color: string; poly: SPt[]; depth: number; line: true }[] = [];
+  /** Lines that fall on one another (both ends of a vault, seen along it): only the nearest is kept. */
+  const seen = new Map<string, number>();
+  for (const e of edges.values()) {
+    const [a, b] = e.faces;
+    const turn = b ? (a.x * f.n.x + a.y * f.n.y) * (b.x * f.n.x + b.y * f.n.y) < -1e-9 : true;
+    const crease = b ? a.x * b.x + a.y * b.y + a.z * b.z < 0.82 : true;
+    if (!turn && !crease) continue;
+    const d = Math.min(dOf(f, e.p), dOf(f, e.q));
+    if (d < from || d > depth) continue;
+    const ln = { role: e.role, color: e.color, poly: [{ s: sOf(f, e.p), z: e.zp }, { s: sOf(f, e.q), z: e.zq }], depth: Math.min(...e.faces.map((x) => x.d)) - 0.01, line: true as const };
+    const ends = ln.poly.map((q) => `${Math.round(q.s)},${Math.round(q.z)}`).sort(), same = seen.get(ends.join('|'));
+    if (ends[0] === ends[1]) continue;
+    if (same === undefined) { seen.set(ends.join('|'), out.length); out.push(ln); } else if (ln.depth < out[same].depth) out[same] = ln;
+  }
+  return out;
+}
+
 /** 4.0: a wall with designed faces shows, in elevations, the colour of the face that looks at the viewer. */
 function faceColor(pr: BPrim, f: Frame): string {
   if (pr.t !== 'prism' || !pr.sideTex || !pr.side) return pr.color;
@@ -122,16 +198,26 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
   for (const so of m.solids) {
     if (!sec.showFurniture && so.type === 'furniture') continue;
     if (so.type === 'room') continue; // floor finishes are part of the slab line
+    const seats = new Map<string, Seat | null>();
     for (const pr of so.prims) {
       if (isSection) {
         const cs = cutPrim(f, pr);
-        for (const poly of cs) cut.push({ id: so.id, type: so.type, role: pr.role, color: pr.color, poly, depth: 0 });
+        for (const poly of cs) cut.push({ id: so.id, type: so.type, role: pr.role, color: pr.color, poly, depth: 0, ...(pr.t === 'prism' && pr.smooth ? { smooth: true } : {}) });
         if (cs.length) cutIds.add(so.id);
       }
       // Beyond: what lies behind the plane (for a section, starting just behind the cut).
-      const b = beyondPrim(f, pr, depth, isSection ? 0.5 : -1e9);
-      if (b) beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, depth: b.depth });
+      let seat: Seat | null = null, q: BPrim | null = pr;
+      if (pr.t === 'prism' && pr.on) {
+        if (!seats.has(pr.on.id)) seats.set(pr.on.id, seatOf(f, so.prims, pr, depth, isSection ? 0.5 : -1e9));
+        seat = seats.get(pr.on.id)!;
+        if (seat) q = seatedPrim(pr, seat.from);
+      }
+      const b = q && beyondPrim(f, q, depth, isSection ? 0.5 : -1e9);
+      if (!b || !q) continue;
+      const holes = seat && q.t === 'prism' && q.holes ? { holes: q.holes.map((h) => h.map((x) => ({ s: sOf(f, x), z: linAt((q as Prism).z1, x) }))) } : {};
+      beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, depth: seat ? seat.depth : b.depth, ...(pr.t === 'prism' && pr.smooth && !(seat && pr.role !== 'glass') ? { smooth: true } : {}), ...holes });
     }
+    if (so.prims.some((p) => p.t === 'prism' && p.smooth)) beyond.push(...curveEdges(f, so.prims, depth, isSection ? 0.5 : -1e9, seats).map((e) => ({ id: so.id, type: so.type, ...e })));
   }
   beyond.sort((p, q) => q.depth - p.depth);
   // Openings the plane passes through: heights for the dimensions.

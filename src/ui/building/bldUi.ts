@@ -57,6 +57,8 @@ interface BldUi {
   focus: string | null;
   /** Section shown in the sections tab. */
   selSection: string | null;
+  /** 6.1: the roof window being edited (of the selected roof). */
+  roofWin: string | null;
   reset(projectId: string, levelId: string, renovation: boolean): void;
   setTool(t: BTool): void;
   select(ids: string[], surf?: SurfRef[]): void;
@@ -80,9 +82,10 @@ export const useBldUi = create<BldUi>((set, get) => ({
   presets: { wallThickness: 200, wallHeight: null, wallKind: 'exterior', openW: null, openH: null, openSill: null, furnRot: 0, roomName: '' },
   focus: null,
   selSection: null,
+  roofWin: null,
   reset(projectId, levelId, renovation) {
     if (get().projectId === projectId) return;
-    set({ projectId, tab: 'plan', levelId, tool: { t: 'select' }, sel: [], surf: [], state: renovation ? 'compare' : 'proposed', focus: null, selSection: null });
+    set({ projectId, tab: 'plan', levelId, tool: { t: 'select' }, sel: [], surf: [], state: renovation ? 'compare' : 'proposed', focus: null, selSection: null, roofWin: null });
   },
   setTool(t) { set({ tool: t, ...(t.t !== 'select' ? { sel: [], surf: [] } : {}) }); },
   select(ids, surf) { set({ sel: ids, surf: surf ?? get().surf.filter((r) => ids.includes(r.wallId)) }); },
