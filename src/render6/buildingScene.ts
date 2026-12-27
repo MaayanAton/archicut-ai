@@ -121,7 +121,7 @@ export function interiorAt(m: BuildingModel, p: THREE.Vector3): number {
 export function lampDefs(m: BuildingModel, levels: Set<string> | null): LampDef[] {
   return m.lights
     .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)))
-    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, ...(l.range ? { range: l.range } : {}) }));
+    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}) }));
 }
 
 /**

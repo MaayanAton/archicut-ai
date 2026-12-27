@@ -11,7 +11,9 @@ import * as bOpenings from '../building/openings';
 import * as bFurniture from '../building/furniture';
 import * as bRoofs from '../building/roofs';
 import * as bStairs from '../building/stairs';
+import * as demo4 from '../building/demo4';
 import * as demo6 from '../building/demo6';
+import * as templates6 from '../building/templates6';
 import * as bThree from '../building/three';
 import * as bModel from '../building/model';
 import * as bPlan from '../building/render/plan';
@@ -34,6 +36,10 @@ import type { QualityMode } from './quality';
 import type { LandscapeId } from './landscape';
 import { setTextureQuality } from '../materials/three';
 import { envOf, vizFrom } from '../ui/view3d/viz';
+import { TraceCore } from '../tracer/core';
+import { extractScene, sceneBytes } from '../tracer/extract';
+import { traceCamera, traceInput } from '../tracer/input';
+import { Film, develop, meter, prepare } from '../tracer/film';
 
 export interface Shot {
   pos?: [number, number, number]; target?: [number, number, number]; fov?: number; w?: number; h?: number;
@@ -92,7 +98,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   e.setBounds(b.c, b.R, d.groundLevel, b.box);
   e.setEnv(envFor(d.viz, d.north, s));
   e.interior = s.interior ? 1 : 0;
-  setGroundHoles(holesOf(d));
+  setGroundHoles(holes = holesOf(d));
   for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx) }); g.userData.lab = true; e.scene.add(g); }
   e.setWindows(windowLights(m, null));
   e.setLamps(m.lights.filter((l) => !l.decorative));
@@ -148,9 +154,39 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
   return c.toDataURL('image/jpeg', 0.95);
 }
 
+/** The last scene shown by building() or site(), rendered by the light simulation (one thread; for looking at results). */
+async function trace(o: { w?: number; h?: number; spp?: number; depth?: number; exposure?: number; balance?: number; glow?: number; clamp?: number; lens?: number; focus?: number; aov?: string; envW?: number; cache?: number; train?: number } = {}) {
+  const e = eng!, W = o.w ?? 480, H = o.h ?? 320, spp = o.spp ?? 16, t0 = performance.now();
+  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes: holes, envWidth: o.envW ?? 1024 }), { texMax: 1024, texBudget: 96e6 });
+  const t1 = performance.now(), core = await TraceCore.create(scene), t2 = performance.now();
+  core.camera(traceCamera(e.camera as THREE.PerspectiveCamera, W, H, o.lens ?? 0, o.focus ?? 5000));
+  core.options(o.clamp ?? 20, o.depth ?? 6, 1);
+  if (o.cache !== 0) { core.cache(o.cache ?? 160); core.train(0, o.train ?? 60000); }
+  const t2b = performance.now();
+  const film = new Film(W, H), T = 64, r0 = core.rays;
+  for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) { const w = Math.min(T, W - x), h = Math.min(T, H - y); film.add(x, y, w, h, spp, core.tile(x, y, w, h, 0, spp), false); }
+  const t3 = performance.now();
+  // The plate comes with its rows from the bottom.
+  const bg = e.farPart(W, H, 0, 0, W, H, 2), plate = new Float32Array(bg.length);
+  for (let y = 0; y < H; y++) plate.set(bg.subarray((H - 1 - y) * W * 3, (H - y) * W * 3), y * W * 3);
+  film.plate = plate;
+  const rgb = film.compose(film.mean());
+  const ex = o.exposure ?? meter(rgb, W, H), env = e.env;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!, img = g.createImageData(W, H);
+  if (o.aov) {
+    for (let i = 0; i < W * H; i++) for (let q = 0; q < 3; q++) img.data[i * 4 + q] = o.aov === 'albedo' ? 255 * Math.sqrt(film.alb[i * 3 + q] / 65535) : o.aov === 'back' ? 255 * (film.back[i * 3 + q] / 65535) : 127 + 127 * (film.nrm[i * 3 + q] / 32767);
+    for (let i = 0; i < W * H; i++) img.data[i * 4 + 3] = 255;
+  } else develop(rgb, W, H, 0, H, { exposure: ex, balance: o.balance ?? 0.5, glow: o.glow ?? 0.5, grade: { brightness: env.brightness, contrast: env.contrast, saturation: env.saturation, warmth: env.warmth, vignette: env.vignette } }, prepare(rgb, W, H, ex), img.data);
+  g.putImageData(img, 0, 0);
+  const rays = core.rays - r0;
+  return { img: c.toDataURL('image/png').replace('image/png', 'image/png'), info: { extract: Math.round(t1 - t0), build: Math.round(t2 - t1), train: Math.round(t2b - t2), render: Math.round(t3 - t2b), mrays: +(rays / (t3 - t2b) / 1000).toFixed(2), raysPerPath: +(rays / (W * H * spp)).toFixed(1), exposure: +ex.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), usedMB: +(core.stats.bytes / 1e6).toFixed(1), ...core.stats, inst: scene.inst.byteLength / 128, mats: scene.mats.byteLength / 160, tex: scene.texInfo.length / 4, texMB: +(scene.texPx.length / 1e6).toFixed(1), lamps: scene.lamps.byteLength / 64, portals: scene.portals.byteLength / 64 } };
+}
+
+let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = {
-  THREE, building, site, draw, id: () => `L${++k}`,
-  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo6, buildModel: bModel.buildModel },
+  THREE, building, site, draw, trace, id: () => `L${++k}`, engine: () => eng,
+  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel },
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
 };

@@ -79,9 +79,9 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  * scale (the noon sun is 3.2), not in physical lux, so the lamps are scaled to it: about 1.2 at 2 m, which with the
  * night exposure gives a warm, readable room without burning out the surfaces near the fitting.
  */
-const LAMP_I = 5e6;
+export const LAMP_I = 5e6;
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
 
 export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -371,8 +371,87 @@ export class VizEngine {
     this.scene.environment = this.envRT.texture;
   }
 
-  /** The cube map of the far layer (for reflections in water, for the path tracer's background). */
-  get envCube(): THREE.CubeTexture | null { return this.cubeRT?.texture ?? null; }
+  // ------------------------------------------------------------ 6.1: what the professional render needs from the view
+
+  /** The lights of the scene as the live view uses them. */
+  get lightState() { return { lamps: this.lampDefs, lampK: this.lampK, windows: this.windows, sun: this.sun, sunDir: this.sunDir.clone(), box: this.box }; }
+
+  /**
+   * The sky and the landscape all around as light: an equirectangular picture (z up, first column at −X, first row
+   * straight up), linear colours as half floats (RGBA). The sun's disc is left out: it is a light of its own.
+   */
+  skyMap(width: number): { w: number; h: number; data: Uint16Array } {
+    this.ensureLandscape();
+    const face = Math.min(1024, Math.max(128, width >> 1));
+    const cube = new THREE.WebGLCubeRenderTarget(face, { type: THREE.HalfFloatType });
+    const cam = new THREE.CubeCamera(1000, 6e7, cube);
+    const { c, R, groundZ } = this.bounds;
+    cam.position.set(c.x, c.y, groundZ + 1600 + R * 0.02);
+    this.dome.position.copy(cam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
+    if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    const disc = this.sky.sunDisc.value;
+    this.sky.desat.value = 0.45; this.sky.sunDisc.value = 0;
+    cam.update(this.renderer, this.far);
+    this.sky.desat.value = 0; this.sky.sunDisc.value = disc;
+    const w = width, h = width >> 1;
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { env: { value: cube.texture } }, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform samplerCube env; varying vec2 vUv; void main() { float p = (vUv.x - 0.5) * 6.28318531, t = vUv.y * 3.14159265; gl_FragColor = vec4(textureCube(env, vec3(sin(t) * cos(p), sin(t) * sin(p), cos(t))).rgb, 1.0); }',
+    }));
+    const data = this.readFar(rt, () => this.renderer.render(quad, new THREE.Camera()));
+    quad.geometry.dispose(); quad.material.dispose(); rt.dispose(); cube.dispose();
+    return { w, h, data };
+  }
+
+  /** Draws into a target and reads its linear colours back. */
+  private readFar(rt: THREE.WebGLRenderTarget, draw: () => void): Uint16Array {
+    const old = this.renderer.getRenderTarget(), auto = this.renderer.autoClear;
+    this.renderer.setRenderTarget(rt);
+    this.renderer.autoClear = true;
+    draw();
+    const data = new Uint16Array(rt.width * rt.height * 4);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, data);
+    this.renderer.setRenderTarget(old);
+    this.renderer.autoClear = auto;
+    return data;
+  }
+
+  /**
+   * What the camera sees of the far layer in a part (x, y, w × h) of a picture of W × H pixels, as linear half floats
+   * (RGBA, rows from the bottom), smoothed over a few slightly moved views.
+   */
+  farPart(W: number, H: number, x: number, y: number, w: number, h: number, views = 4): Float32Array {
+    const out = new Float32Array(w * h * 3);
+    const cam = this.camera as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera || this.plainBackground) {
+      const c = this.plainBackground ?? this.hazeColor();
+      for (let i = 0; i < w * h; i++) { out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b; }
+      return out;
+    }
+    this.ensureLandscape();
+    const view = cam.view ? { ...cam.view } : null, aspect = cam.aspect;
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
+    const J = [[0.125, 0.375], [-0.375, 0.125], [0.375, -0.125], [-0.125, -0.375], [0.25, 0.05], [-0.05, 0.25], [0.05, -0.25], [-0.25, -0.05]];
+    const oldTime = this.sky.time.value;
+    this.sky.time.value = this.clock ?? performance.now() / 1000;
+    for (let k = 0; k < views; k++) {
+      cam.aspect = W / H;
+      cam.setViewOffset(W, H, x + J[k % 8][0], y + J[k % 8][1], w, h);
+      cam.updateProjectionMatrix();
+      this.syncFar();
+      const px = this.readFar(rt, () => this.renderer.render(this.far, this.farCam));
+      for (let i = 0; i < w * h; i++) for (let q = 0; q < 3; q++) out[i * 3 + q] += THREE.DataUtils.fromHalfFloat(px[i * 4 + q]) / views;
+    }
+    this.sky.time.value = oldTime;
+    rt.dispose();
+    cam.aspect = aspect;
+    if (view) cam.view = view; else cam.clearViewOffset();
+    cam.updateProjectionMatrix();
+    this.syncFar();
+    return out;
+  }
 
   // ------------------------------------------------------------ window light
 

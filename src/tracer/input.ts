@@ -1,0 +1,81 @@
+// 6.1: the bridge from the 3D view to the light simulation: the engine's camera, lamps, windows, sun and sky.
+
+import * as THREE from 'three';
+import type { VizEngine } from '../render6/engine';
+import { LAMP_I } from '../render6/engine';
+import type { GroundHole } from '../render6/groundHoles';
+import type { TraceCamera, TracePortal, TraceScene } from './core';
+import { rgb9e5 } from './core';
+import type { TraceInput } from './extract';
+
+const v3 = (v: THREE.Vector3): [number, number, number] => [v.x, v.y, v.z];
+
+/** The camera of the view for a picture of w × h pixels. lens: radius of the opening in mm (0 = everything sharp). */
+export function traceCamera(cam: THREE.PerspectiveCamera | THREE.OrthographicCamera, w: number, h: number, lens = 0, focus = 5000): TraceCamera {
+  cam.updateMatrixWorld();
+  const e = cam.matrixWorld.elements;
+  const right = new THREE.Vector3(e[0], e[1], e[2]).normalize(), up = new THREE.Vector3(e[4], e[5], e[6]).normalize(), fwd = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize();
+  const c = cam.clone();
+  c.clearViewOffset();
+  if ((c as THREE.PerspectiveCamera).isPerspectiveCamera) (c as THREE.PerspectiveCamera).aspect = w / h;
+  c.updateProjectionMatrix();
+  const P = c.projectionMatrix.elements, persp = (c as THREE.PerspectiveCamera).isPerspectiveCamera;
+  const base = { right: v3(right), up: v3(up), fwd: v3(fwd), w, h, lens: persp ? lens : 0, focus };
+  if (persp) return { type: 0, pos: [e[12], e[13], e[14]], ax: 1 / P[0], bx: P[8] / P[0], ay: 1 / P[5], by: P[9] / P[5], ...base };
+  return { type: 1, pos: [e[12], e[13], e[14]], ax: 1 / P[0], bx: -P[12] / P[0], ay: 1 / P[5], by: -P[13] / P[5], ...base };
+}
+
+/** The 360° camera at the view's position, looking level in the view's direction. */
+export function panoCamera(cam: THREE.Camera, w: number): TraceCamera {
+  const f = cam.getWorldDirection(new THREE.Vector3()).setZ(0).normalize(), r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 0, 1));
+  return { type: 2, pos: v3(cam.getWorldPosition(new THREE.Vector3())), right: v3(r), up: [0, 0, 1], fwd: v3(f), ax: 1, bx: 0, ay: 1, by: 0, lens: 0, focus: 1000, w, h: w >> 1 };
+}
+
+let halfTable: Float32Array | null = null;
+function halfs(): Float32Array {
+  if (!halfTable) { halfTable = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const v = THREE.DataUtils.fromHalfFloat(i); halfTable[i] = Number.isFinite(v) ? v : 65504; } }
+  return halfTable;
+}
+
+/** The sky and landscape as light (see VizEngine.skyMap), brightness limited so that no single point outshines a lamp. */
+export function envPicture(eng: VizEngine, width: number): TraceScene['env'] {
+  const { w, h, data } = eng.skyMap(width), H = halfs(), px = new Uint32Array(w * h);
+  // The first row of the read-back picture is v = 0, which skyMap() draws as straight up.
+  for (let i = 0; i < w * h; i++) px[i] = rgb9e5(Math.min(60, H[data[i * 4]]), Math.min(60, H[data[i * 4 + 1]]), Math.min(60, H[data[i * 4 + 2]]));
+  const night = eng.night;
+  return { w, h, px, k: (0.35 + 0.65 * (1 - night)) * eng.env.skyPower };
+}
+
+export function portalsOf(eng: VizEngine): TracePortal[] {
+  return eng.lightState.windows.map((q) => {
+    const n = q.n.clone().normalize(), a = Math.abs(n.z) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1).cross(n).normalize(), b = new THREE.Vector3().crossVectors(n, a).normalize();
+    return { c: v3(q.c), n: v3(n), a: v3(a), b: v3(b), hw: q.w / 2, hh: q.h / 2 };
+  });
+}
+
+export interface InputOpts { roots: THREE.Object3D[]; holes: GroundHole[]; envWidth: number }
+
+export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
+  const L = eng.lightState, box = L.box, k = L.lampK;
+  const portals = portalsOf(eng);
+  const col = new THREE.Color();
+  const cloud = eng.env.clouds;
+  return {
+    roots: [...o.roots, ...(eng.landscape ? [eng.landscape.near] : [])],
+    lampK: k,
+    lamps: k <= 0.001 ? [] : L.lamps.map((l) => {
+      col.set(l.color);
+      const I = LAMP_I * l.power * k * (l.type === 'spot' ? 2.5 : l.type === 'strip' ? 0.6 : 1);
+      return {
+        id: l.id, p: [l.x, l.y, l.z] as [number, number, number], i: [col.r * I, col.g * I, col.b * I] as [number, number, number], range: l.range,
+        ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: [0, 0, -1] as [number, number, number], c0: Math.cos(Math.PI / 3), c1: Math.cos((Math.PI / 3) * 0.4) }
+          : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half } : { type: 'point' as const, r: 55 }),
+      };
+    }),
+    portals,
+    holes: o.holes,
+    inside: box ? [box.min.x + 40, box.min.y + 40, box.min.z - 3000, box.max.x - 40, box.max.y - 40, box.max.z - 40] : [0, 0, 0, 0, 0, 0],
+    env: envPicture(eng, o.envWidth),
+    sun: { dir: v3(L.sunDir.clone().normalize()), e: [L.sun.color.r * L.sun.intensity, L.sun.color.g * L.sun.intensity, L.sun.color.b * L.sun.intensity], radius: 0.0078 + 0.03 * Math.max(0, cloud - 0.4) },
+  };
+}
