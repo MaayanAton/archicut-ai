@@ -388,7 +388,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (!ol.length) continue;
       const xs = ol.map((p) => p.x), ys = ol.map((p) => p.y);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-      holes.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain' });
+      holes.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain', r: 0 });
     }
     setGroundHoles(holes);
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));

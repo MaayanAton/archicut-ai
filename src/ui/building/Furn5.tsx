@@ -29,14 +29,16 @@ export function switchKind(f: Furniture, to: FurnItem): Furniture {
   };
 }
 
+const FAMILY_TITLES: Record<string, string> = { tap: 'סגנון הברז', curtain: 'סוג הווילון', spa: 'צורת הג׳קוזי' };
+
 export function FamilyCards({ f, setData }: { f: Furniture; setData: SetB }) {
   const it = furn(f.kind);
   if (!it.family) return null;
   const list = LIBRARY.filter((x) => x.family === it.family);
   return (
     <div className="fam-box" data-testid="family-cards">
-      <h3 style={{ marginTop: 6 }}>{it.family === 'tap' ? 'סגנון הברז' : it.family === 'curtain' ? 'סוג הווילון' : 'סגנון'}</h3>
-      <div className="fam-grid" role="radiogroup" aria-label={it.family === 'tap' ? 'סגנון הברז' : 'סוג הווילון'}>
+      <h3 style={{ marginTop: 6 }}>{FAMILY_TITLES[it.family] ?? 'סגנון'}</h3>
+      <div className="fam-grid" role="radiogroup" aria-label={FAMILY_TITLES[it.family] ?? 'סגנון'}>
         {list.map((x) => {
           const on = x.kind === f.kind;
           const o = x.keepSize ? { w: f.w, d: Math.max(f.d, x.d), h: f.h } : { w: x.w, d: x.d, h: x.h };

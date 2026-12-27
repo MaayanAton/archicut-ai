@@ -36,7 +36,9 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   const id = `bsc${++clipSeq}`;
   const s0 = r.sMin - Math.max(1500, (r.sMax - r.sMin) * 0.05), s1 = r.sMax + Math.max(1500, (r.sMax - r.sMin) * 0.05);
   const zDatum = Math.min(r.zMin, r.ground) - 1200;
-  const earth: SPt[] = [{ s: s0, z: r.ground }, { s: s1, z: r.ground }, { s: s1, z: zDatum }, { s: s0, z: zDatum }];
+  // The outline of the earth goes down and up again around each sunken pool or tub the plane cuts (6.1).
+  const top = r.pits.slice().sort((a, b) => a.s0 - b.s0).flatMap((p): SPt[] => [{ s: p.s0, z: r.ground }, { s: p.s0, z: p.z }, { s: p.s1, z: p.z }, { s: p.s1, z: r.ground }]);
+  const earth: SPt[] = [{ s: s0, z: r.ground }, ...top, { s: s1, z: r.ground }, { s: s1, z: zDatum }, { s: s0, z: zDatum }];
 
   // Beyond: thin lines, light fill.
   // 5.0: a curved roof (dome, vault) is made of many small faces; their edges are drawn fine and light, like the
@@ -47,7 +49,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
     const isHl = hl.has(c.id);
     // 6.1: the outline and creases of a curved surface.
     if (c.line) return <path key={`b${i}`} d={d(c.poly, false)} fill="none" stroke={isHl ? '#e8590c' : '#6b6b6b'} strokeWidth={lw(c.role === 'glass' ? 0.1 : 0.13)} strokeLinecap="round" />;
-    const glass = c.role === 'glass' || c.role === 'railing' || c.role === 'screen';
+    const glass = c.role === 'glass' || c.role === 'railing' || c.role === 'screen' || c.role === 'water';
     const curved = c.role === 'roof' && (roofFaces.get(c.id) ?? 0) > 24;
     const fill = bw ? '#ffffff' : glass ? '#dcebf3' : c.type === 'furniture' ? tone(c.color, 0.55) : c.role === 'roof' ? tone(c.color, 0.45) : tone(c.color, 0.35);
     // 6.1: a piece of a curved surface has no edges of its own (its fill closes the hairline to its neighbours).
@@ -90,6 +92,14 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
       continue;
     }
     if (role === 'glass' || role === 'railing' || role === 'screen') { list.forEach((c, i) => light.push(<path key={`g${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : '#cfe3ee'} stroke={line} strokeWidth={lw(0.18)} />)); continue; }
+    if (role === 'water') {
+      // 6.1: water: a light fill with its surface line; no outline where it meets the basin.
+      list.forEach((c, i) => {
+        const z = Math.max(...c.poly.map((q) => q.z)), s = c.poly.map((q) => q.s);
+        light.push(<g key={`wt${gi}-${i}`}><path d={d(c.poly)} fill={bw ? '#fff' : '#d6ebf4'} stroke="none" /><path d={d([{ s: Math.min(...s), z }, { s: Math.max(...s), z }], false)} fill="none" stroke={bw ? '#333' : '#2b7ea1'} strokeWidth={lw(0.2)} /></g>);
+      });
+      continue;
+    }
     if (role === 'frame' || role === 'leaf') { list.forEach((c, i) => light.push(<path key={`l${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.3)} stroke={line} strokeWidth={lw(0.2)} />)); continue; }
     if (role === 'finish') { list.forEach((c, i) => light.push(<path key={`w${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.15)} stroke={line} strokeWidth={lw(0.12)} />)); continue; }
     if (type === 'furniture') { list.forEach((c, i) => light.push(<path key={`f${gi}-${i}`} d={d(c.poly)} fill={bw ? '#fff' : tone(c.color, 0.25)} stroke={line} strokeWidth={lw(0.25)} />)); continue; }
@@ -149,7 +159,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
       {beyond}
       <path d={d(earth)} fill={bw ? '#ffffff' : '#f3eee4'} stroke="none" />
       <g clipPath={`url(#${id})`}>{hatch}</g>
-      <path d={d([{ s: s0, z: r.ground }, { s: s1, z: r.ground }], false)} fill="none" stroke="#111" strokeWidth={lw(o.mode === 'section' ? 0.6 : 0.4)} />
+      <path d={d([{ s: s0, z: r.ground }, ...top, { s: s1, z: r.ground }], false)} fill="none" stroke="#111" strokeWidth={lw(o.mode === 'section' ? 0.6 : 0.4)} />
       {light}
       {structure}
       {marks}

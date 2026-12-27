@@ -21,7 +21,7 @@ import { QUALITY, type QualityMode, type QualitySpec } from './quality';
 import { DEFAULT_SUN, daylight, sunAzAlt, sunVector } from './sun';
 import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
-import { WIND_TIME } from './wind';
+import { NIGHT, WIND_TIME } from './wind';
 
 export interface EnvSettings {
   landscape: LandscapeId;
@@ -81,7 +81,7 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  */
 const LAMP_I = 5e6;
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip' }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number }
 
 export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -402,12 +402,15 @@ export class VizEngine {
   /** The project's light fittings; the nearest to the camera light the scene (as many as the quality allows). */
   setLamps(list: LampDef[]) { this.lampDefs = list; this.updateLamps(); }
 
+  /** How strongly the lamps shine now: 0 by day … 1 when it is dark (or always, when they are lit by day too). */
+  private get lampK() { return this.lampsDay ? 1 : Math.max(0, Math.min(1, (this.night - 0.1) / 0.5)); }
+
   private updateLamps() {
-    const k = this.lampsDay ? 1 : Math.max(0, Math.min(1, (this.night - 0.1) / 0.5));
+    const k = this.lampK;
     const n = k > 0 ? this.q.maxLamps : 0;
     const cam = this.camera.position;
     const pick = this.lampDefs.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2)).slice(0, n);
-    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power}`).join(';');
+    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power},${d.range ?? ''}`).join(';');
     if (key === this.lampKey) {
       // Same fittings: only the strength follows the time of day (no new lights, no shader rebuild).
       this.lamps.forEach((l, i) => { const d = pick[i]; const I = LAMP_I * d.power * k; l.intensity = d.type === 'spot' ? I * 2.5 : d.type === 'strip' ? I * 0.6 : I; });
@@ -426,7 +429,7 @@ export class VizEngine {
         this.scene.add(sp, sp.target);
         this.lamps.push(sp);
       } else {
-        const pl = new THREE.PointLight(col, d.type === 'strip' ? I * 0.6 : I, 0, 2);
+        const pl = new THREE.PointLight(col, d.type === 'strip' ? I * 0.6 : I, d.range ?? 0, 2);
         pl.position.set(d.x, d.y, d.z);
         this.scene.add(pl);
         this.lamps.push(pl);
@@ -465,14 +468,17 @@ export class VizEngine {
     this.ensureLandscape();
     this.updateEnvironment();
     this.syncFar();
-    this.sky.time.value = performance.now() / 1000;
+    this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
+    NIGHT.value = this.lampK;
     // The colour grade pass only runs when a picture setting is not neutral (one full-screen pass less).
     const g = this.grade.uniforms as Record<string, { value: number }>;
     this.grade.enabled = ['brightness', 'contrast', 'saturation', 'warmth', 'vignette'].some((k) => Math.abs(g[k].value) > 1e-4);
     this.composer.render();
   }
 
+  /** Seconds the moving parts (water, curtains, bubbles) stand still at while a picture is made of many samples; null = they move. */
+  clock: number | null = null;
   /** The scene has curtains that move in the wind (set by the views). */
   windy = false;
   /** Effects that need a moving picture (water, wind in curtains) — the views keep redrawing while true. */
@@ -564,6 +570,8 @@ export class VizEngine {
     this.renderer.setPixelRatio(1);
     let done = 0;
     this.busy = true;
+    const clock = this.clock;
+    this.clock ??= performance.now() / 1000;
     try {
       this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
@@ -592,6 +600,7 @@ export class VizEngine {
         g.putImageData(img, tx * tw, ty * th);
       }
     } finally {
+      this.clock = clock;
       cam.clearViewOffset();
       this.sun.position.copy(sunPos);
       (this.grade.uniforms.vignette as { value: number }).value = vig;

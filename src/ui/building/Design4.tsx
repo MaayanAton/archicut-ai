@@ -295,6 +295,8 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
       <FurnOptions f={f} project={project} setData={setData} />
       <h3 style={{ marginTop: 6 }}>חלקי הפריט</h3>
       {slots.map((name, i) => {
+        // 6.1: water has only a colour.
+        if (it.water === i + 1) return <WaterColour key={i} name={name} value={colors[i]} onChange={(c, rec) => setColor(i, c, rec)} />;
         const m = mats[i] ?? null;
         // 5.0: the slot's full finish (gloss, size, direction) when it was edited for this material.
         const fi = f.fins?.[i];
@@ -333,9 +335,22 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
   );
 }
 
+const WATER_COLOURS: [string, string][] = [['#58b7cf', 'טורקיז'], ['#8fd6de', 'בהיר'], ['#3f8fc9', 'כחול'], ['#2f7f8f', 'כחול־ירוק עמוק'], ['#6fb08f', 'ירקרק']];
+function WaterColour({ name, value, onChange }: { name: string; value: string; onChange: (c: string, record: boolean) => void }) {
+  return (
+    <div className="zone-row" data-testid="water-colour">
+      <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+        <b className="small">{name}</b>
+        {WATER_COLOURS.map(([c, label]) => <button key={c} type="button" className="swatch" aria-label={label} title={label} aria-pressed={value.toLowerCase() === c} style={{ background: c }} onClick={() => onChange(c, true)} />)}
+        <input className="input color-input" style={{ width: 54 }} type="color" value={value} onChange={(e) => onChange(e.target.value, false)} aria-label={`צבע: ${name}`} />
+      </div>
+    </div>
+  );
+}
+
 function LightProps({ f, setData }: { f: Furniture; setData: SetB }) {
   const it = furn(f.kind);
-  const l = f.light ?? { on: true, dim: 1, temp: 'warm' };
+  const l = f.light ?? { on: true, dim: 1, temp: it.light?.temp ?? 'warm' };
   const upd = (patch: Partial<typeof l>, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, light: { ...l, ...patch } } : x)) }), record);
   const custom = l.temp !== 'warm' && l.temp !== 'neutral' && l.temp !== 'cold';
   return (

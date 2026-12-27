@@ -18,11 +18,11 @@ import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, ty
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
-import { furn, itemParts, partColor, type Part } from './furniture';
+import { furn, itemParts, optOf, partColor, type Part } from './furniture';
 import { boxesMeet, difference } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
 
-export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen';
+export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen' | 'water';
 
 /**
  * A solid piece. 4.0 adds optional texture fields: tex (a finish on all faces), sideTex (finishes of the two faces of
@@ -33,7 +33,7 @@ export type BPrim =
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
-export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean }
+export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number }
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
@@ -131,6 +131,9 @@ export function lightColor(temp: string | undefined): string {
   return /^#[0-9a-f]{6}$/i.test(temp) ? temp : '#ffd7a8';
 }
 
+/** Colour of an item's light (6.1: an item may have its own default, such as the blue light inside a spa tub). */
+export const itemLightColor = (f: Furniture) => lightColor(f.light?.temp ?? furn(f.kind).light?.temp);
+
 /**
  * 4.0 / 5.0: the finish of an item's part by its colour slot (1, 2, 3), when the slot has a material; otherwise the
  * item keeps its plain 3.0 colour (undefined). 5.0: the slot's full finish (gloss, size) when it was edited, and a
@@ -139,6 +142,7 @@ export function lightColor(temp: string | undefined): string {
 export function slotFinish(f: Furniture, c: Part['c'], color: string): FinishLike | undefined {
   if (typeof c !== 'number') return undefined;
   const item = furn(f.kind);
+  if (item.water === c) return undefined;
   const m = f.mats?.[c - 1];
   const fin = f.fins?.[c - 1];
   let t: FinishLike | undefined = m ? (fin && fin.material === m ? { ...fin, color, v: 4 } : richFinish(m, color)) : undefined;
@@ -154,7 +158,7 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   const out: BPrim[] = [];
   const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
   const lampOn = !!item.light && (f.light?.on ?? true);
-  const lampColor = lampOn ? lightColor(f.light?.temp) : '#d9d5cc';
+  const lampColor = lampOn ? itemLightColor(f) : '#d9d5cc';
   // 4.0: materials of the parts by slot (1, 2, 3). Without mats the item keeps its plain 3.0 colours.
   // 5.0: the slot's full finish (gloss, size) when it was edited, and a see-through fabric when the item has one.
   const texOf = (c: Part['c'], color: string): FinishLike | undefined => slotFinish(f, c, color);
@@ -168,7 +172,7 @@ function furnitureSolids(f: Furniture, levelZ: number): BPrim[] {
   };
   for (const p of itemParts(f)) {
     const color = p.c === 'lamp' ? lampColor : partColor(p.c, f.color, f.color2, f.color3);
-    const role: BRole = p.c === 'glass' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : 'furniture';
+    const role: BRole = p.c === 'glass' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : p.c === 'water' || (item.water !== undefined && p.c === item.water) ? 'water' : 'furniture';
     const tex = texOf(p.c, color);
     const X = tex ? { tex, ...grainOf(p, tex) } : {};
     if (p.t === 'box') {
@@ -480,9 +484,9 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       solids.push({ id: f.id, type: 'furniture', levelId: L, phase: f.phase, prims: furnitureSolids(f, z) });
       const it = furn(f.kind);
       if (it.light && (f.light?.on ?? true)) {
-        const k = it.h > 0 ? f.h / it.h : 1;
+        const lz = it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
         const c = rotatePt(v2(f.p.x, f.p.y), f.rot, f.p);
-        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + it.light.z * k, color: lightColor(f.light?.temp), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative });
+        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative, ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}) });
       }
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);

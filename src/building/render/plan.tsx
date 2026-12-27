@@ -11,7 +11,7 @@ import { tone, Halo } from '../../site/render/plan';
 import { dimText, fmtArea } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
-import { furn, itemParts, partBottom, partColor, partTop } from '../furniture';
+import { furn, itemParts, optOf, partBottom, partColor, partTop } from '../furniture';
 import { isRich, resolveFinish } from '../../materials/finish';
 import type { FloorFinish } from '../types';
 import { faceRange } from '../wall4';
@@ -79,7 +79,7 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
     const c = ctx.T(T(p.cx, p.cy));
     return <circle key={i} cx={c.x} cy={c.y} r={p.r * ctx.k} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
   });
-  for (const [i, l] of (item.lines?.(f.w, f.d) ?? []).entries()) {
+  for (const [i, l] of (item.lines?.(f.w, f.d, optOf(f)) ?? []).entries()) {
     const a = ctx.T(T(l[0], l[1])), b = ctx.T(T(l[2], l[3]));
     nodes.push(<line key={`l${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={w * 0.8} strokeDasharray={dash} />);
   }

@@ -30,7 +30,11 @@ Nothing here is merged or published without the owner's explicit approval.
       (not saved). Units of a project: `d.units` (m / cm, typed values may carry a unit). Sheets, PDF and print include them.
 - [x] Elevations: pieces of one flat face show no seams between them (`flatFaces.ts`).
 - [x] A change that does not touch the building (a dimension, a sheet, a title) keeps the built model (`NOT_BUILT`).
-- [ ] 1e Spa tubs
+- [x] 1e Spa tubs (`building/spa.ts`): round / oval, square, rectangular; raised, half sunken, sunken (`opt.set`); seats,
+      rim, bubbles; cladding, shell, water colour (`FurnItem.water`: a slot that is water and has only a colour). Detailed
+      model `render6/models/spa.ts`, water `render6/spaWater.ts` (relief, foam, colour filter, bubbles, glow by `NIGHT`).
+      The lamp sits under the water and has a short reach (`LightDef.at`, `.reach`, `.temp`). The old `spa-round` is hidden
+      from the library but still drawn. Pieces at one depth keep the model's order in sections; earth opens around pools.
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

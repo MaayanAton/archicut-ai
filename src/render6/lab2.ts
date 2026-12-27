@@ -129,7 +129,7 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
   const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[0].id;
   const world = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
   let body: (ctx: ViewCtx) => ReactNode;
-  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, {}); } else {
+  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, { furniture: true }); } else {
     const box = bPlan.buildingBox(d, m), ln = o.kind === 'section' ? { a: { x: o.a![0], y: o.a![1] }, b: { x: o.b![0], y: o.b![1] }, side: 1 as const } : bSection.elevationLine(box, o.kind);
     const r = bSection.computeBSection(d, m, { id: 'x', label: 'A', mode: o.kind === 'section' ? 'section' : 'elevation', ...ln, depth: o.depth ?? 60000, showDims: o.dims ?? true, showLevels: true, showFurniture: true })!;
     Object.assign(world, bSecDraw.bSectionBox(r));

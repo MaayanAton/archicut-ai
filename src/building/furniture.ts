@@ -7,6 +7,7 @@
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
+import { SPA_ITEMS } from './spa';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
@@ -51,7 +52,7 @@ export const ROOM_TAGS: { id: RoomTag; label: string }[] = [
 export type Mount = 'floor' | 'wall' | 'surface' | 'ceiling';
 
 /** A light fitting (4.0). decorative = drawn only, does not light the 3D scene. z = height of the light point in the item, mm. */
-export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean }
+export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean; /** 6.1: colour of a new item's light (default: warm). */ temp?: string; /** 6.1: height of the light from the item's size and options, instead of z. */ at?: (w: number, d: number, h: number, opt: FurnOptValues) => number; /** 6.1: the light stays near (inside a tub): its reach as a share of the item's larger side. */ reach?: number }
 
 export interface FurnItem {
   kind: string;
@@ -68,7 +69,7 @@ export interface FurnItem {
   /** 5.0: opt holds the item's options (FurnItem.opts), when it has any. */
   parts: (w: number, d: number, h: number, opt?: FurnOptValues) => Part[];
   /** Extra plan lines in local coordinates (pairs of points). */
-  lines?: (w: number, d: number) => [number, number, number, number][];
+  lines?: (w: number, d: number, opt?: FurnOptValues) => [number, number, number, number][];
   /** Drawn dashed in plan (items above eye level, such as upper cabinets). */
   above?: boolean;
   /** 4.0 */
@@ -105,6 +106,8 @@ export interface FurnItem {
   sheerSlot?: number;
   /** 5.0: kept for existing projects but not offered in the library (replaced by a family). */
   hidden?: boolean;
+  /** 6.1: the slot that is water: its parts are drawn as clear water, and only its colour can be chosen. */
+  water?: number;
 }
 
 export type FurnOptValues = Record<string, number | string>;
@@ -235,7 +238,7 @@ const BASE_FURNITURE: FurnItem[] = [
 ];
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
-export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6];
+export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6, ...SPA_ITEMS];
 /** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
 export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
 

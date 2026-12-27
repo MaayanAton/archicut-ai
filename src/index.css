@@ -320,6 +320,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 /* ---------- Building and interior design (3.0) ---------- */
 .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
 .swatch { width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, 0.18); cursor: pointer; padding: 0; outline-offset: 1px; }
+.swatch[aria-pressed='true'] { outline: 2px solid var(--accent); }
 .level-list { display: flex; flex-direction: column; gap: 2px; }
 .level-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; color: var(--ink); text-align: start; font: inherit; }
 .level-row:hover { border-color: var(--accent); }

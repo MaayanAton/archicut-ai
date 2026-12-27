@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import type { Furniture } from '../../building/types';
 import { furn, partColor, type PartColor } from '../../building/furniture';
-import { lightColor, slotFinish } from '../../building/model';
+import { itemLightColor, slotFinish } from '../../building/model';
+import { mat } from '../../materials/catalog';
 import { finishMaterial, finishRepeat } from '../../materials/three';
 import { richFinish, type FinishLike } from '../../materials/finish';
 import { thinGlass, weaveNormal } from '../pbr';
@@ -70,9 +71,13 @@ export interface ItemMats {
   color(n: 1 | 2 | 3): string;
   fixed(c: PartColor): THREE.Material;
   lampOn: boolean;
+  /** Strength of the item's light, 0…1 (0 when off). */
+  lampDim: number;
   lampColor: string;
   /** The item's slot has a fabric (sofa cushions are soft only when the slot is a fabric). */
   isFabric(n: 1 | 2 | 3): boolean;
+  /** 6.1: the item's slot is wood (drawn as boards where that is how it is built). */
+  isWood(n: 1 | 2 | 3): boolean;
 }
 
 export function itemMats(f: Furniture): ItemMats {
@@ -82,7 +87,8 @@ export function itemMats(f: Furniture): ItemMats {
   const color = (n: 1 | 2 | 3) => partColor(n, f.color, f.color2, f.color3);
   return {
     lampOn,
-    lampColor: lampOn ? lightColor(f.light?.temp) : '#d9d5cc',
+    lampDim: lampOn ? f.light?.dim ?? 1 : 0,
+    lampColor: lampOn ? itemLightColor(f) : '#d9d5cc',
     color,
     slot(n) {
       let m = slots.get(n);
@@ -99,6 +105,10 @@ export function itemMats(f: Furniture): ItemMats {
       if (!fin) return item.material === 'fabric' && !(n === 2 && /wood|oak/.test(f.material));
       return /^(cu-|fab|velvet|linen|cotton|wool|boucle|leather|suede|chenille)/.test(fin.material) || /fabric|curtain/.test(fin.material);
     },
+    isWood(n) {
+      const fin = slotFinish(f, n, color(n));
+      return fin ? /wood/.test(mat(fin.material).cat) : item.material === 'wood';
+    },
     fixed(c) {
       switch (c) {
         case 'metal': return metalMat('#a8aeb4', 0.3);
@@ -112,7 +122,7 @@ export function itemMats(f: Furniture): ItemMats {
         case 'leaf': return leafMat();
         case 'soil': return soilMat();
         case 'water': return waterMat();
-        case 'lamp': return lampOn ? glowMat(lightColor(f.light?.temp)) : matteMat('#e8e4da', 0.5);
+        case 'lamp': return lampOn ? glowMat(itemLightColor(f)) : matteMat('#e8e4da', 0.5);
         default: return this.slot(c as 1 | 2 | 3);
       }
     },

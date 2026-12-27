@@ -12,8 +12,9 @@ import { clothParts, softParts } from './generic';
 import { HOLE_SENSITIVE, LIVING, type Model } from './living';
 import { KITCHEN_BATH } from './kitchenbath';
 import { OUTDOOR } from './outdoor';
+import { SPA } from './spa';
 
-const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...OUTDOOR };
+const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...OUTDOOR, ...SPA };
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
@@ -35,7 +36,7 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: { wi
   const m = itemMats(f);
   const b = new Builder(matRepeat);
   const model = MODELS[f.kind];
-  if (model) model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f) });
+  if (model) model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind });
   else if (item.family === 'curtain' || f.kind === 'curtain' || f.kind.startsWith('curtain-')) clothParts(itemParts(f), m, b, o.wind);
   else softParts(itemParts(f), m, b);
   const g = b.build(f.id);

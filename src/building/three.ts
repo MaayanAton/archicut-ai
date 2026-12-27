@@ -13,6 +13,7 @@ import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, setV6 } from '../materials/three';
 import { normalMapOf, plasterNormal, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
+import { waterMaterial } from '../render6/water';
 
 // ---------------------------------------------------------------- 6.0 look
 
@@ -37,6 +38,7 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
   if (role === 'glass') return thinGlass((gt as GlassType) || 'clear', color);
   if (role === 'railing') return thinGlass('clear', color);
   if (role === 'screen') return screenMaterial(color);
+  if (role === 'water') return waterMaterial(color, 0.5, false);
   if (role === 'lamp') return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.4 });
   if (role === 'metal') return new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.9 });
   const plaster = role === 'wall' || role === 'ceiling' || role === 'column' || role === 'beam' || role === 'slab';
@@ -61,6 +63,7 @@ export function bMaterial(color: string, role: string, gt?: string, smooth = fal
     if (role === 'screen') m = new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
     else if (role === 'glass' || role === 'railing')
       m = new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.1, transparent: true, opacity: role === 'glass' ? 0.32 : 0.45, depthWrite: false, side: THREE.DoubleSide });
+    else if (role === 'water') m = new THREE.MeshStandardMaterial({ color, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.72, depthWrite: false });
     else if (role === 'metal') m = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 });
     else if (role === 'lamp') m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 });
     else m = new THREE.MeshStandardMaterial({ color, roughness: role === 'roof' ? 0.9 : 0.8, metalness: 0, flatShading: !smooth });
@@ -369,7 +372,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     else g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, b.mat);
     mesh.userData.id = s.id;
-    const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen';
+    const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen' || b.role === 'water';
     mesh.castShadow = !clear;
     mesh.receiveShadow = !clear;
     if (clear) mesh.renderOrder = 2;

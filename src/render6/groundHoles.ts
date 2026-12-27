@@ -7,8 +7,8 @@ import { sunkHole } from '../building/sunken';
 
 const MAX = 8;
 
-/** One hole: centre (mm), half sizes, rotation, and whether it is round. */
-export interface GroundHole { cx: number; cy: number; hw: number; hh: number; rot: number; round: boolean }
+/** One hole: centre (mm), half sizes, rotation, whether it is round (an ellipse), and its corner radius otherwise. */
+export interface GroundHole { cx: number; cy: number; hw: number; hh: number; rot: number; round: boolean; r: number }
 
 const uni = {
   holeA: { value: Array.from({ length: MAX }, () => new THREE.Vector4(0, 0, 0, 0)) },
@@ -23,7 +23,7 @@ export function holesOf(d: BuildingData): GroundHole[] {
   for (const f of d.furniture) {
     const h = sunkHole(f);
     if (!h || (lv.get(f.levelId) ?? 0) > d.groundLevel + 200) continue;
-    out.push({ cx: f.p.x, cy: f.p.y, hw: h.hw, hh: h.hh, rot: (f.rot * Math.PI) / 180, round: h.round });
+    out.push({ cx: f.p.x, cy: f.p.y, hw: h.hw, hh: h.hh, rot: (f.rot * Math.PI) / 180, round: h.round, r: h.r });
   }
   return out.slice(0, MAX);
 }
@@ -32,7 +32,7 @@ export function setGroundHoles(list: GroundHole[]) {
   uni.holeN.value = Math.min(MAX, list.length);
   list.slice(0, MAX).forEach((h, i) => {
     uni.holeA.value[i].set(h.cx, h.cy, h.hw, h.hh);
-    uni.holeB.value[i].set(Math.cos(h.rot), Math.sin(h.rot), h.round ? 1 : 0, 0);
+    uni.holeB.value[i].set(Math.cos(h.rot), Math.sin(h.rot), h.round ? 1 : 0, h.r);
   });
 }
 
@@ -58,10 +58,13 @@ uniform int holeN;`)
     if (i >= holeN) break;
     vec2 d = vGroundXY - holeA[i].xy;
     vec2 l = vec2(d.x * holeB[i].x + d.y * holeB[i].y, -d.x * holeB[i].y + d.y * holeB[i].x);
-    if (holeB[i].z > 0.5) { if (length(l) < holeA[i].z) discard; }
-    else if (abs(l.x) < holeA[i].z && abs(l.y) < holeA[i].w) discard;
+    if (holeB[i].z > 0.5) { if (length(l / holeA[i].zw) < 1.0) discard; }
+    else {
+      vec2 q = abs(l) - holeA[i].zw + holeB[i].w;
+      if (max(q.x, q.y) < holeB[i].w && length(max(q, 0.0)) <= holeB[i].w) discard;
+    }
   }`);
   };
-  m.customProgramCacheKey = () => `ground-holes-${MAX}`;
+  m.customProgramCacheKey = () => `ground-holes2-${MAX}`;
   return m;
 }

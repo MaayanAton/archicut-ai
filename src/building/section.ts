@@ -11,6 +11,7 @@ import { clipHalfPlane, convexHull, dot, lerp, mul, norm, perpL, segmentInsideIn
 import { linAt, type Lin } from '../site/prims';
 import { boxesMeet } from '../geometry/polybool';
 import { joinFlat } from './flatFaces';
+import { sunkHole, sunkOutline } from './sunken';
 import type { BldSection, BuildingData } from './types';
 import { sortedLevels, type BPrim, type BRole, type BuildingModel, type SolidType } from './model';
 
@@ -38,6 +39,8 @@ export interface BSectionResult {
   /** Heights of openings the plane passes through. */
   openings: { s: number; z0: number; z1: number }[];
   ground: number;
+  /** 6.1: where the cut passes through a sunken pool or tub: the earth is open there, down to z. */
+  pits: { s0: number; s1: number; z: number }[];
   zMin: number;
   zMax: number;
   sMin: number;
@@ -229,7 +232,9 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
     }
     if (so.prims.some((p) => p.t === 'prism' && p.smooth)) beyond.push(...curveEdges(f, so.prims, depth, isSection ? 0.5 : -1e9, seats).map((e) => ({ id: so.id, type: so.type, ...e })));
   }
-  beyond.sort((p, q) => q.depth - p.depth);
+  // Far to near. Pieces at the same depth keep the order of the model (a tub is drawn over the floor it is set into).
+  const step = (c: SShape) => Math.round(c.depth * 50);
+  beyond.sort((p, q) => step(q) - step(p));
   joinFlat(beyond, (c) => `${c.type}|${c.role}|${c.color}`);
   joinFlat(cut, (c) => `${c.type}|${c.role}`);
   // Openings the plane passes through: heights for the dimensions.
@@ -245,12 +250,20 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
     const z0 = lm.level.elevation + om.o.sill;
     openings.push({ s, z0, z1: z0 + om.o.height });
   }
+  const pits: BSectionResult['pits'] = [];
+  if (isSection && sec.showFurniture) for (const fu of d.furniture) {
+    if (!cutIds.has(fu.id) || fu.elev >= 100) continue;
+    const o = sunkOutline(fu), lv = d.levels.find((l) => l.id === fu.levelId);
+    if (!o || !lv) continue;
+    const z = lv.elevation + fu.elev - sunkHole(fu)!.depth;
+    if (z < d.groundLevel) for (const [t0, t1] of segmentInsideIntervals(f.a, end, o)) { const p = sAtT(f, t0), q = sAtT(f, t1); pits.push({ s0: Math.min(p, q), s1: Math.max(p, q), z }); }
+  }
   const all = [...cut, ...beyond];
   let zMin = d.groundLevel, zMax = d.groundLevel + 1000, sMin = f.L, sMax = 0;
   for (const c of all) for (const q of c.poly) { zMin = Math.min(zMin, q.z); zMax = Math.max(zMax, q.z); sMin = Math.min(sMin, q.s); sMax = Math.max(sMax, q.s); }
   if (sMax < sMin) { sMin = 0; sMax = f.L; }
   const levels = sortedLevels(d).map((l) => ({ z: l.elevation, name: l.name }));
-  return { L: f.L, cut, beyond, levels, openings, ground: d.groundLevel, zMin, zMax, sMin, sMax, cutIds: [...cutIds] };
+  return { L: f.L, cut, beyond, levels, openings, ground: d.groundLevel, pits, zMin, zMax, sMin, sMax, cutIds: [...cutIds] };
 }
 
 /** Section letter for a new section: A, B, C... skipping letters already used. */

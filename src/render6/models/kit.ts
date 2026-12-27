@@ -114,9 +114,45 @@ export function leafGeom(len: number, wid: number, curl = 0.25): THREE.BufferGeo
   return g;
 }
 
+/**
+ * 6.1: a smooth surface through closed rings of points (every ring has the same number of points, counterclockwise). Going
+ * up on the outside, inwards over a top and down on the inside, the surface faces the viewer. mapped = texture
+ * coordinates in mm: around the ring and along the profile.
+ */
+export function loft(rings: [number, number, number][][], mapped = false): THREE.BufferGeometry {
+  const n = rings[0].length, m = n + 1, pos = new Float32Array(rings.length * m * 3), uv = new Float32Array(rings.length * m * 2), idx: number[] = [];
+  const len = (a: [number, number, number], b: [number, number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let v = 0;
+  rings.forEach((r, k) => {
+    if (k) { let s = 0; for (let i = 0; i < n; i++) s += len(r[i], rings[k - 1][i]); v += s / n; }
+    let u = 0;
+    for (let i = 0; i < m; i++) {
+      const p = r[i % n];
+      if (i) u += len(rings[0][i % n], rings[0][i - 1]);
+      pos.set(p, (k * m + i) * 3);
+      uv.set([u, v], (k * m + i) * 2);
+      if (k && i < n) { const a = (k - 1) * m + i, c = k * m + i + 1; idx.push(a, a + 1, c, a, c, c - 1); }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // The first and the last point of a ring are the same place: one normal, no seam.
+  const N = g.getAttribute('normal') as THREE.BufferAttribute;
+  for (let k = 0; k < rings.length; k++) {
+    const a = k * m, b = a + n, q = new THREE.Vector3(N.getX(a) + N.getX(b), N.getY(a) + N.getY(b), N.getZ(a) + N.getZ(b)).normalize();
+    N.setXYZ(a, q.x, q.y, q.z); N.setXYZ(b, q.x, q.y, q.z);
+  }
+  if (mapped) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
 /** Collects geometries by material and builds one mesh per material. */
 export class Builder {
   private by = new Map<Mat, THREE.BufferGeometry[]>();
+  private own: { m: Mat; g: THREE.BufferGeometry }[] = [];
+  private extra: THREE.Object3D[] = [];
   private rep: (m: Mat) => { w: number; h: number };
   constructor(rep: (m: Mat) => { w: number; h: number } = () => ({ w: 1000, h: 1000 })) { this.rep = rep; }
   add(m: Mat, ...gs: THREE.BufferGeometry[]) {
@@ -125,8 +161,21 @@ export class Builder {
     for (const g of gs) l.push(g.index ? g.toNonIndexed() : g);
     return this;
   }
+  /** 6.1: a surface with its own texture coordinates (mm), such as cladding that goes around a tub. */
+  addMapped(m: Mat, g: THREE.BufferGeometry) { this.own.push({ m, g }); return this; }
+  /** 6.1: a ready mesh (water, bubbles). */
+  addMesh(o: THREE.Object3D | null) { if (o) this.extra.push(o); return this; }
   build(id: string): THREE.Group {
     const group = new THREE.Group();
+    for (const { m, g } of this.own) {
+      const r = this.rep(m), uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / r.w, uv.getY(i) / r.h);
+      const mesh = new THREE.Mesh(g, m);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.id = id;
+      group.add(mesh);
+    }
+    for (const o of this.extra) { o.userData.id = id; group.add(o); }
     for (const [m, list] of this.by) {
       const merged = mergeList(list);
       if (!merged) continue;
