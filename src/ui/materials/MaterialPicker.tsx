@@ -62,7 +62,7 @@ const onSight = new WeakMap<Element, () => void>();
 const eye = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { eye!.unobserve(e.target); onSight.get(e.target)?.(); } }, { rootMargin: '60px' });
 
 /** The picture of a material: its drawn pattern at once; when it comes into sight, a real sample of its surface. */
-function MatPicture({ f, size, title, opacity }: { f: FinishLike; size: number; title?: string; opacity?: number }) {
+export function MatPicture({ f, size, title, opacity }: { f: FinishLike; size: number; title?: string; opacity?: number }) {
   const ref = useRef<HTMLElement | null>(null), last = useRef<{ mat: string; url: string } | null>(null);
   const [inSight, setInSight] = useState(!eye), [q, setQ] = useState<Sample | null>(null);
   const key = JSON.stringify(f), r = useMemo(() => resolveFinish(JSON.parse(key) as FinishLike), [key]), drawn = useMemo(() => thumbUrl(r.spec, 56), [r]);
@@ -83,7 +83,7 @@ export function FinishThumb({ f, size = 40, title }: { f: FinishLike; size?: num
   return <MatPicture f={f} size={size} title={title} opacity={Math.max(0.35, resolveFinish(f).opacity)} />;
 }
 
-const asSold = (m: MatDef): FinishLike => ({ material: m.id, color: m.color, v: 4 });
+export const asSold = (m: MatDef): FinishLike => ({ material: m.id, color: m.color, v: 4 });
 
 // ---------------------------------------------------------------- picker
 

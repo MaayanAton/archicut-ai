@@ -34,6 +34,8 @@ import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
 import { finalObjects, modelsIn, solidObject, windowLights } from './buildingScene';
 import * as designs from '../library/designs';
+import { mat } from '../materials/catalog';
+import { richFinish } from '../materials/finish';
 import { loadModel, loadModels, setViewLook } from '../library/store';
 import { designGroup } from './models/design';
 import { halfTable } from '../tracer/half';
@@ -341,5 +343,5 @@ let k = 0;
   THREE, building, site, plants, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
-  s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
+  s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },
 };

@@ -6,6 +6,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingData, SavedCamera, VizData } from './types';
 import { buildModel } from './model';
 import { newRoof, newSlab, richFloor, richWall } from './factories';
+import { richFinish } from '../materials/finish';
 import { B4 } from './demo4';
 import { furnishRoom } from './furnish6';
 import { applyStyle } from './styles6';
@@ -89,7 +90,7 @@ function house(id: Id, v: HouseVariant): BuildingData {
   b.room('חדר רחצה הורים', v2(13700, 7700), 'ceramic');
 
   // ---- roof ----
-  if (v === 'rustic') b.d.roofs.push({ ...newRoof(id(), G, R(-125, -125, 15125, 10125), g), shape: 'gable', slope: 30, thickness: 250, overhang: 500, gableWalls: true, color: '#9a4f35', material: 'concrete' });
+  if (v === 'rustic') b.d.roofs.push({ ...newRoof(id(), G, R(-125, -125, 15125, 10125), g), shape: 'gable', slope: 30, thickness: 250, overhang: 500, gableWalls: true, color: '#9a4f35', material: 'concrete', finish: richFinish('roof-marseille') });
   else b.d.roofs.push({ ...newRoof(id(), G, R(-125, -125, 15125, 10125), g), shape: 'flat', thickness: 300, parapet: 300, color: '#e9e6df', material: 'concrete', overhang: 0 });
 
   // ---- outside ----

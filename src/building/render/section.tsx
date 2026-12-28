@@ -61,7 +61,11 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
         {c.lines.length > 0 && <path d={c.lines.map((l) => d(l, false)).join('')} fill="none" stroke="#6b6b6b" strokeWidth={lw(0.13)} strokeLinejoin="round" strokeLinecap="round" />}
       </g>
     );
-    return <path key={`b${i}`} d={d(c.poly) + (c.holes ?? []).map((h) => d(h)).join('')} fillRule="evenodd" fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
+    const face = <path key={`b${i}`} d={d(c.poly) + (c.holes ?? []).map((h) => d(h)).join('')} fillRule="evenodd" fill={fill} fillOpacity={glass ? 0.7 : 1} stroke={isHl ? '#e8590c' : curved ? '#9a9a9a' : '#6b6b6b'} strokeWidth={lw(glass ? 0.1 : curved ? 0.06 : 0.13)} strokeLinejoin="round" />;
+    // 6.1: the tiles of a roof as fine lines at their real distances; in a small scale only some of them, so that they stay apart.
+    if (!c.tiles) return face;
+    const some = (l: [SPt, SPt][][], dist: number) => { const k = Math.max(1, Math.ceil((1.1 * wpu) / Math.max(1, dist))); return l.filter((_, j) => j % k === k - 1).flat().map((q) => d(q, false)).join(''); };
+    return <g key={`b${i}`}>{face}<path data-tiles={c.id} d={some(c.tiles.across, c.tiles.da) + some(c.tiles.up, c.tiles.du)} fill="none" stroke={bw ? '#9a9a9a' : tone(c.color, 0.05)} strokeOpacity={0.75} strokeWidth={lw(0.05)} /></g>;
   });
 
   // Earth hatch.

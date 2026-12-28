@@ -8,6 +8,7 @@ import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phas
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
 import { mat } from '../materials/catalog';
+import { roofKind } from '../materials/roofTile';
 
 /** Textures with a direction (wood grain, stone slabs), turned to follow the long side of furniture parts. */
 const DIRECTIONAL = /^(woodgrain|slab-)/;
@@ -272,6 +273,9 @@ export function columnOutline(c: Column): Vec2[] {
 /** A piece of a roof as a solid. 5.0: a roof may have a material (its covering); gables and parapets keep their plain
  *  colour. 6.1: glass, bars, window frames, and the under side's own finish. */
 function roofPiece(r: Roof, p: RoofPrim): BPrim {
+  // Tiles run up the slope: their picture stands on the lower edge.
+  const tiled = p.part === 'roof' && !!roofKind(r.finish?.material), t = Math.hypot(p.z1.cx, p.z1.cy), k = Math.hypot(1, t) / t;
+  const uv: RoofPrim['uv'] = !tiled ? p.uv : p.uv ? [p.uv[0], { c: -p.uv[1].c, cx: -p.uv[1].cx, cy: -p.uv[1].cy }] : t > 0.02 ? [{ c: 0, cx: p.z1.cy / t, cy: -p.z1.cx / t }, { c: 0, cx: (p.z1.cx / t) * k, cy: (p.z1.cy / t) * k }] : undefined;
   const base = { t: 'prism' as const, poly: p.poly, ...(p.holes?.length ? { holes: p.holes } : {}), z0: p.z0, z1: p.z1, ...(p.smooth ? { smooth: true } : {}), ...(p.on ? { on: p.on } : {}) };
   switch (p.part) {
     case 'gable': return { ...base, color: '#e9e4da', role: 'wall' };
@@ -280,7 +284,7 @@ function roofPiece(r: Roof, p: RoofPrim): BPrim {
     case 'lining': return { ...base, color: p.color ?? '#f3f1ec', role: 'finish' };
     case 'parapet': return { ...base, color: r.color, role: 'roof' };
     default: return {
-      ...base, color: r.color, role: 'roof', ...(r.finish ? { tex: { ...r.finish, v: 4 as const } } : {}), ...(p.uv && r.finish ? { uv: p.uv } : {}),
+      ...base, color: r.color, role: 'roof', ...(r.finish ? { tex: { ...r.finish, v: 4 as const } } : {}), ...(uv && r.finish ? { uv } : {}),
       ...(r.under ? { under: { color: r.under.color, ...(isRich(r.under) ? { tex: { ...r.under, v: 4 as const } } : {}) } } : {}),
     };
   }

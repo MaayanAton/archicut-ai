@@ -3,6 +3,7 @@
 // texture coordinates use, so a 600 × 600 tile is drawn exactly 600 × 600 mm in the model.
 
 import type { Layout, PatternId } from './catalog';
+import { roofKind, TILE, tileForm } from './roofTile';
 
 export interface TexSpec {
   pattern: PatternId;
@@ -49,6 +50,7 @@ export const plankRatio = (s: TexSpec) => Math.max(2, Math.min(12, Math.round(s.
 export function repeatMM(s: TexSpec): { w: number; h: number } {
   const tw = Math.max(5, s.tw || 600), th = Math.max(5, s.th || 600);
   switch (s.pattern) {
+    case 'roof-felt': return { w: tw, h: 2 * th };
     case 'plank': {
       if (s.layout === 'herringbone') { const n = plankRatio(s); return { w: 2 * n * th, h: 2 * n * th }; }
       if (s.layout === 'chevron') return { w: 2 * tw * COS45, h: (4 * th) / COS45 };
@@ -59,7 +61,8 @@ export function repeatMM(s: TexSpec): { w: number; h: number } {
     case 'tile': case 'stone': case 'brick': case 'travertine': case 'granite': case 'marble': case 'tile-deco': case 'tile-geo': case 'tile-painted': case 'pavers': case 'acoustic': case 'terrazzo':
       return { w: 2 * tw, h: 2 * th };
     case 'hex': { const r = tw / 2; return { w: 3 * r, h: Math.sqrt(3) * r }; }
-    default: return { w: tw, h: th };
+    case 'roof-seam': return { w: 2 * tw, h: 1200 }; // the sheets are longer than any picture of them
+    default: return roofKind(s.pattern) ? { w: 2 * tw, h: 2 * th } : { w: tw, h: th };
   }
 }
 
@@ -369,6 +372,23 @@ function perPixel(x: Ctx, fn: (u: number, v: number, px: number, py: number) => 
  * Continuous wood (furniture boards, veneer): growth rings along the length of the repeat (u) with soft waves,
  * a cathedral figure where the rings bend, fine fibres and pores; no joints between boards.
  */
+/** 6.1: roof tiles, lit from the upper left: the simple picture of the light view. */
+function roofTiles(x: Ctx) {
+  const { g, W, H, s } = x, kind = roofKind(s.pattern) ?? 'marseille', T = TILE[kind];
+  const cw = W / 2, ch = H / 2, n = Math.max(8, Math.ceil(cw)), step = cw / n;
+  for (let j = 0; j < 2; j++) for (let i = -1; i < 2; i++) {
+    const x0 = (i + (T.half && j ? 0.5 : 0)) * cw, y0 = j * ch, tone = 1 + (((i + 3) * 37 + j * 53) % 11 - 5) * 0.012 * (T.tone / 0.13);
+    for (let k = 0; k < n; k++) {
+      const u = (k + 0.5) / n, a = tileForm(kind, u, 0.6, s.th), sl = (T.at(Math.min(1, u + 0.02)) - T.at(Math.max(0, u - 0.02))) / (0.04 * s.tw), c = x.c1.map((v) => v * a.light * tone * (1 + 0.32 * Math.max(-1, Math.min(1, sl)))) as [number, number, number];
+      g.fillStyle = css(c); g.fillRect(x0 + k * step, y0, step + 0.6, ch);
+    }
+    if (kind === 'seam') continue;
+    const d = g.createLinearGradient(0, y0, 0, y0 + ch); d.addColorStop(0, 'rgba(0,0,0,0.5)'); d.addColorStop(0.12, 'rgba(0,0,0,0.12)'); d.addColorStop(0.3, 'rgba(0,0,0,0)'); d.addColorStop(0.95, 'rgba(255,255,255,0.05)'); d.addColorStop(1, 'rgba(0,0,0,0.35)');
+    g.fillStyle = d; g.fillRect(x0, y0, cw + 0.6, ch);
+    if (T.hi - T.lo < 12) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0, y0, Math.max(1, cw * 0.012), ch); }
+  }
+}
+
 function woodgrain(x: Ctx) {
   const { s } = x;
   const N = Math.max(6, Math.round(s.th / 24)); // rings across the repeat (whole number: seamless)
@@ -1070,6 +1090,8 @@ export function drawTexture(canvas: HTMLCanvasElement | OffscreenCanvas, s: TexS
       return;
     }
     case 'metal': for (let i = 0; i < H; i += 1) { g.fillStyle = css(shade(x.c1, (hash2(i, 1) - 0.5) * 0.08), 0.8); g.fillRect(0, i, W, 1); } return;
+    case 'roof-marseille': case 'roof-pantile': case 'roof-mission': case 'roof-flat': case 'roof-slate': case 'roof-shingle': case 'roof-seam': roofTiles(x); return;
+    case 'roof-felt': speckle(x, 5000, 1.5, 0.08); g.fillStyle = css(shade(x.c1, -0.25)); for (const y of [0, H / 2]) g.fillRect(0, y, W, Math.max(1, H / 220)); return;
     case 'metal-corrugated': for (let i = 0; i < W; i++) { const t = Math.sin((i / W) * Math.PI * 4); g.fillStyle = css(shade(x.c1, t * 0.15)); g.fillRect(i, 0, 1, H); } return;
     case 'glass-deco': speckle(x, 1500, 1, 0.08); g.fillStyle = css(shade(x.c1, 0.4), 0.7); g.fillRect(0, 0, W, Math.max(1, W / 100)); g.fillRect(0, 0, Math.max(1, W / 100), H); return;
     case 'woodgrain': woodgrain(x); return;

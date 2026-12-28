@@ -11,6 +11,7 @@ import { OPENING_PRESETS } from './openings';
 import { applyRoomFinish } from './design';
 import { buildModel } from './model';
 import { B } from './demo';
+import { richFinish } from '../materials/finish';
 
 export const DEMO4_APARTMENT_NAME = 'הדגמה 4.0: דירה מודרנית עם ממ״ד';
 export const DEMO4_HOUSE_NAME = 'הדגמה 4.0: בית יוקרה עם כניסה מקושתת';
@@ -302,7 +303,7 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.roomFaces(mbath, richWall('marble-white'));
 
   b.d.slabs.push(newSlab(id(), U, 'balcony', R(7800, -2200, 11200, 0), upper));
-  b.d.roofs.push({ ...newRoof(id(), U, R(0, 0, 14000, 10000), upper), shape: 'gable', slope: 25, overhang: 600, color: '#7a3f2e', material: 'concrete' });
+  b.d.roofs.push({ ...newRoof(id(), U, R(0, 0, 14000, 10000), upper), shape: 'gable', slope: 25, overhang: 600, color: '#7a3f2e', material: 'concrete', finish: richFinish('roof-pantile') });
 
   const L = { level: U };
   b.item('bed-king', 3500, 8680, 0, { ...L, mats: ['velvet', 'oak-dark'], color: '#4d5a6b' });

@@ -7,7 +7,7 @@ import { drawTexture, repeatMM, texKey, type TexSpec } from './texture';
 import { normalMapOf, reliefOf, thinGlass } from '../render6/pbr';
 import type { Recipe } from '../surface/compose';
 import { SurfaceMaterial } from '../surface/material';
-import { recipeOf, tintOf } from '../surface/recipes';
+import { pieceRecipe, recipeOf, tintOf } from '../surface/recipes';
 import { onSurfaces, surfaceOf } from '../surface/store';
 
 /**
@@ -131,6 +131,21 @@ export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide
   else if (r.def.cat === 'slab' && r.rough <= 0.3) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 0.35; } }
   matCache.set(key, m);
   return m;
+}
+
+/** 6.1: the material of roof tiles that are really there (render6/roof): the surface of one tile, `w` × `h` mm of it in the picture; the differences between the tiles come with the mesh. */
+export function tileMaterial(f: FinishLike): { mat: THREE.Material; w: number; h: number } | null {
+  const r = resolveFinish(f), recipe = pieceRecipe(r);
+  if (!recipe) return null;
+  const key = `tile|${texKey(r.spec)}|${r.rough}|${r.metal}|${v6.sceneEnv}`;
+  let m = matCache.get(key);
+  if (!m) {
+    const s = new SurfaceMaterial(surfaceOf(r, recipe), { metalness: r.metal, vertexColors: true });
+    if (recipe.tint) { const t = tintOf(recipe.tint); s.color.setRGB(t[0], t[1], t[2], THREE.LinearSRGBColorSpace); }
+    if (!v6.sceneEnv && r.metal >= 0.5) { const env = studioEnv(); if (env) s.envMap = env; }
+    matCache.set(key, (m = s));
+  }
+  return { mat: m, w: recipe.w, h: recipe.h };
 }
 
 /** Recipes of the finishes that are in use: they are asked for at every corner of a wall. */

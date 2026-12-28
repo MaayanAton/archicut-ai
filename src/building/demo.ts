@@ -5,6 +5,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingData, Furniture, Opening, OpeningKind, Phase, Room, Wall, WallKind } from './types';
 import { emptyBuilding, newLevel } from './migrate';
 import { floorFinish, newFurniture, newOpening, newRoom, newRoof, newSlab, newStair, newWall } from './factories';
+import { richFinish } from '../materials/finish';
 import { rectWalls } from './edit';
 import { elevationLine } from './section';
 import { buildModel } from './model';
@@ -232,7 +233,7 @@ export function demoHouse(id: Id): BuildingData {
   b.room('מבואה ומדרגות', v2(4800, 5900), 'parquet', { levelId: U });
   const upper = b.d.levels[1];
   b.d.slabs.push(newSlab(id(), U, 'balcony', [v2(2000, -1500), v2(8000, -1500), v2(8000, 0), v2(2000, 0)], upper));
-  b.d.roofs.push({ ...newRoof(id(), U, [v2(0, 0), v2(10000, 0), v2(10000, 8000), v2(0, 8000)], upper), shape: 'gable', slope: 30, overhang: 500, color: '#9a4f3a', material: 'concrete' });
+  b.d.roofs.push({ ...newRoof(id(), U, [v2(0, 0), v2(10000, 0), v2(10000, 8000), v2(0, 8000)], upper), shape: 'gable', slope: 30, overhang: 500, color: '#9a4f3a', material: 'concrete', finish: richFinish('roof-marseille') });
   b.furn('bed-double', 1500, 4150, 0, { level: U });
   b.furn('nightstand', 475, 4950, 0, { level: U });
   b.furn('wardrobe', 4600, 1500, -90, { level: U });

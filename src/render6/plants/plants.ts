@@ -17,7 +17,7 @@ export const SITE_PLANTS: Record<string, PlantKind> = {
 const TREES = new Set<PlantKind>(['round', 'oak', 'ficus', 'olive', 'citrus', 'jacaranda', 'pine', 'poplar', 'cypress', 'conifer', 'willow']);
 
 /** These are built to their size. */
-const OWN_SIZE = new Set<PlantKind>(['cactus', 'agave', 'hedge', 'leafy']);
+const OWN_SIZE = new Set<PlantKind>(['cactus', 'hedge', 'leafy']);
 
 /** Brings the visible crown to its exact width and height: the corners of the cards are empty, so a few may stand out. */
 export function fit(p: Plant, s: PlantSize, tree: boolean) {

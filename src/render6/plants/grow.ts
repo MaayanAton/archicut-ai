@@ -316,7 +316,7 @@ function tuft(s: PlantSize, seed: number, d: PlantDetail, k: 'spike' | 'grass' |
   const R = rng(seed + 41), leaves = part(s.paint), rad = s.dia / 2, sw = swayAt(s.h * 2), n = k === 'grass' ? [8, 18, 34][d] : [10, 24, 46][d], mixed = k === 'flower' && s.paint!.share < 0.5;
   if (k !== 'grass') for (let i = 0; i < n; i++) { const a = i * 2.4, q = rad * 0.75 * Math.sqrt((i + 0.5) / n), h = s.h * (0.5 + 0.2 * R()), ln = Math.min(0.5, (rad * 0.5) / h); card(leaves, k === 'spike' ? 'grass' : 'round', [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * ln, Math.sin(a) * ln, 1], [Math.sin(a), -Math.cos(a), 0.2], Math.min(h * 1.1, rad * 1.1), h, unit([Math.cos(a), Math.sin(a), 1]), own(s.second ?? (k === 'spike' ? [0.2, 0.235, 0.15] : [0.09, 0.16, 0.045])), sw(h), 0.1); }
   for (let i = 0; i < n; i++) {
-    const a = i * 2.39996 + R() * 0.4, q = rad * (k === 'grass' ? 0.25 : 0.55) * Math.sqrt((i + 0.5) / n), ln = (k === 'grass' ? 0.6 : 0.42) * Math.sqrt((i + 0.5) / n), h = s.h * (0.82 + 0.22 * R()), t = shade(R, 0.6 + 0.4 * R(), 0.06);
+    const a = i * 2.39996 + R() * 0.4, q = rad * (k === 'grass' ? 0.25 : 0.55) * Math.sqrt((i + 0.5) / n), ln = Math.min(k === 'grass' ? 0.6 : 0.42, ((k === 'grass' ? 0.95 : 0.6) * rad) / s.h) * Math.sqrt((i + 0.5) / n), h = s.h * (0.82 + 0.22 * R()), t = shade(R, 0.6 + 0.4 * R(), 0.06);
     if (k === 'flower' && d) {
       // Each group of flowers is of one kind, a few of them together.
       const c0 = mixed ? own(BLOOM[(R() * BLOOM.length) | 0]) : t, many = d === 2 ? 5 : 4;
@@ -324,7 +324,7 @@ function tuft(s: PlantSize, seed: number, d: PlantDetail, k: 'spike' | 'grass' |
       continue;
     }
     if (k === 'flower') { card(leaves, 'flower', [Math.cos(a) * q * 1.5, Math.sin(a) * q * 1.5, h * 0.8], [Math.cos(a + 1), Math.sin(a + 1), 0.25 * R()], [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 1], s.h * 0.9, s.h * 0.9, [0, 0, 1], mixed ? own(BLOOM[(R() * BLOOM.length) | 0].map((c) => c * (0.9 + 0.2 * R())) as V3) : t, sw(h), 0); continue; }
-    card(leaves, k, [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * ln, Math.sin(a) * ln, 1], [Math.sin(a) + (R() - 0.5), -Math.cos(a), 0], k === 'grass' ? h * 1.05 : h * 0.95, h, unit([Math.cos(a) * 0.8, Math.sin(a) * 0.8, 1]), t, sw(s.h) * 1.5, d ? 0.12 : 0);
+    card(leaves, k, [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * ln, Math.sin(a) * ln, 1], [Math.sin(a) + (R() - 0.5), -Math.cos(a), 0], Math.min(k === 'grass' ? h * 1.05 : h * 0.95, rad * 1.5), h, unit([Math.cos(a) * 0.8, Math.sin(a) * 0.8, 1]), t, sw(s.h) * 1.5, d ? 0.12 : 0);
   }
   return { leaves, wood: part() };
 }
@@ -369,11 +369,11 @@ function bamboo(s: PlantSize, seed: number, d: PlantDetail): Plant {
 
 /** A house palm: thin canes from the pot, each ending in a frond that bows outwards. */
 function areca(s: PlantSize, seed: number, d: PlantDetail): Plant {
-  const R = rng(seed + 101), leaves = part(s.paint), w = part(), n = [11, 20, 30][d], rad = s.dia / 2, sw = swayAt(s.h * 1.6);
+  const R = rng(seed + 101), leaves = part(s.paint), w = part(), n = [11, 20, 30][d], rad = s.dia / 2, sw = swayAt(s.h * 1.6), slim = Math.min(1, s.dia / s.h / 0.65);
   for (let i = 0; i < n; i++) {
-    const t = (i + 0.3) / n, a = i * 2.39996 + R() * 0.4, el = 1.44 - 0.8 * t - 0.1 * R(), out: V3 = [Math.cos(a) * Math.cos(el), Math.sin(a) * Math.cos(el), Math.sin(el)], q = rad * 0.2 * Math.sqrt(t), L = s.h * (1 - 0.46 * t) * (0.9 + 0.14 * R()), cane = L * (0.26 + 0.14 * R()), foot: V3 = [Math.cos(a) * q, Math.sin(a) * q, 0], top = add(foot, out, cane), k = [2, 3, 5][d];
+    const t = (i + 0.3) / n, a = i * 2.39996 + R() * 0.4, el = 1.571 - (0.13 + 0.8 * t + 0.1 * R()) * slim, out: V3 = [Math.cos(a) * Math.cos(el), Math.sin(a) * Math.cos(el), Math.sin(el)], q = rad * 0.2 * Math.sqrt(t), L = s.h * (1 - 0.46 * t) * (0.9 + 0.14 * R()), cane = L * (0.26 + 0.14 * R()), foot: V3 = [Math.cos(a) * q, Math.sin(a) * q, 0], top = add(foot, out, cane), k = [2, 3, 5][d];
     tube(w, Array.from({ length: k + 1 }, (_, j) => add(foot, out, (cane * 1.06 * j) / k)), Array.from({ length: k + 1 }, (_, j) => Math.max(2.2, s.h * 0.0048 * (1 - (0.45 * j) / k))), [3, 5, 7][d], own([0.27, 0.3, 0.085]), sw);
-    frond(leaves, 'palm', top, out, L - cane, Math.min(rad * 1.15, (L - cane) * 0.62), 1.0 + 0.55 * t + 0.35 * R(), [3, 6, 10][d], shade(R, 0.6 + 0.4 * (1 - t * 0.6), 0.1), sw(s.h) * 1.3, 0.16);
+    frond(leaves, 'palm', top, out, L - cane, Math.min(rad * 1.15, (L - cane) * 0.62), (1.0 + 0.55 * t + 0.35 * R()) * (0.35 + 0.65 * slim), [3, 6, 10][d], shade(R, 0.6 + 0.4 * (1 - t * 0.6), 0.1), sw(s.h) * 1.3, 0.16);
   }
   return { leaves, wood: w };
 }

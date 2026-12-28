@@ -46,7 +46,7 @@ describe('6.1 plants', () => {
       expect(r / (s.dia / 2), `${k} ${f} width`).toBeLessThan(1.75);
       expect(hi / s.h, `${k} ${f} height`).toBeGreaterThan(0.72);
       expect(hi / s.h, `${k} ${f} height`).toBeLessThan(1.25);
-      expect(low / s.h, `${k} ${f} foot`).toBeGreaterThan(-0.08);
+      expect(low, `${k} ${f} foot`).toBeGreaterThan(-41);
     }
   });
 

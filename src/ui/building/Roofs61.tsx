@@ -8,11 +8,13 @@ import type { Project } from '../../document/types';
 import { GLASS_KIND_LABELS, type Finish, type GlassKind, type Roof, type RoofForm, type RoofGlass, type RoofProfile, type RoofWindow } from '../../building/types';
 import { ROOF_GLASS, ROOF_WINDOWS, windowSpot } from '../../building/roofGlass';
 import { roofFrame, roofGeom } from '../../building/roofs';
+import { mat } from '../../materials/catalog';
 import { richFinish } from '../../materials/finish';
+import { roofKind } from '../../materials/roofTile';
 import { fmtM } from '../../site/units';
 import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
-import { MaterialPicker, type QuickCat } from '../materials/MaterialPicker';
+import { asSold, MaterialPicker, MatPicture, type QuickCat } from '../materials/MaterialPicker';
 import { MField } from '../site/fields';
 import { ColorField } from './Panels';
 import { useBldUi } from './bldUi';
@@ -184,6 +186,49 @@ export function RoofGlassPanel({ r, form, project, adv, upd }: { r: Roof; form: 
           </div>
         </>
       )}
+    </details>
+  );
+}
+
+/** What covers a roof, with the colours it is commonly made in. */
+const COVERS: { id: string; label: string; colors: string[] }[] = [
+  { id: 'roof-marseille', label: 'רעפי חרס', colors: ['#a5614a', '#b8755a', '#8c4f3d', '#6f4a3c', '#4a4644'] },
+  { id: 'roof-pantile', label: 'רעפי גל', colors: ['#ad6f50', '#c08a63', '#8f5540', '#6b4b3d', '#55585c'] },
+  { id: 'roof-mission', label: 'רעפים עגולים', colors: ['#b58767', '#c9a27e', '#a56d4e', '#8a5a44', '#d3bd9c'] },
+  { id: 'roof-flat', label: 'רעף שטוח', colors: ['#55585c', '#3f4246', '#7b7f83', '#8a5a44', '#5f4a40'] },
+  { id: 'roof-slate', label: 'צפחה', colors: ['#4d5560', '#3b424b', '#6a7078', '#58605a', '#665a5c'] },
+  { id: 'roof-shingle', label: 'שינגלס', colors: ['#665a50', '#4a4a4b', '#7d6c5a', '#5d3f38', '#4b5a4f'] },
+  { id: 'roof-seam', label: 'פח', colors: ['#5d646b', '#2f3438', '#8c9296', '#b9bcbd', '#7d4f36', '#5f7a6c'] },
+  { id: 'roof-felt', label: 'יריעות איטום', colors: ['#dcdad4', '#b6b5b0', '#7f7f7d', '#4d4e50'] },
+];
+
+/** The covering of a roof, chosen by its picture; other materials are under the advanced settings. */
+export function RoofCover({ r, form, project, upd }: { r: Roof; form: RoofForm; project: BProject; upd: Upd }) {
+  const now = COVERS.find((c) => c.id === r.finish?.material), other = r.finish && !now ? mat(r.finish.material).label : null, color = r.finish?.color ?? r.color;
+  const paint = (c: string, record = true) => upd(r.finish ? { finish: { ...r.finish, color: c } } : { color: c }, record);
+  return (
+    <details className="adv-box" data-testid="roof-cover" open>
+      <summary>כיסוי הגג · {now?.label ?? other ?? 'צבע אחיד'}</summary>
+      <div className="roof-forms" role="radiogroup" aria-label="כיסוי הגג">
+        <button type="button" role="radio" aria-checked={!r.finish} className={`roof-form ${r.finish ? '' : 'on'}`} onClick={() => upd({ finish: undefined })}>
+          <span className="mat-thumb" style={{ width: 46, height: 46, borderRadius: 6, background: r.color }} /><span>צבע אחיד</span>
+        </button>
+        {COVERS.map((c) => (
+          <button key={c.id} type="button" role="radio" aria-checked={now === c} title={mat(c.id).label} className={`roof-form ${now === c ? 'on' : ''}`} data-testid={`cover-${c.id}`} onClick={() => { if (now !== c) upd({ finish: richFinish(c.id) }); }}>
+            <MatPicture f={asSold(mat(c.id))} size={46} /><span>{c.label}</span>
+          </button>
+        ))}
+      </div>
+      {(now || other) && (
+        <div className="field">
+          <span>צבע הכיסוי</span>
+          <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+            <input className="input color-input" style={{ width: 54 }} type="color" value={color} aria-label="צבע הכיסוי" onFocus={() => useStore.getState().checkpoint(project.id)} onChange={(e) => paint(e.target.value, false)} />
+            {now?.colors.map((c) => <button key={c} type="button" className="swatch" title={c} aria-label={`צבע ${c}`} style={{ background: c, outline: c === color ? '2px solid var(--accent)' : undefined }} onClick={() => paint(c)} />)}
+          </div>
+        </div>
+      )}
+      {roofKind(r.finish?.material) && form === 'flat' && <div className="notice info">{Icons.info}<span>רעפים מונחים על גג משופע. לגג שטוח מתאימות יריעות איטום, או בחירה בצורת גג אחרת.</span></div>}
     </details>
   );
 }

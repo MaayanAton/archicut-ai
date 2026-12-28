@@ -3,6 +3,7 @@
 
 import type { MatDef } from '../materials/catalog';
 import type { Resolved } from '../materials/finish';
+import { roofKind, TILE, type RoofKind } from '../materials/roofTile';
 import { plankRatio, repeatMM, type TexSpec } from '../materials/texture';
 import type { Cut, Dye, Look, Recipe, RGB } from './compose';
 import { linear } from './compose';
@@ -176,6 +177,13 @@ function build(def: MatDef, s: TexSpec, rough: number): Recipe | null {
       const steps = p === 'stepping', stone = look({ sheet: steps ? 'sandstone' : 'cement', dye: 'tint', k: same(steps ? 0.7 : 1.4), relief: steps ? 1.6 : 0.4, rough, uneven: 0.04 }, s), lawn: Look = { ...ground('grass', s, rough), c1: s.color2, c2: s.color2, from: '#83b25e' };
       return cut(steps ? { k: 'steps', tw: s.tw, th: s.th } : { k: 'islands', tw: s.tw, th: s.th }, stone, 2400, 0.45, { w: 9, drop: 5, ragged: steps ? 5 : 1.5, dark: 0.25 }, { gap: { w: 0, color: s.color2, depth: -6, rough: 0.95, look: lawn }, tone: 0.09, warm: 0.03 });
     }
+    case 'roof-marseille': case 'roof-pantile': case 'roof-mission': case 'roof-flat': case 'roof-slate': case 'roof-shingle': case 'roof-seam': {
+      const kind = roofKind(p) ?? 'marseille', T = TILE[kind], L = tileLook(kind, s, rough), c = linear(s.color).map((v) => v * 0.35);
+      const dark = `#${c.map((v) => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0')).join('')}`;
+      if (kind === 'seam') return cut({ k: 'tiles', tw: s.tw, th: 1200, half: false }, L, 1500, 0.9, { w: 0.1, drop: 0, dark: 0 }, { gap: { w: 0, color: dark, depth: 0, rough }, form: kind, tone: 0, warm: 0, dy: 0.4 }, { w: 2 * s.tw, h: 1200 });
+      return cut({ k: 'tiles', tw: s.tw, th: s.th, half: T.half }, L, 2400, 0.55, { w: 2, drop: 1.2, dark: 0.12 }, { gap: { w: kind === 'shingle' ? 2 : 1.2, color: dark, depth: 5, rough: 0.95 }, form: kind, tone: T.tone * 0.9, warm: T.warm });
+    }
+    case 'roof-felt': return cut({ k: 'tiles', tw: s.tw, th: s.th, half: true }, look({ sheet: 'gravel', dye: 'tint', k: same(0.2), relief: 0.12, rough, mono: true, zoom: 0.4, cloud: 0.05 }, s), 3600, 0.4, { w: 14, drop: 3, dark: 0.1 }, { gap: { w: 3, color: mixHex(s.color, '#4a4a48', 0.55), depth: 3, rough: 0.95 }, tone: 0.03, warm: 0.012 });
     case 'glass': case 'glass-deco': case 'plain': case 'water': return null;
   }
   if (GROUND.has(p)) {
@@ -187,6 +195,22 @@ function build(def: MatDef, s: TexSpec, rough: number): Recipe | null {
   const L = look({ dye: 'print', relief: tile ? 0.05 : deep ? 7 : 0.5, rough }, s);
   if (tile) return cut({ k: 'tiles', tw: s.tw, th: s.th, half: false }, L, 800, 1.1, { w: 2, drop: 0.7, dark: 0 }, { gap: { w: g, color: s.grout, depth: 1.4, rough: 0.92 }, tone: 0, warm: 0 }, rep, true);
   return { w: rep.w * times(rep.w, 500, true), h: rep.h * times(rep.h, 500, true), dx: 1, dy: 1, cut: { k: 'whole' }, a: L, gap: null, edge: { w: 0, drop: 0, ragged: 0, dark: 0 }, tone: 0, warm: 0, flat: false, tint: null, seed };
+}
+
+/** What roof tiles are made of. */
+function tileLook(kind: RoofKind, s: TexSpec, rough: number): Look {
+  switch (kind) {
+    case 'flat': return look({ sheet: 'cement', dye: 'tint', k: same(1.3), relief: 0.4, rough, uneven: 0.05, mono: true, zoom: 0.6 }, s);
+    case 'slate': return look({ sheet: 'sandstone', dye: 'tint', k: same(0.9), relief: 1.6, rough, uneven: 0.12, mono: true, zoom: 0.6 }, s);
+    case 'shingle': return look({ sheet: 'gravel', dye: 'tint', k: same(0.55), relief: 0.25, rough, mono: true, zoom: 0.35 }, s);
+    case 'seam': return look({ sheet: 'smooth', dye: 'tint', k: same(0.25), rough, uneven: 0.06, mono: true, zoom: 0.6 }, s);
+    default: return look({ sheet: 'sandstone', dye: 'tint', k: same(kind === 'mission' ? 0.9 : 0.6), relief: kind === 'mission' ? 1 : 0.6, rough, uneven: 0.05, zoom: 0.6 }, s);
+  }
+}
+/** The surface of one roof tile, for tiles that are really there in 3D (render6/roof); null for any other finish. */
+export function pieceRecipe(r: Resolved): Recipe | null {
+  const kind = r.img ? undefined : roofKind(r.def.pattern);
+  return kind ? neutral(whole(tileLook(kind, r.spec, r.rough), 900, 0.8, seedOf(r.def.id), { flat: kind === 'seam' })) : null;
 }
 
 function cloth(def: MatDef, s: TexSpec, rough: number): Recipe {

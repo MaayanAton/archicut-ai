@@ -9,6 +9,8 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { clipHalfPlane, convexHull, dot, lerp, mul, norm, perpL, segmentInsideIntervals, sub } from '../site/poly';
 import { linAt, type Lin } from '../site/prims';
+import { resolveFinish } from '../materials/finish';
+import { roofKind, TILE } from '../materials/roofTile';
 import { boxesMeet } from '../geometry/polybool';
 import { joinFlat } from './flatFaces';
 import { sunkHole, sunkOutline } from './sunken';
@@ -29,7 +31,11 @@ export interface SShape {
   /** 6.1: when it joins other pieces in the same plane: the edges to draw (not those between the pieces) and its real corners. */
   lines?: SPt[][];
   corners?: SPt[];
+  /** 6.1: the tiles of a sloped roof that looks at the viewer. */
+  tiles?: TileLines;
 }
+/** 6.1: lines along the courses of roof tiles and lines up the slope, each with its pieces, and the distance between two of them as drawn, mm. */
+export interface TileLines { across: [SPt, SPt][][]; up: [SPt, SPt][][]; da: number; du: number }
 
 export interface BSectionResult {
   L: number;
@@ -128,6 +134,26 @@ function beyondPrim(f: Frame, pr: BPrim, depth: number, from: number): { poly: S
 }
 
 type Prism = Extract<BPrim, { t: 'prism' }>;
+
+/** 6.1: the tiles of one slope of a roof, in whole numbers as in the 3D view. `prims` are all pieces of that roof. */
+function tileLines(f: Frame, prims: BPrim[], pr: BPrim, depth: number, from: number): TileLines | null {
+  if (pr.t !== 'prism' || pr.role !== 'roof' || pr.smooth || pr.on || !pr.tex) return null;
+  const kind = roofKind(pr.tex.material), T = pr.z1, t = Math.hypot(T.cx, T.cy);
+  if (!kind || t < 0.05 || T.cx * f.n.x + T.cy * f.n.y < 0.1 * t) return null;
+  const E = v2(T.cx / t, T.cy / t), U = v2(E.y, -E.x), cos = 1 / Math.hypot(1, t), { tw, th } = resolveFinish(pr.tex).spec;
+  const slope = prims.flatMap((p) => (p.t === 'prism' && p.role === 'roof' && !p.on && Math.hypot(p.z1.cx - T.cx, p.z1.cy - T.cy) < 1e-3 && Math.abs(linAt(p.z1, p.poly[0]) - linAt(T, p.poly[0])) < 3 ? p.poly : []));
+  const us = slope.map((p) => dot(p, U)), es = slope.map((p) => dot(p, E)), u0 = Math.min(...us), e0 = Math.min(...es), wide = Math.max(...us) - u0, long = Math.max(...es) - e0;
+  const nu = Math.max(1, Math.round(wide / tw)), ne = Math.max(1, Math.round(long / cos / th)), du = wide / nu, de = long / ne;
+  let poly = clipHalfPlane(pr.poly, v2(f.a.x + f.n.x * from, f.a.y + f.n.y * from), f.n);
+  if (poly.length) poly = clipHalfPlane(poly, v2(f.a.x + f.n.x * depth, f.a.y + f.n.y * depth), mul(f.n, -1));
+  if (poly.length < 3 || nu + ne > 1500) return null;
+  const at = (u: number, e: number) => v2(U.x * u + E.x * e, U.y * u + E.y * e), seen = (p: Vec2): SPt => ({ s: Math.max(0, Math.min(f.L, sOf(f, p))), z: linAt(T, p) });
+  const line = (a: Vec2, b: Vec2) => segmentInsideIntervals(a, b, poly).map(([p, q]): [SPt, SPt] => [seen(v2(a.x + (b.x - a.x) * p, a.y + (b.y - a.y) * p)), seen(v2(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q))]);
+  // Tiles laid in bond are drawn by their courses only, metal sheets by their seams only.
+  const across = kind === 'seam' ? [] : Array.from({ length: ne - 1 }, (_, i) => line(at(u0 - 1, e0 + (i + 1) * de), at(u0 + wide + 1, e0 + (i + 1) * de)));
+  const up = TILE[kind].half ? [] : Array.from({ length: nu - 1 }, (_, i) => line(at(u0 + (i + 1) * du, e0 - 1), at(u0 + (i + 1) * du, e0 + long + 1)));
+  return { across, up, da: de * t, du: du * Math.abs(dot(U, f.u)) };
+}
 /** How a piece set into a sloped face is seen: from outside or from below, and the depth of that face. */
 interface Seat { from: 'outside' | 'below'; depth: number }
 
@@ -196,6 +222,7 @@ function curveEdges(f: Frame, prims: BPrim[], depth: number, from: number, seats
 
 /** 4.0: a wall with designed faces shows, in elevations, the colour of the face that looks at the viewer. */
 function faceColor(pr: BPrim, f: Frame): string {
+  if (pr.role === 'roof' && pr.tex && roofKind(pr.tex.material)) return pr.tex.color;
   if (pr.t !== 'prism' || !pr.sideTex || !pr.side) return pr.color;
   const k = dot(pr.sideTex.n, f.n);
   return k < -0.3 ? pr.side.L : k > 0.3 ? pr.side.R : pr.color;
@@ -228,7 +255,8 @@ export function computeBSection(d: BuildingData, m: BuildingModel, sec: BldSecti
       const b = q && beyondPrim(f, q, depth, isSection ? 0.5 : -1e9);
       if (!b || !q) continue;
       const holes = seat && q.t === 'prism' && q.holes ? { holes: q.holes.map((h) => h.map((x) => ({ s: sOf(f, x), z: linAt((q as Prism).z1, x) }))) } : {};
-      beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, depth: seat ? seat.depth : b.depth, ...(pr.t === 'prism' && pr.smooth && !(seat && pr.role !== 'glass') ? { smooth: true } : {}), ...(b.flat && !seat ? { flat: true } : {}), ...holes });
+      const tiles = so.type === 'roof' ? tileLines(f, so.prims, pr, depth, isSection ? 0.5 : -1e9) : null;
+      beyond.push({ id: so.id, type: so.type, role: pr.role, color: faceColor(pr, f), poly: b.poly, ...(tiles ? { tiles } : {}), depth: seat ? seat.depth : b.depth, ...(pr.t === 'prism' && pr.smooth && !(seat && pr.role !== 'glass') ? { smooth: true } : {}), ...(b.flat && !seat ? { flat: true } : {}), ...holes });
     }
     if (so.prims.some((p) => p.t === 'prism' && p.smooth)) beyond.push(...curveEdges(f, so.prims, depth, isSection ? 0.5 : -1e9, seats).map((e) => ({ id: so.id, type: so.type, ...e })));
   }

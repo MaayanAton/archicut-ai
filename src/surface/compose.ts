@@ -2,6 +2,7 @@
 // place of the sheet, with joints, rounded edges, relief and roughness. Everything is measured in millimetres and works
 // on plain arrays, so the same code runs in a worker, for the small previews and in the tests.
 
+import { TILE, tileForm, type RoofKind } from '../materials/roofTile';
 import { SHEETS, type SheetId } from './sheets';
 
 export type RGB = [number, number, number];
@@ -71,7 +72,7 @@ export interface Recipe {
   /** Differences between the pieces: brightness and warmth. */
   tone: number; warm: number;
   /** Raised or sunk form inside every piece. */
-  form?: 'panel' | 'wave' | 'cast';
+  form?: 'panel' | 'wave' | 'cast' | RoofKind;
   /** No relief at all. */
   flat: boolean;
   /** The colour is given by the material (the picture is grey), so that one picture serves every colour. */
@@ -424,6 +425,7 @@ export function compose(r: Recipe, W: number, H: number, get: (id: SheetId) => S
   };
   const col = new Uint8Array(W * H * 4), S = relief ? new Int16Array(W * H * 2) : null;
   const B = Math.min(H, 256), rows = B + 2, rgb = new Float32Array(W * rows * 3), cov = new Float32Array(W * rows), hgt = new Float32Array(W * rows), rgh = new Float32Array(W * rows);
+  const tile = r.form && r.form in TILE ? (r.form as RoofKind) : null;
   const g = r.gap, gw = (g?.w ?? 0) / 2, joint = g ? linear(g.color) : [0, 0, 0], E = r.edge;
   const cell = (mm: number) => [Math.max(1, Math.round(r.w / mm)), Math.max(1, Math.round(r.h / mm))];
   const nA = cell(650), nB = cell(90), nC = cell(420), nD = cell(16), nE = cell(5);
@@ -522,6 +524,8 @@ export function compose(r: Recipe, W: number, H: number, get: (id: SheetId) => S
                   // Holes left by the ties of the formwork.
                   const x = (i + 0.5) / Dx - X0, v = y - Y0, w = X1 - X0, h = Y1 - Y0, a = Math.min(Math.abs(x - w * 0.2), Math.abs(x - w * 0.8)), b = Math.min(Math.abs(v - h * 0.25), Math.abs(v - h * 0.75)), t = sat((15 - Math.hypot(a, b)) / 4);
                   if (t) { h0 -= 9 * t; f *= 1 - 0.45 * t; }
+                } else if (tile) {
+                  const t = tileForm(tile, ((i + 0.5) / Dx - X0) / (X1 - X0), (Y1 - y) / (Y1 - Y0), Y1 - Y0); h0 += t.h; f *= t.light;
                 } else if (r.form) h0 += formed(r.form, z + gw, size, ((i + 0.5) / Dx - X0) / (X1 - X0));
                 rgb[o * 3] += R0 * tr * f * (k2 ? k2[0] : 1); rgb[o * 3 + 1] += G0 * tg * f * (k2 ? k2[1] : 1); rgb[o * 3 + 2] += B0 * tb * f * (k2 ? k2[2] : 1);
                 rgh[o] += q0 * c; hgt[o] += h0 * c; cov[o] += c;

@@ -15,7 +15,7 @@ import { richFinish } from '../../materials/finish';
 import { fmtM } from '../../site/units';
 import { v2, type Vec2 } from '../../geometry/vec';
 import type { SetB } from './PlanEditor';
-import { RoofCurve, RoofGlassPanel, RoofUnder, RoofWindows } from './Roofs61';
+import { RoofCover, RoofCurve, RoofGlassPanel, RoofUnder, RoofWindows } from './Roofs61';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -103,6 +103,7 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
         {form !== 'flat' && <button type="button" className="btn sm ghost" onClick={() => upd({ pts: [...r.pts.slice(1), r.pts[0]] })}>{Icons.rotate} סיבוב כיוון הרכס / השיפוע</button>}
       </div>
       {g.notes.map((n, i) => <div key={i} className="notice info">{Icons.info}<span>{n}</span></div>)}
+      <RoofCover r={r} form={form} project={project} upd={upd} />
       <RoofWindows r={r} project={project} elevation={level.elevation} upd={upd} />
       <RoofGlassPanel r={r} form={form} project={project} adv={adv} upd={upd} />
       <details className="adv-box" data-testid="roof-advanced">
@@ -121,7 +122,7 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
           </div>
         )}
         {form !== 'flat' && form !== 'hip' && form !== 'pyramid' && form !== 'spire' && form !== 'cone' && form !== 'dome' && <Check checked={r.gableWalls} onChange={(v) => upd({ gableWalls: v })}>מילוי גמלונים (הקירות עולים עד הגג בקצוות)</Check>}
-        <MaterialPicker label="חומר כיסוי הגג" value={r.finish ?? richFinish(r.material || 'concrete', r.color)} use={['outdoor', 'wall']} projectId={project.id} adv={adv}
+        <MaterialPicker label="חומר אחר לכיסוי הגג" value={r.finish ?? richFinish(r.material || 'concrete', r.color)} use={['roof', 'outdoor', 'wall']} projectId={project.id} adv={adv}
           onChange={(fin, rec) => upd({ finish: fin as Finish }, rec)} testId="picker-roof" />
         {r.finish && <button type="button" className="btn sm ghost" onClick={() => upd({ finish: undefined })}>חזרה לצבע אחיד</button>}
         <ColorField label="צבע" value={r.color} projectId={project.id} onChange={(c) => upd({ color: c })} />

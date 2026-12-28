@@ -16,6 +16,7 @@ import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
 import { lawnOf, type Lawn } from '../render6/land/lawn';
+import { roofTiles, tileDetail } from '../render6/roof';
 
 // ---------------------------------------------------------------- 6.0 look
 
@@ -319,7 +320,7 @@ const primKeys = new WeakMap<BPrim[], string>();
 const keyOf = (p: BPrim[]) => { let k = primKeys.get(p); if (k === undefined) { k = JSON.stringify(p); primKeys.set(p, k); } return k; };
 
 export function solidGroup(s: BSolid): THREE.Group {
-  const key = `${s.id}|${s.key ?? keyOf(s.prims)}`;
+  const key = `${s.id}|${s.type === 'roof' && bV6.on ? tileDetail(false) : ''}|${s.key ?? keyOf(s.prims)}`;
   const hit = bV6.fresh ? undefined : groupCache.get(key);
   if (hit) return hit;
   const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean; lawn: Lawn | null }>();
@@ -338,8 +339,9 @@ export function solidGroup(s: BSolid): THREE.Group {
       else if (b.uv) for (let i = 0; i < pos.length / 3; i++) b.uv.push(0, 0);
     },
   };
-  const tch = touching(s.prims);
-  for (const [i, pr] of s.prims.entries()) {
+  const tch = touching(s.prims), tiles = bV6.on && s.type === 'roof' ? roofTiles(s.prims, bV6.fresh) : null;
+  for (const [i, own] of s.prims.entries()) {
+    const pr = tiles?.under.get(i) ?? own;
     if (pr.t === 'prism') prismInto(pr, out, i, tch);
     else {
       const h = pr.z1 - pr.z0;
@@ -388,6 +390,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     if (clear) mesh.renderOrder = 2;
     group.add(mesh);
   }
+  if (tiles) { tiles.mesh.userData.id = s.id; tiles.mesh.castShadow = tiles.mesh.receiveShadow = true; group.add(tiles.mesh); }
   if (bV6.fresh) return group;
   if (groupCache.size > 4000) { for (const [k, g] of groupCache) { groupCache.delete(k); g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); if (groupCache.size < 2500) break; } }
   groupCache.set(key, group);
