@@ -251,7 +251,8 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   const bubble = new THREE.IcosahedronGeometry(1, 2);
   const keyOf = (g: THREE.BufferGeometry, m: THREE.Material, start: number) => `${g.uuid}|${m.uuid}|${start}`;
   const visit = (n: THREE.Object3D) => {
-    if (!n.visible) return;
+    // (viewOnly: painted shadows of the working view.)
+    if (!n.visible || n.userData.viewOnly) return;
     const mesh = n as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry?.getAttribute('position')) {
       const g = mesh.geometry, mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material], obj = objOf(mesh);
@@ -340,7 +341,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   for (let k = 0; k < all.length; k++) {
     if (k === 0 || k >= world.length) meshes.push(at / 3, 0);
     const { d, mat } = all[k], g = d.g, ix = g.index, inWorld = k < world.length;
-    const P = g.getAttribute('position'), N = g.getAttribute('normal'), U = g.getAttribute('uv'), C = mats[mat].flags! & MAT.VCOL ? g.getAttribute('color') : undefined;
+    const P = g.getAttribute('position'), N = g.getAttribute('normal'), U = g.getAttribute('uv'), C = mats[mat].flags! & MAT.VCOL ? (g.userData.traceColor as THREE.BufferAttribute | undefined) ?? g.getAttribute('color') : undefined;
     const U1 = mats[mat].flags! & MAT.UV1 ? g.getAttribute('uv1') : undefined, r1 = mats[mat].uv1!;
     const mw = d.mw.elements;
     if (inWorld) nm.getNormalMatrix(d.mw);

@@ -367,8 +367,8 @@ export class VizEngine {
     const a = (this.env.viewDir * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
     const b = this.box;
     const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y]].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
-    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode }, this.sky);
-    this.landscape.onReady = () => { this.envDirty = true; this.placeSun(); this.onChange?.(); };
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: (R * 1.45 + 8000) / 1000, renderer: this.renderer, sunBox: this.sun.shadow.matrix }, this.sky);
+    this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.placeSun(); this.onChange?.(); };
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;

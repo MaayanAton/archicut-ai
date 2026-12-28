@@ -11,8 +11,11 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { rng } from './noise';
 import { Land, type LandKind, type LandShape } from './land/land';
 import { FarLand, nearLand, type LandPlace, type Turf } from './land/view';
+import { standing, Trees, type Growth } from './land/trees';
+import { farWater } from './land/water';
+import type { PlantKind } from './plants/plants';
 import type { QualityMode } from './quality';
-import { SKY_FN_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from './sky';
+import type { SkyUniforms } from './sky';
 
 const M = 1000;
 
@@ -67,6 +70,12 @@ export interface LandscapeOpts {
   density: number;
   /** How fine the land is drawn. */
   mode?: QualityMode;
+  /** Around the project (m): nothing grows closer to its middle. */
+  clear?: number;
+  /** Takes the pictures of the trees (without it the landscape has none). */
+  renderer?: THREE.WebGLRenderer;
+  /** From the world to the picture of the sun's shadows. */
+  sunBox?: THREE.Matrix4;
   seed?: number;
 }
 
@@ -144,75 +153,6 @@ function towerTexture(): THREE.CanvasTexture[] {
   return [mk(false), mk(true)];
 }
 
-// ---------------------------------------------------------------- water
-
-/** A sea / lake surface: waves from a scrolling normal pattern, the sky reflected with Fresnel, the sun's glitter. */
-export function waterMaterial(sky: SkyUniforms, opts: { deep: THREE.Color; shallow?: THREE.Color; scale: number; opacity?: number }): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { ...sky, deep: { value: opts.deep }, waveScale: { value: opts.scale }, fogFar: { value: 9e6 }, alpha: { value: opts.opacity ?? 1 } },
-    transparent: (opts.opacity ?? 1) < 1,
-    vertexShader: /* glsl */ `
-      varying vec3 vW;
-      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: /* glsl */ `
-      precision highp float;
-      varying vec3 vW;
-      uniform vec3 deep;
-      uniform float waveScale;
-      uniform float fogFar;
-      uniform float alpha;
-      ${SKY_UNIFORMS_GLSL}
-      ${SKY_FN_GLSL}
-      vec2 w_hash(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return -1.0 + 2.0 * fract(sin(p) * 43758.5453); }
-      float w_noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(dot(w_hash(i), f), dot(w_hash(i + vec2(1, 0)), f - vec2(1, 0)), u.x), mix(dot(w_hash(i + vec2(0, 1)), f - vec2(0, 1)), dot(w_hash(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
-      }
-      // Each octave fades out when it gets smaller than about two pixels (lod = change of p per pixel), so distant
-      // water does not sparkle with noise.
-      float w_fade(float x) { return 1.0 - smoothstep(0.18, 0.6, x); }
-      float waves(vec2 p, float lod) {
-        float t = time;
-        return w_noise(p * 0.9 + vec2(t * 0.25, t * 0.11)) * 0.5 * w_fade(lod * 0.9)
-          + w_noise(p * 2.3 - vec2(t * 0.31, -t * 0.2)) * 0.25 * w_fade(lod * 2.3)
-          + w_noise(p * 5.1 + vec2(-t * 0.4, t * 0.33)) * 0.12 * w_fade(lod * 5.1)
-          + w_noise(p * 11.0 + vec2(t * 0.6, t * 0.2)) * 0.05 * w_fade(lod * 11.0);
-      }
-      void main() {
-        vec3 V = vW - cameraPosition;
-        float dist = length(V);
-        vec3 dir = V / dist;
-        vec2 p = vW.xy / (1000.0 * waveScale);
-        float e = 0.05;
-        float lod = max(length(dFdx(p)), length(dFdy(p)));
-        float h0 = waves(p, lod), hx = waves(p + vec2(e, 0.0), lod), hy = waves(p + vec2(0.0, e), lod);
-        // Waves flatten with distance (they get smaller than a pixel); the horizon stays calm.
-        float calm = clamp(dist / 2.5e6, 0.0, 1.0);
-        float k = mix(0.55, 0.08, calm);
-        vec3 N = normalize(vec3(-(hx - h0) / e * k, -(hy - h0) / e * k, 1.0));
-        vec3 R = reflect(dir, N);
-        // Wave facets tilted towards the viewer reflect the sky higher up (bluer than the haze at the horizon).
-        R.z = max(abs(R.z), 0.1 + 0.08 * calm);
-        R = normalize(R);
-        float cosI = clamp(dot(-dir, N), 0.0, 1.0);
-        float F = 0.02 + 0.98 * pow(1.0 - cosI, 5.0);
-        vec3 refl = skyColor(R, false);
-        vec3 sunD = normalize(sunDir);
-        float sharp = w_fade(lod * 2.0);
-        // Sharp glints near by; far away a broad, shimmering path of light under the sun.
-        float path = pow(max(dot(normalize(vec3(R.xy, max(R.z, 0.0))), sunD), 0.0), 60.0) * (0.35 + 0.65 * w_noise(p * 3.0 + vec2(time * 0.2, 0.0)) * w_noise(p * 7.0 - vec2(0.0, time * 0.3)) * 4.0);
-        float spec = (pow(max(dot(R, sunD), 0.0), mix(900.0, 2400.0, calm)) * sharp + path * 0.05) * (1.0 - night);
-        float sunE = max(0.0, sunD.z + 0.05);
-        vec3 body = deep * (0.25 + 0.75 * clamp(sunE * 3.0, 0.05, 1.0)) * (1.0 - night * 0.85);
-        vec3 col = mix(body, refl, F * 0.62) + vec3(1.0, 0.85, 0.6) * spec * 60.0 * smoothstep(-0.02, 0.08, sunD.z);
-        // Aerial perspective: far water takes the colour of the sky at the horizon.
-        vec3 hz = skyColor(normalize(vec3(dir.xy, 0.002)), false);
-        col = mix(col, hz, smoothstep(0.0, fogFar, dist) * 0.85);
-        gl_FragColor = vec4(col, alpha);
-      }`,
-  });
-}
-
 // ---------------------------------------------------------------- building the landscape
 
 type Where = (u: number, v: number, h: number, wood: number, bare: number) => boolean;
@@ -222,27 +162,28 @@ interface Scenery {
   /** Haze: from this distance on (m) the land has mostly taken the colour of the horizon. */
   fog: number;
   houses?: HouseBand[];
+  trees?: Growth;
 }
 
 const SCENERY: Record<LandscapeId, Scenery> = {
   none: { kind: 'none', turf: 'grass', fog: 12000 },
-  open: { kind: 'open', turf: 'grass', fog: 16000 },
-  sea: { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }] },
-  'sunset-sea': { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }] },
-  beach: { kind: 'beach', turf: 'sand', fog: 16000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 2 }] },
-  med: { kind: 'med', turf: 'grass', fog: 20000, houses: [{ kind: 'med', count: 260, r0: 260, r1: 3200, where: (_u, _v, h) => h > 8 }] },
-  mountains: { kind: 'mountains', turf: 'grass', fog: 24000 },
-  forest: { kind: 'forest', turf: 'grass', fog: 9000 },
-  hills: { kind: 'hills', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 14, r0: 400, r1: 3000 }] },
-  fields: { kind: 'fields', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 16, r0: 220, r1: 3000 }] },
-  rural: { kind: 'rural', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 60, r0: 220, r1: 3000 }] },
-  garden: { kind: 'garden', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }] },
-  park: { kind: 'park', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }] },
-  urban: { kind: 'urban', turf: 'grass', fog: 10000, houses: [{ kind: 'tower', count: 420, r0: 260, r1: 4200 }, { kind: 'house', count: 160, r0: 90, r1: 600 }] },
-  neighborhood: { kind: 'neighborhood', turf: 'grass', fog: 11000, houses: [{ kind: 'house', count: 620, r0: 0, r1: 2400 }] },
-  desert: { kind: 'desert', turf: 'sand', fog: 22000 },
-  lake: { kind: 'lake', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }] },
-  river: { kind: 'river', turf: 'grass', fog: 14000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }] },
+  open: { kind: 'open', turf: 'grass', fog: 16000, trees: { woods: [['round', 3], ['oak', 2]], lone: [['round', 3], ['oak', 2], ['shrub', 2]], many: 900, alone: 260, close: 3 } },
+  sea: { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }], trees: { woods: [['pine', 3], ['round', 2]], lone: [['pine', 3], ['shrub', 5], ['oleander', 1]], many: 700, alone: 300, close: 2 } },
+  'sunset-sea': { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }], trees: { woods: [['pine', 3], ['round', 2]], lone: [['pine', 3], ['shrub', 5], ['oleander', 1]], many: 700, alone: 300, close: 2 } },
+  beach: { kind: 'beach', turf: 'sand', fog: 16000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 2 }], trees: { woods: [['pine', 2], ['round', 2]], lone: [['date', 4], ['shrub', 3]], many: 500, alone: 190, close: 5 } },
+  med: { kind: 'med', turf: 'grass', fog: 20000, houses: [{ kind: 'med', count: 260, r0: 260, r1: 3200, where: (_u, _v, h) => h > 8 }], trees: { woods: [['olive', 4], ['pine', 2], ['shrub', 3], ['cypress', 1]], lone: [['olive', 6], ['cypress', 2], ['shrub', 3], ['pine', 1]], many: 1900, alone: 520, close: 5 } },
+  mountains: { kind: 'mountains', turf: 'grass', fog: 24000, trees: { woods: [['conifer', 6], ['round', 1]], lone: [['conifer', 3], ['round', 2]], many: 3200, alone: 260, close: 4, reach: 2600 } },
+  forest: { kind: 'forest', turf: 'grass', fog: 9000, trees: { woods: [['conifer', 3], ['round', 4], ['oak', 3], ['pine', 1]], lone: [['round', 3], ['conifer', 2], ['shrub', 2]], many: 4200, alone: 160, close: 9 } },
+  hills: { kind: 'hills', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 14, r0: 400, r1: 3000 }], trees: { woods: [['oak', 3], ['olive', 2], ['round', 2]], lone: [['cypress', 5], ['olive', 3], ['round', 2]], many: 1500, alone: 420, close: 5 } },
+  fields: { kind: 'fields', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 16, r0: 220, r1: 3000 }], trees: { woods: [['round', 3], ['poplar', 2], ['oak', 1]], lone: [['round', 2], ['oak', 1]], many: 1100, alone: 60, close: 3 } },
+  rural: { kind: 'rural', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 60, r0: 220, r1: 3000 }], trees: { woods: [['round', 3], ['cypress', 1], ['oak', 2]], lone: [['round', 2], ['citrus', 3], ['cypress', 1]], many: 1200, alone: 200, close: 6 } },
+  garden: { kind: 'garden', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 2], ['ficus', 2]], lone: [['round', 3], ['jacaranda', 1], ['oak', 1], ['citrus', 1]], many: 900, alone: 420, close: 7 } },
+  park: { kind: 'park', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 3], ['pine', 1]], lone: [['oak', 3], ['round', 3], ['pine', 1], ['jacaranda', 1]], many: 900, alone: 480, close: 7 } },
+  urban: { kind: 'urban', turf: 'grass', fog: 10000, houses: [{ kind: 'tower', count: 420, r0: 260, r1: 4200 }, { kind: 'house', count: 160, r0: 90, r1: 600 }], trees: { woods: [['round', 1]], lone: [['ficus', 3], ['round', 2], ['date', 1]], many: 200, alone: 420, close: 4, reach: 900 } },
+  neighborhood: { kind: 'neighborhood', turf: 'grass', fog: 11000, houses: [{ kind: 'house', count: 620, r0: 0, r1: 2400 }], trees: { woods: [['round', 2], ['pine', 1]], lone: [['round', 3], ['ficus', 2], ['cypress', 1], ['date', 1], ['citrus', 1]], many: 300, alone: 900, close: 5, reach: 1300 } },
+  desert: { kind: 'desert', turf: 'sand', fog: 22000, trees: { lone: [['date', 1], ['shrub', 4]], many: 0, alone: 110, close: 2, reach: 900 } },
+  lake: { kind: 'lake', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }], trees: { woods: [['conifer', 3], ['round', 3], ['poplar', 1]], lone: [['round', 2], ['willow', 1], ['poplar', 1]], many: 2600, alone: 260, close: 4 } },
+  river: { kind: 'river', turf: 'grass', fog: 14000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }], trees: { woods: [['round', 3], ['poplar', 2]], lone: [['willow', 2], ['poplar', 2], ['round', 3], ['shrub', 2]], many: 900, alone: 420, close: 5 } },
 };
 
 export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
@@ -257,23 +198,14 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const W = (u: number, v: number, z: number) => new THREE.Vector3(o.cx + (u * cu - v * su) * M, o.cy + (u * su + v * cu) * M, o.groundZ + z * M);
   const disposables: { dispose(): void }[] = [];
 
-  const ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced');
+  // The ground on which the project stands, and the land from there to the horizon.
+  const plate = nearLand(land, place, sky, S.turf, inner), ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', plate);
+  near.add(plate.mesh);
   far.add(ground.group);
-  disposables.push(ground);
+  disposables.push(ground, plate.mesh.geometry, plate.mesh.material);
 
-  // ---- water ----
-  let waterZ: number | null = null;
-  if (land.water !== null) {
-    waterZ = o.groundZ + land.water * M;
-    const wg = new THREE.CircleGeometry(60000 * M, 96), lake = o.id === 'lake' || o.id === 'river';
-    const wm = waterMaterial(sky, { deep: lake ? new THREE.Color(0.02, 0.06, 0.06) : new THREE.Color(0.012, 0.085, 0.14), scale: lake ? 2.5 : 5 });
-    (wm.uniforms.fogFar as { value: number }).value = S.fog * M;
-    const water = new THREE.Mesh(wg, wm);
-    water.position.set(o.cx, o.cy, waterZ);
-    water.name = 'far-water';
-    far.add(water);
-    disposables.push(wg, wm);
-  }
+  const water = farWater(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', ground), waterZ = land.water === null ? null : o.groundZ + land.water * M;
+  if (water) { far.add(water.mesh); disposables.push(water); }
 
   // ---- houses (instanced) ----
   const r = rng(seed * 13 + 5), nights: THREE.MeshStandardMaterial[] = [];
@@ -303,10 +235,11 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
     disposables.push(geo);
   }
 
-  // ---- the ground on which the project stands ----
-  const plate = nearLand(land, place, sky, S.turf, inner);
-  near.add(plate);
-  disposables.push(plate.geometry, plate.material);
+  // ---- trees ----
+  const g = S.trees, kinds = g ? [...new Set([...(g.woods ?? []), ...(g.lone ?? [])].map(([k]) => k))] as PlantKind[] : [], own = o.clear ?? R0 * 0.4;
+  const trees = new Trees(g ? standing(land, ground, g, { r0: R0, density: o.density, seed, kinds, edge: inner, free: (u, v) => Math.hypot(u, v) > own }) : [], kinds, g?.woods, o.renderer ?? null, place, sky, S.fog * M, o.mode ?? 'balanced', o.sunBox ?? new THREE.Matrix4());
+  far.add(trees.far); near.add(trees.near);
+  disposables.push(trees);
 
   far.userData.fog = S.fog * M;
   const out: Landscape = {
@@ -314,7 +247,7 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
     setLight(night: number) { for (const m of nights) m.emissiveIntensity = night * 1.4; },
     dispose() { for (const d of disposables) d.dispose(); far.clear(); near.clear(); },
   };
-  ground.onReady = () => out.onReady?.();
+  ground.onReady = trees.onReady = () => out.onReady?.();
   return out;
 }
 

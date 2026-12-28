@@ -4,6 +4,7 @@
 //   await lab.site(data, { … }) → JPEG data URL
 //   await lab.draw(data, { kind: 'plan' | 'south' | … | 'section', a, b }) → JPEG data URL of the drawing
 
+import { REAL } from './land/trees';
 import * as THREE from 'three';
 import * as bFactories from '../building/factories';
 import * as bMigrate from '../building/migrate';
@@ -112,7 +113,8 @@ async function sky(o: { hours: number[]; land?: string; day?: number; clouds?: n
 }
 
 /** Landscapes with a white block (10 × 8 × 3 m) for scale: from eye level and from higher up, one row for each. */
-async function land(o: { ids: string[]; hour?: number; day?: number; w?: number; h?: number; q?: QualityMode; views?: { pos: [number, number, number]; to: [number, number, number]; fov?: number }[]; clouds?: number }) {
+async function land(o: { ids: string[]; hour?: number; day?: number; w?: number; h?: number; q?: QualityMode; views?: { pos: [number, number, number]; to: [number, number, number]; fov?: number }[]; clouds?: number; /** How many trees stand as real plants. */ real?: number }) {
+  if (o.real !== undefined) REAL[o.q ?? 'balanced'] = o.real;
   const W = o.w ?? 640, H = o.h ?? 360, e = engine(W, H, o.q ?? 'balanced'), views = o.views ?? [{ pos: [-13000, -9000, 1650], to: [20000, 3000, 2400] }, { pos: [-30000, -24000, 15000], to: [30000, 10000, 0] }];
   clear(e);
   const box = new THREE.Mesh(new THREE.BoxGeometry(10000, 8000, 3000), new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.9 }));

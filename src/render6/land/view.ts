@@ -49,6 +49,22 @@ function picture(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, w: nu
   return t;
 }
 
+/** landFine(): the fine structure of the ground at p (m) in two sizes: its shade, its slopes, and a second shade. w: shares of meadow, rock, tree tops and sand. */
+const FINE_GLSL = /* glsl */ `
+uniform sampler2DArray landGrain;
+#define LAY(W, I, A, B, S, K) if (W > 0.01) { a = textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0); }
+vec4 landFine(vec2 p, vec4 w) {
+  vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), px = dFdx(p), py = dFdy(p), qx = dFdx(q), qy = dFdy(q);
+  vec4 f = vec4(0.0), a, b;
+  LAY(w.x, 0.0, 11.0, 83.0, 0.3, 0.8)
+  LAY(w.y, 1.0, 47.0, 390.0, 0.95, 1.0)
+  LAY(w.z, 2.0, 122.0, 870.0, 0.85, 0.8)
+  LAY(w.w, 3.0, 13.0, 170.0, 0.3, 0.3)
+  return f;
+}
+/** The second shade turns the colour a little (dry and fresh grass, trees of several kinds). */
+vec3 landHue(vec4 f, vec4 w) { return f.x * (1.0 + (0.16 * w.x + 0.1 * w.z) * f.w * vec3(1.0, 0.35, -0.3)); }`;
+
 const vert = /* glsl */ `
 precision highp float;
 attribute vec2 grid;
@@ -68,37 +84,29 @@ void main() {
 
 const frag = /* glsl */ `
 precision highp float;
-precision highp sampler2DArray;
 varying vec2 vGrid;
 varying vec2 vAt;
 varying vec4 vAir;
 uniform sampler2D landCol;
 uniform sampler2D landKind;
 uniform sampler2D landSlope;
-uniform sampler2DArray landGrain;
+uniform sampler2D landTurf;
+uniform vec4 landTurfK;
 uniform vec2 landTurn;
 uniform float landFog;
 ${SKY_UNIFORMS_GLSL}
 ${LAND_LIGHT_GLSL}
+${FINE_GLSL}
 void main() {
-  vec4 c = texture2D(landCol, vGrid), k = texture2D(landKind, vGrid);
-  vec2 s = texture2D(landSlope, vGrid).xy, p = vAt, q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
-  vec2 px = dFdx(p), py = dFdy(p), qx = dFdx(q), qy = dFdy(q);
-  float grass = max(0.0, 1.0 - k.r - k.g - k.b);
-  // The fine structure of every kind of ground, in two sizes: its shade, its slopes, and a second shade.
-  vec4 f = vec4(0.0), a, b;
-  #define LAY(W, I, A, B, S) if (W > 0.01) { a = textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; f += W * vec4(a.r * b.r, (a.g + 0.8 * b.g + 0.6 * b.b - 2.4) * S, (a.b - 0.6 * b.g + 0.8 * b.b - 1.2) * S, a.a + b.a - 2.0); }
-  LAY(grass, 0.0, 11.0, 83.0, 0.55)
-  LAY(k.r, 1.0, 47.0, 390.0, 0.95)
-  LAY(k.g, 2.0, 122.0, 870.0, 0.85)
-  LAY(k.b, 3.0, 13.0, 170.0, 0.35)
-  vec3 N = normalize(vec3(-s - f.yz, 1.0));
+  vec4 c = texture2D(landCol, vGrid), k = texture2D(landKind, vGrid), w = vec4(max(0.0, 1.0 - k.r - k.g - k.b), k.rgb), f = landFine(vAt, w);
+  // The blades (or grains) of the ground near the project go on here, until they are too small to be seen.
+  vec3 turf = texture2D(landTurf, vec2(vAt.x * landTurn.x - vAt.y * landTurn.y, vAt.x * landTurn.y + vAt.y * landTurn.x) * landTurfK.a).rgb * landTurfK.rgb;
+  vec3 N = normalize(vec3(-texture2D(landSlope, vGrid).xy - f.yz, 1.0));
   vec3 sun = vec3(landDir.x * landTurn.x + landDir.y * landTurn.y, landDir.y * landTurn.x - landDir.x * landTurn.y, landDir.z);
-  float n = dot(N, sun), veg = grass + k.g;
   // Leaves and blades catch light also when they do not face it.
-  float lit = mix(max(n, 0.0), max(n + 0.28, 0.0) / 1.28, veg * 0.7) * smoothstep(-0.02, 0.05, sun.z);
-  vec3 albedo = c.rgb * f.x * (1.0 + (0.16 * grass + 0.1 * k.g) * f.w * vec3(1.0, 0.35, -0.3));
-  vec3 e = landSun * lit + landSky * (0.55 + 0.45 * N.z) * k.a + landSun * max(sun.z, 0.0) * 0.05;
+  float up = max(sun.z, 0.0), lit = max(0.0, up + (dot(N, sun) - up) * mix(1.0, 0.7, w.x + w.z));
+  vec3 albedo = c.rgb * landHue(f, w) * mix(vec3(1.0), turf, TURF);
+  vec3 e = landSun * (lit + up * 0.12 * (1.0 - N.z)) + landSky * (0.55 + 0.45 * N.z) * k.a;
   gl_FragColor = vec4(landAir(albedo * e * 0.31830989, vAir.rgb, vAir.a * landFog), 1.0);
 }`;
 
@@ -125,19 +133,25 @@ export class FarLand {
   readonly colour = new THREE.Color();
   /** Called when the full pictures are there. */
   onReady: (() => void) | null = null;
+  /** The pictures and marks of the land (the water reads them too). */
+  readonly uniforms: Record<string, THREE.IUniform>;
+  /** Corner points: (na + 1) columns × (nr + 1) rows of u, v, height (m). */
+  readonly net: Float32Array; readonly na: number; readonly nr: number;
   private mat: THREE.ShaderMaterial;
   private geos: THREE.BufferGeometry[] = [];
   private gone = false;
 
-  constructor(land: Land, shape: LandShape, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode) {
+  constructor(land: Land, shape: LandShape, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode, turf: NearLand) {
     const L = LEVEL[mode], { na, nr } = L;
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert, fragmentShader: frag,
-      uniforms: { ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
+      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'sand' ? 'w.w' : 'w.x' },
+      uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[turf.kind].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
     });
+    this.uniforms = this.mat.uniforms;
     this.put(land.pictures(256, 160), 1);
-    const pos = new THREE.BufferAttribute(land.net(na, nr), 3), grid = new Float32Array((na + 1) * (nr + 1) * 2);
+    const net = land.net(na, nr), pos = new THREE.BufferAttribute(net, 3), grid = new Float32Array((na + 1) * (nr + 1) * 2);
     for (let i = 0, o = 0; i <= nr; i++) for (let j = 0; j <= na; j++) { grid[o++] = j / na; grid[o++] = i / nr; }
+    this.net = net; this.na = na; this.nr = nr;
     const at = new THREE.BufferAttribute(grid, 2), m = landMatrix(place), step = na / PARTS;
     for (let k = 0; k < PARTS; k++) {
       const ix = new Uint32Array(step * nr * 6);
@@ -155,6 +169,21 @@ export class FarLand {
       this.geos.push(g); this.group.add(mesh);
     }
     if (typeof Worker !== 'undefined') alsoAwait(fullPictures(shape, L.w, L.h).then((p) => { if (!this.gone) { this.put(p, L.sharp); this.onReady?.(); } }, (e) => console.warn('land', e)));
+  }
+
+  /** Height (m) of the drawn land at a place: what stands on it must not float over its flat parts. */
+  heightAt(u: number, v: number): number {
+    const { net, na, nr } = this, W = na + 1, a = (((Math.atan2(v, u) / (2 * Math.PI)) % 1) + 1) % 1, j = Math.min(na - 1, Math.floor(a * na)), r = Math.hypot(u, v), at = (i: number, q: number) => Math.hypot(net[(i * W + q) * 3], net[(i * W + q) * 3 + 1]);
+    let lo = 0, hi = nr;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (at(m, j) <= r) lo = m; else hi = m; }
+    // The two triangles of a field of the net share the corners a and d.
+    const A = (lo * W + j) * 3, B = A + 3, C = ((lo + 1) * W + j) * 3, D = C + 3;
+    const on = (p: number, q: number, s: number) => {
+      const x1 = net[q] - net[p], y1 = net[q + 1] - net[p + 1], x2 = net[s] - net[p], y2 = net[s + 1] - net[p + 1], det = x1 * y2 - x2 * y1, x = u - net[p], y = v - net[p + 1], k = (x * y2 - x2 * y) / det, l = (x1 * y - x * y1) / det;
+      return { inside: k >= -1e-3 && l >= -1e-3 && k + l <= 1.001, h: net[p + 2] + k * (net[q + 2] - net[p + 2]) + l * (net[s + 2] - net[p + 2]) };
+    };
+    const one = on(A, D, B), two = on(A, C, D);
+    return one.inside ? one.h : two.inside ? two.h : net[A + 2];
   }
 
   private put(p: LandPictures, sharp: number) {
@@ -186,15 +215,29 @@ function turf(kind: Turf): Recipe {
   return { w: t.size, h: t.size, dx: 1, dy: 1, cut: { k: 'whole' }, a, gap: null, edge: { w: 0, drop: 0, ragged: 0, dark: 0 }, tone: 0, warm: 0, flat: false, tint: null, seed: 5 };
 }
 
+/** The flat ground around the project: its picture is used by the far land too, so that the one goes over into the other. */
+export interface NearLand { mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>; kind: Turf; map: THREE.Texture }
+
+/** Mean shade of a picture of fine structure in cells × cells parts. */
+function shades(layer: number, cells: number): Float32Array {
+  const d = grains().image.data as Uint8Array, n = grains().image.width, step = n / cells, out = new Float32Array(cells * cells);
+  for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) { let s = 0; for (let b = 0; b < step; b++) for (let a = 0; a < step; a++) s += d[(layer * n * n + (y * step + b) * n + x * step + a) * 4]; out[y * cells + x] = (s / (step * step)) / 127.5; }
+  return out;
+}
+
 /** The flat ground around the project, up to where the far land begins (radius: distance of that edge by direction, m). */
-export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, radius: (a: number) => number): THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
-  const NA = 192, NR = 72, pos = new Float32Array((NA * NR + 1) * 3), at = new Float32Array((NA * NR + 1) * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
+export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, radius: (a: number) => number): NearLand {
+  const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
-  const colour = land.near(at), uv = new Float32Array(at.length), size = TURF[kind].size;
-  for (let i = 0; i < at.length / 2; i++) {
-    const x = (at[i * 2] * cu - at[i * 2 + 1] * su) * 1000, y = (at[i * 2] * su + at[i * 2 + 1] * cu) * 1000;
+  const colour = land.near(at), uv = new Float32Array(n * 2), size = TURF[kind].size;
+  // The professional render reads the patches of the ground from its corner points, where the view reads them from a picture.
+  const trace = new Float32Array(n * 3), sand = kind === 'sand', A = shades(sand ? 3 : 0, 16), B = shades(sand ? 3 : 0, 64), cell = (t: Float32Array, k: number, x: number, y: number) => t[(((Math.floor(y * k) % k) + k) % k) * k + (((Math.floor(x * k) % k) + k) % k)];
+  for (let i = 0; i < n; i++) {
+    const u = at[i * 2], v = at[i * 2 + 1], x = (u * cu - v * su) * 1000, y = (u * su + v * cu) * 1000;
     pos[i * 3] = x; pos[i * 3 + 1] = y;
     uv[i * 2] = x / size; uv[i * 2 + 1] = y / size;
+    const s = sand ? cell(A, 16, u / 13, v / 13) : cell(A, 16, u / 11, v / 11) * (0.2 + 0.8 * cell(B, 64, (u * 0.8 - v * 0.6) / 83, (u * 0.6 + v * 0.8) / 83));
+    for (let k = 0; k < 3; k++) trace[i * 3 + k] = colour[i * 3 + k] * s;
   }
   const ix: number[] = [];
   for (let j = 0; j < NA; j++) ix.push(0, 1 + j, 1 + ((j + 1) % NA));
@@ -204,15 +247,23 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(colour, 3));
   g.setIndex(ix);
-  const mean = SHEETS[kind].mean, m = new SurfaceMaterial(surfaceOf({ spec: { pattern: 'plain', color: '#808080', color2: '#808080' } } as unknown as Resolved, turf(kind)), { vertexColors: true, color: new THREE.Color(1 / mean[0], 1 / mean[1], 1 / mean[2]), metalness: 0 });
+  g.userData.traceColor = new THREE.BufferAttribute(trace, 3);
+  const mean = SHEETS[kind].mean, s = surfaceOf({ spec: { pattern: 'plain', color: '#808080', color2: '#808080' } } as unknown as Resolved, turf(kind))!;
+  const m = new SurfaceMaterial(s, { vertexColors: true, color: new THREE.Color(1 / mean[0], 1 / mean[1], 1 / mean[2]), metalness: 0 });
   m.specularIntensity = 0;
   // Far behind what stands on it: lines between the two do not flicker when they are seen from far away.
   m.polygonOffset = true; m.polygonOffsetFactor = 0; m.polygonOffsetUnits = 4;
+  const turn = { value: new THREE.Vector2(cu, su) }, share = sand ? 'vec4(0.0, 0.0, 0.0, 1.0)' : 'vec4(1.0, 0.0, 0.0, 0.0)';
   m.more = {
-    key: 'land', patch: (sh) => {
-      sh.uniforms.landSky = sky.landSky;
-      // Open ground is lit by the whole sky, exactly as the far land is.
-      sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 landSky;\nvoid main() {').replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n\tiblIrradiance = landSky; irradiance = vec3( 0.0 ); radiance = vec3( 0.0 );');
+    key: `land-${kind}`, patch: (sh) => {
+      Object.assign(sh.uniforms, { landSky: sky.landSky, landGrain: { value: grains() }, landTurn: turn });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vLandAt;\nuniform vec2 landTurn;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;');
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `uniform vec3 landSky;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n\tdiffuseColor.rgb *= landHue( landF, ${share} );`)
+        .replace('#include <clearcoat_normal_fragment_begin>', '\tnormal = normalize( normal - ( viewMatrix * vec4( landTurn * landF.y + vec2( - landTurn.y, landTurn.x ) * landF.z, 0.0, 0.0 ) ).xyz * 0.7 );\n#include <clearcoat_normal_fragment_begin>')
+        // Open ground is lit by the whole sky, exactly as the far land is.
+        .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n\tiblIrradiance = landSky; irradiance = vec3( 0.0 ); radiance = vec3( 0.0 );');
     },
   };
   const mesh = new THREE.Mesh(g, withHoles(m));
@@ -220,5 +271,5 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   mesh.receiveShadow = true;
   mesh.userData.ground = true;
   mesh.name = 'near-ground';
-  return mesh;
+  return { mesh, kind, map: s.map };
 }

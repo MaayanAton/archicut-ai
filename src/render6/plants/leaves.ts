@@ -20,11 +20,10 @@ export const LEAF_TOP = 4;
 const page = typeof document !== 'undefined' && typeof Worker !== 'undefined';
 type Mip = { data: Uint8Array<ArrayBuffer>; width: number; height: number };
 
-function texture(srgb: boolean, pack: boolean): THREE.Texture {
+function texture(srgb: boolean): THREE.Texture {
   // Until the sheet is here, leaves cannot be seen.
   const clear = [4, 2, 1].map((n) => ({ data: new Uint8Array(n * n * (srgb ? 4 : 2)), width: n, height: n }));
   const t = new THREE.DataTexture(clear[0].data, 4, 4, srgb ? THREE.RGBAFormat : THREE.RGFormat);
-  void pack;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.mipmaps = clear as unknown as THREE.DataTexture['mipmaps'];
@@ -71,7 +70,11 @@ function show(t: THREE.Texture, mips: Mip[], format: THREE.AnyPixelFormat) {
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 const SWAY = (wind: boolean) => (wind ? `
   {
+#ifdef USE_INSTANCING
+    vec4 w0 = modelMatrix * instanceMatrix * vec4( position, 1.0 );
+#else
     vec4 w0 = modelMatrix * vec4( position, 1.0 );
+#endif
     float ph = dot( w0.xy, vec2( 0.00031, 0.00047 ) );
     transformed.x += sway * ( 0.7 * sin( uWindT * 1.3 + ph ) + 0.3 * sin( uWindT * 2.9 + ph * 2.3 ) );
     transformed.y += sway * 0.5 * sin( uWindT * 1.1 + ph * 1.7 );
@@ -87,7 +90,7 @@ const leafMats: (THREE.MeshStandardMaterial | undefined)[] = [];
 export function leafMaterial(wind: boolean): THREE.MeshStandardMaterial {
   const hit = leafMats[wind ? 1 : 0];
   if (hit) return hit;
-  LEAF.map ??= texture(true, true); LEAF.slope ??= texture(false, true);
+  LEAF.map ??= texture(true); LEAF.slope ??= texture(false);
   void leavesHere();
   const m = new THREE.MeshStandardMaterial({ map: LEAF.map, normalMap: LEAF.slope, color: new THREE.Color(LEAF_TOP, LEAF_TOP, LEAF_TOP), roughness: 0.58, metalness: 0, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide });
   m.alphaToCoverage = true;
@@ -99,14 +102,22 @@ export function leafMaterial(wind: boolean): THREE.MeshStandardMaterial {
     sh.fragmentShader = sh.fragmentShader
       .replace('void main() {', `uniform float uGain;
 // Light that comes through a leaf from behind, warmer and greener than the light it throws back.
-void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+float crownShade;
+void RE_Direct_Leaf( const in IncidentLight sunLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  IncidentLight directLight = sunLight;
+  directLight.color *= max( crownShade, 0.3 + 0.35 * smoothstep( - 0.2, 0.7, dot( geometryNormal, sunLight.direction ) ) );
   RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
   float back = saturate( 0.18 - 0.82 * dot( geometryNormal, directLight.direction ) ), glow = pow( saturate( dot( - directLight.direction, geometryViewDir ) ), 4.0 );
   reflectedLight.directDiffuse += directLight.color * ( 0.42 * back + 0.5 * glow ) * RECIPROCAL_PI * material.diffuseContribution * vec3( 1.25, 1.15, 0.55 );
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Leaf
-void main() {`)
+void main() {
+  // Beyond the picture of the sun's shadows a crown still shades itself: from the side of the sun a little, behind it more.
+  crownShade = 1.0;
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  { vec3 q = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; if ( min( q.x, q.y ) < 0.0 || max( q.x, q.y ) > 1.0 ) crownShade = 0.0; }
+#endif`)
       // Seen from the side of the crown's round light, leaves do not turn into mirrors.
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularF90 = 0.2;')
       // Both sides of a leaf take the light of the place in the crown where it grows.

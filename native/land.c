@@ -153,8 +153,8 @@ static f4 height(f4 u, f4 v) {
       h = amp * rise * (0.5f + 0.5f * fbm(u / sc, v / sc, 3, 1)) * (0.55f + 0.75f * noise(u / 3400.0f, v / 3400.0f + 4.0f, 7)) + amp * 0.13f * rise * fbm(u / 260.0f, v / 260.0f, 4, 5) + 0.7f * out * fbm(u / 42.0f, v / 42.0f, 3, 8);
       h += smooth(4000, 11000, r) * amp * 1.6f * (0.35f + 0.65f * ridged(u / 6500.0f, v / 6500.0f, 4, 30));
       if (id == LAKE) {
-        f4 d = len((u - (P + 270.0f)) / 262.0f, v / 560.0f) + 0.10f * fbm(u / 170.0f, v / 170.0f, 4, 40) * smooth(20, 200, ab(v) + mx(u - P - 60.0f, S(0)));
-        h = mix(level - 0.4f - 9.0f * sat(1.0f - d), mx(h, level + 0.4f + 11.0f * mn(mx(d - 1.0f, S(0)), S(0.6f))), smooth(0.93f, 1.07f, d));
+        f4 d = len((u - (P + 298.0f)) / 262.0f, v / 560.0f) + 0.10f * fbm(u / 170.0f, v / 170.0f, 4, 40) * smooth(20, 200, ab(v) + mx(u - P - 60.0f, S(0)));
+        h = mix(level - 0.4f - 9.0f * sat(1.0f - d), mx(h, level + 0.4f + 11.0f * mn(mx(d - 1.0f, S(0)), S(0.13f))), smooth(0.93f, 1.07f, d));
       }
       return h;
     }
@@ -249,9 +249,9 @@ static f4 parcel(f4 u, f4 v, f4 *edge, f4 *along) {
 static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
   f4 r = len(u, v), a = fbm(u / 210.0f, v / 210.0f, 3, 120), b = fbm(u / 37.0f, v / 37.0f, 3, 124), c = fbm(u / 7.0f, v / 7.0f, 2, 128);
   f4 t = sat(0.42f + 0.42f * a + 0.3f * b + 0.14f * c), wood = S(0), rw = r * (1.0f + 0.5f * a + 0.12f * b); // rw: distance with a wavy edge
-  Gnd g = {COL(0.078f, 0.112f, 0.036f), S(0), S(0), S(0)};
-  const C3 lush = COL(0.068f, 0.108f, 0.031f), dry = COL(0.185f, 0.158f, 0.074f), straw = COL(0.30f, 0.235f, 0.115f), soil = COL(0.17f, 0.12f, 0.078f), stone = COL(0.33f, 0.30f, 0.255f), dark = COL(0.155f, 0.145f, 0.135f);
-  const C3 leaves = COL(0.036f, 0.056f, 0.019f), needles = COL(0.024f, 0.038f, 0.017f), scrub = COL(0.052f, 0.063f, 0.029f), sand = COL(0.44f, 0.365f, 0.262f), wet = COL(0.19f, 0.155f, 0.112f);
+  Gnd g = {COL(0.088f, 0.128f, 0.041f), S(0), S(0), S(0)};
+  const C3 lush = COL(0.080f, 0.129f, 0.037f), dry = COL(0.20f, 0.175f, 0.082f), straw = COL(0.30f, 0.235f, 0.115f), soil = COL(0.17f, 0.12f, 0.078f), stone = COL(0.33f, 0.30f, 0.255f), dark = COL(0.155f, 0.145f, 0.135f);
+  const C3 leaves = COL(0.060f, 0.092f, 0.026f), needles = COL(0.042f, 0.066f, 0.025f), scrub = COL(0.070f, 0.083f, 0.038f), sand = COL(0.44f, 0.365f, 0.262f), wet = COL(0.19f, 0.155f, 0.112f);
   f4 crag = slope + 0.22f * fbm(u / 24.0f, v / 24.0f, 3, 132);
   switch (id) {
     case NONE: g.c = COL(0.575f, 0.624f, 0.508f); return g;
@@ -300,7 +300,7 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
         wood = smooth(0.60f, 0.68f, groves(u, v, 560) + 0.08f * b) * smooth(300, 700, d + 160.0f * a);
         lay(&g, blend(leaves, scrub, S(0.5f)), wood, 2);
       }
-      if (id == BEACH) lay(&g, sand, smooth(72, 50, d + 11.0f * b), 3);
+      if (id == BEACH) lay(&g, sand, mx(smooth(72, 50, d + 11.0f * b), smooth(R0 + 70.0f, R0 + 22.0f, rw)), 3); // the project stands on sand
       else { lay(&g, blend(stone, sand, S(0.35f)), smooth(26, 13, d + 7.0f * b), 1); lay(&g, sand, smooth(0.45f, 0.62f, noise(u / 23.0f, v / 23.0f, 152)) * smooth(15, 8, d) * (1.0f - smooth(0.5f, 0.9f, slope)), 3); }
       // Wet and dark where the waves reach, pale sand and weed under the water.
       f4 up = h - level;
@@ -334,14 +334,14 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
       break;
     }
     case GARDEN: case PARK:
-      g.c = blend(COL(0.062f, 0.112f, 0.028f), dry, t * 0.32f);
+      g.c = blend(COL(0.074f, 0.133f, 0.034f), dry, t * 0.32f);
       wood = smooth(0.56f, 0.64f, groves(u, v, 380) + 0.08f * b) * smooth(450, 900, rw);
       lay(&g, leaves, wood, 2);
       break;
     case URBAN: case NEIGHBORHOOD: {
       float G = id == URBAN ? 120.0f : 70.0f;
       f4 x = u - fl(u / G) * G, y = v - fl(v / G) * G;
-      g.c = blend(COL(0.066f, 0.108f, 0.031f), dry, sat(t * 0.6f));
+      g.c = blend(COL(0.078f, 0.128f, 0.037f), dry, sat(t * 0.6f));
       if (id == URBAN) lay(&g, COL(0.27f, 0.26f, 0.24f), smooth(260, 420, r) * 0.65f, 3);
       f4 in = smooth(R0 + 10.0f, R0 + 22.0f, r);
       lay(&g, COL(0.30f, 0.29f, 0.27f), in * smooth(0.25f, -0.05f, mn(x, y) - 10.8f), 3);
@@ -381,6 +381,8 @@ void EXPORT(spread)(float *out) {
   else { ta = 0.46f; tb = 0.88f; rb = 5500.0f; }
   out[0] = ta; out[1] = tb; out[2] = ra; out[3] = rb;
 }
+// The far land begins under the flat ground, so that no gap opens between the two.
+#define UNDER 0.94f
 INL float radius(float t, float r0) {
   if (t <= ta) return r0 * exp_(ln_(ra / r0) * t / ta);
   // Between the two marks the rows stand between even steps of distance and even steps of its logarithm.
@@ -392,7 +394,7 @@ INL float radius(float t, float r0) {
 void EXPORT(mesh)(int na, int nr, float *out) {
   for (int i = 0; i <= nr; i++) for (int j = 0; j <= na; j += 4) {
     f4 u, v; float s, c;
-    for (int k = 0; k < 4; k++) { int q = j + k > na ? na : j + k; sincos_((float)(q % na) / (float)na, &s, &c); float r = radius((float)i / (float)nr, inner(c) * 0.995f); u[k] = c * r; v[k] = s * r; }
+    for (int k = 0; k < 4; k++) { int q = j + k > na ? na : j + k; sincos_((float)(q % na) / (float)na, &s, &c); float r = radius((float)i / (float)nr, inner(c) * UNDER); u[k] = c * r; v[k] = s * r; }
     f4 h = height(u, v);
     for (int k = 0; k < 4 && j + k <= na; k++) { float *o = out + (i * (na + 1) + j + k) * 3; o[0] = u[k]; o[1] = v[k]; o[2] = h[k]; }
   }
@@ -411,7 +413,7 @@ INL uint8_t byte(float x) { return (uint8_t)(x <= 0.0f ? 0 : x >= 1.0f ? 255 : (
 void EXPORT(heights)(int w, int h, int j0, int j1, float *z, float *at) {
   for (int j = j0; j < j1; j++) for (int i = 0; i < w; i += 4) {
     f4 u, v, r; float s, c;
-    for (int k = 0; k < 4; k++) { sincos_(((float)(i + k) + 0.5f) / (float)w, &s, &c); r[k] = radius(((float)j + 0.5f) / (float)h, inner(c) * 0.995f); u[k] = c * r[k]; v[k] = s * r[k]; }
+    for (int k = 0; k < 4; k++) { sincos_(((float)(i + k) + 0.5f) / (float)w, &s, &c); r[k] = radius(((float)j + 0.5f) / (float)h, inner(c) * UNDER); u[k] = c * r[k]; v[k] = s * r[k]; }
     wasm_v128_store(z + (j - j0) * w + i, (v128_t)height(u, v)); wasm_v128_store(at + (j - j0) * w + i, (v128_t)r);
   }
 }
@@ -507,7 +509,7 @@ void EXPORT(grain)(int k, int n, uint8_t *out, float *tmp) {
       t = (0.22f + 1.05f * h) * (0.72f + 0.5f * a) * (0.7f + 0.5f * h2); h = h * 1.5f + h2 * 0.28f; q = a;
     } else { // sand: ripples of the wind
       period = 8; f4 w = fbm(x * 8.0f, y * 8.0f, 1, 260), z = wave(y * 40.0f + w * 0.9f + wave(x * 2.0f) * 0.4f);
-      h = (z * 0.5f + 0.5f) * (0.4f + 0.6f * rep(x, y, 8, 261)) * 0.45f + rep(x, y, 16, 262) * 0.4f + rep(x, y, 128, 263) * 0.12f; t = 0.8f + 0.25f * rep(x, y, 32, 264) + 0.18f * h; q = rep(x, y, 8, 265);
+      h = (z * 0.5f + 0.5f) * (0.06f + 0.94f * smooth(0.45f, 0.8f, rep(x, y, 4, 261))) * 0.42f + rep(x, y, 16, 262) * 0.45f + rep(x, y, 32, 266) * 0.2f + rep(x, y, 128, 263) * 0.1f; t = 0.8f + 0.25f * rep(x, y, 32, 264) + 0.18f * h; q = rep(x, y, 8, 265);
     }
     for (int m = 0; m < 4; m++) { tmp[(j * n + i + m) * 2] = h[m]; tmp[(j * n + i + m) * 2 + 1] = t[m]; mean += t[m]; out[(j * n + i + m) * 4 + 3] = byte(q[m]); }
   }
