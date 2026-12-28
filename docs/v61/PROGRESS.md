@@ -75,6 +75,20 @@ Nothing here is merged or published without the owner's explicit approval.
 - [x] The offline file carries the library inside (`libraryInside()` in `vite.config.ts`, blocks `lib:<path>`): about 36 MB.
 - [x] Large renders (over 4.3 Mpx) repeated parts of the picture in the wrong band: fixed in `tracer/job.ts`.
 
+- [x] 3b Realistic materials. 42 seamless sheets (`public/library/surfaces`, 6.1 MB: colour + roughness, and height), most
+      from photographs under open licences (ambientCG and Poly Haven, CC0; ABO, CC BY 4.0), some computed; made by
+      `scripts/library/surfaces/{photo,made,scatter,pack}.py`. A material of the catalogue is a *recipe*
+      (`src/surface/recipes.ts`): which sheet, how it is dyed to the chosen colour, how it is cut (planks, tiles, bricks,
+      slats, stones, whole), joints, bevels, wear, gloss. `compose.ts` lays the pieces out from different places of the sheet
+      (no visible repeat; the repeat of the pattern stays a whole multiple of the old `repeatMM`, so sizes never change).
+      Workers (`worker.ts`, `store.ts`) compose and pack to BC7 (colour, roughness in alpha) and BC5 (slopes) with their
+      smaller levels (`native/surface.c`), a small version first. `SurfaceMaterial` (`material.ts`) draws them.
+- [x] The path tracer reads the same packed pictures (texture kinds 4 and 5, `M_SURF` in `native/tracer.c`), as fine as the
+      camera needs (`seenBy().near`). Stills, sheet pictures and design previews wait for the surfaces (`surfacesOf`).
+- [x] Samples in the material lists and the wall preview are real pieces of the surface (`card.ts`, `cardUrl`).
+- [x] A picture that arrives is not a movement (`Live.renew`): the resting view takes arrivals in, at most a quarter of the time.
+- [x] Quality levels choose the size of the pictures (`QUALITY.surfaces`); 'performance' keeps the simple look of 5.0.
+
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
 It is not part of the build.
