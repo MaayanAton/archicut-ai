@@ -10,7 +10,7 @@ import type { SiteData, SiteElement } from './types';
 import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
 import { linAt, primTop } from './prims';
-import { insetPolygon, triangulate } from './poly';
+import { insetPolygon, pointInPoly, segmentInsideIntervals, triangulate } from './poly';
 import { elementOutline } from './outline';
 import { groundGrid } from './drape';
 import { orderOf } from './order';
@@ -24,7 +24,9 @@ import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMate
 import { waterMaterial } from '../render6/water';
 import type { GroundHole } from '../render6/groundHoles';
 import type { Detail as HouseDetail } from '../town/mesh';
-import { houseGroup } from '../town/three';
+import { SurfaceMaterial } from '../surface/material';
+import { carGroup, houseGroup } from '../town/three';
+import { markMesh, streetMeshes } from '../town/streetMesh';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -117,7 +119,16 @@ function boxUV(geo: THREE.BufferGeometry, f: FinishLike): THREE.BufferGeometry {
 const offsetMats = new WeakMap<THREE.Material, THREE.Material>();
 function offsetMaterial(base: THREE.Material): THREE.Material {
   let hit = offsetMats.get(base);
-  if (!hit) { hit = base.clone(); hit.polygonOffset = true; hit.polygonOffsetFactor = -2; hit.polygonOffsetUnits = -2; offsetMats.set(base, hit); }
+  if (!hit) { hit = base.clone(); if (hit instanceof SurfaceMaterial) hit.broad(); hit.polygonOffset = true; hit.polygonOffsetFactor = -2; hit.polygonOffsetUnits = -2; offsetMats.set(base, hit); }
+  return hit;
+}
+
+/** The bare ground of the site: soft patches over its texture. */
+const wideMats = new WeakMap<THREE.Material, THREE.Material>();
+function wideGround(base: THREE.Material): THREE.Material {
+  if (!(base instanceof SurfaceMaterial)) return base;
+  let hit = wideMats.get(base);
+  if (!hit) wideMats.set(base, hit = (base.clone() as SurfaceMaterial).broad());
   return hit;
 }
 
@@ -125,7 +136,10 @@ function offsetMaterial(base: THREE.Material): THREE.Material {
 export interface SurfaceLayer { lift: number; cut: Vec2[][] }
 
 /** Height of a surface above the ground by its place in the drawing order: lawns lowest, then paving, then paths. */
-const liftOf = (order: number) => (order <= 1 ? 8 : order <= 2 ? 14 : order <= 3 ? 20 : 25);
+const ROAD_LIFT = 25;
+/** Streets close their own edges: the parts of streets that meet have no sides between them. */
+const LANE = new Set(['street-shared']);
+const liftOf = (order: number) => (order <= 1 ? 8 : order <= 2 ? 14 : order <= 3 ? 20 : ROAD_LIFT);
 
 /** Outline of the hole an element digs in the ground (a pond, a pool, a fountain basin). */
 export function dugOutline(e: SiteElement): Vec2[] | null {
@@ -169,9 +183,10 @@ export function surfaceLayers(model: SiteModel): Map<ElementSolids, SurfaceLayer
   list.sort((a, b) => a.order - b.order); // stable: equal orders keep the elements' own order, as in the plan
   const out = new Map<ElementSolids, SurfaceLayer>();
   list.forEach((a, i) => {
-    const cut: Vec2[][] = [];
-    for (let k = i + 1; k < list.length; k++) if (list[k].s !== a.s && meet(a.box, list[k].box)) cut.push(list[k].poly);
-    for (const h of dug) if (meet(a.box, h.box)) cut.push(h.poly);
+    // One list for all surfaces of an element (a street has many).
+    const cut = out.get(a.s)?.cut ?? [], add = (p: Vec2[]) => { if (!cut.includes(p)) cut.push(p); };
+    for (let k = i + 1; k < list.length; k++) if (list[k].s !== a.s && meet(a.box, list[k].box)) add(list[k].poly);
+    for (const h of dug) if (meet(a.box, h.box)) add(h.poly);
     out.set(a.s, { lift: liftOf(a.order), cut });
   });
   return out;
@@ -186,7 +201,7 @@ function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainMod
   for (const o of g.children.slice()) if (o.userData.surface) { g.remove(o); (o as THREE.Mesh).geometry.dispose(); }
   const grid = groundGrid(t, step);
   for (const sf of s.surfaces) {
-    const geo0 = grid.surface(sf.poly, layer?.lift ?? 25, layer?.cut, 110);
+    const geo0 = grid.surface(sf.poly, (layer?.lift ?? 25) - (sf.drop ?? 0), layer?.cut, s.street && !LANE.has(sf.kind) ? 0 : 110);
     if (!geo0) continue;
     const tex = sf.tex ?? (real ? siteLook('ground', sf.kind, sf.material, sf.color) : null);
     const m = new THREE.Mesh(tex ? boxUV(geo0, tex) : geo0, tex ? offsetMaterial(finishMaterial(tex)) : groundMaterial(sf.color));
@@ -250,7 +265,11 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
   return undefined;
 }
 
-const heightsOf = (s: ElementSolids) => { let z = Infinity; for (const p of s.prims) z = Math.min(z, p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.t === 'sheet' ? Infinity : p.z0); return z; };
+/** Where a plant stands: the lowest point of its trunk and crown (not of an edging around it). */
+function heightsOf(s: ElementSolids): number {
+  const own = s.prims.filter((p) => p.role === 'trunk' || p.role === 'foliage'), low = (p: Prim) => (p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.t === 'sheet' ? Infinity : p.z0);
+  return Math.min(...(own.length ? own : s.prims).map(low));
+}
 /** 6.1: a plant made of real leaves and branches, with the crown, height and trunk of the element; null for anything else. */
 function plantOf(id: string, s: ElementSolids, veg: VegDetail): THREE.Mesh[] | null {
   const e = veg.e, d = veg.detail ?? 1;
@@ -271,7 +290,7 @@ const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 
 
 /** One group per element (merged by material), cached per solids object. */
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
-  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house ? veg.houses ?? 1 : ''}` : '';
+  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house || s.car ? veg.houses ?? 1 : ''}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
@@ -292,7 +311,19 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     for (const m of h.children) m.userData.id = id;
     g.add(h);
   }
-  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.prims).forEach((pr, i) => {
+  if (s.car) {
+    const c = carGroup(s.car.car, veg?.houses ?? 1), { p, rot, z, tilt } = s.car, up = new THREE.Vector3(-tilt.x, -tilt.y, 1).normalize();
+    c.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (rot * Math.PI) / 180).multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), up));
+    // The drawn road lies a little above the ground.
+    c.position.set(p.x, p.y, z + 12);
+    for (const m of c.children) m.userData.id = id;
+    g.add(c);
+  }
+  // The streets too: kerbs, ramps and painted lines follow the drawn ground.
+  if (s.street) for (const m of streetMeshes(s.street, groundGrid(t, step), ROAD_LIFT, offsetMaterial(finishMaterial(s.street.paving)))) { m.userData.id = id; g.add(m); }
+  const paint = s.marks ? markMesh(s.marks, groundGrid(t, step), ROAD_LIFT + 4) : null;
+  if (paint) { paint.userData.id = id; g.add(paint); }
+  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car ? [] : s.prims).forEach((pr, i) => {
     if (pr.role === 'void') return;
     if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
     if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
@@ -366,6 +397,9 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
   return out;
 }
 
+/** 6.1: the carriageways that lie below the ground: the ground is cut out along them. */
+export const siteCuts = (model: SiteModel): Vec2[][] => model.terrain.dug.map((g) => g.poly);
+
 /** 6.1: bare earth between the surfaces of a plan. */
 const SOIL = richFinish('soil', '#b49a74');
 /** Terrain as a solid site model: draped top inside the lots (or the site extent) and soil sides. */
@@ -376,8 +410,8 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
   const outlines = lots.length ? lots : [[v2(dom.minX, dom.minY), v2(dom.maxX, dom.minY), v2(dom.maxX, dom.maxY), v2(dom.minX, dom.maxY)]];
   const size = Math.max(dom.maxX - dom.minX, dom.maxY - dom.minY);
   const step = Math.max(size / 110, 250);
-  // Holes where the ground is dug out: ponds, pools and fountains.
-  const holes = model.items.map((it) => dugOutline(it.e)).filter((h): h is Vec2[] => !!h && h.length >= 3);
+  // Holes where the ground is dug out: ponds, pools and fountains, and the streets between their kerbs.
+  const holes = [...model.items.map((it) => dugOutline(it.e)).filter((h): h is Vec2[] => !!h && h.length >= 3), ...siteCuts(model)];
   const grid = groundGrid(t, step);
   const group = new THREE.Group();
   let zMin = Infinity;
@@ -387,7 +421,7 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
     const pos = top.getAttribute('position');
     for (let i = 0; i < pos.count; i++) zMin = Math.min(zMin, pos.getZ(i));
     // Colour the ground by a soft tone only; surfaces carry their own colours.
-    const mesh = real ? new THREE.Mesh(boxUV(top, SOIL), finishMaterial(SOIL)) : new THREE.Mesh(top, new THREE.MeshStandardMaterial({ color: '#cbb994', roughness: 1 }));
+    const mesh = real ? new THREE.Mesh(boxUV(top, SOIL), wideGround(finishMaterial(SOIL))) : new THREE.Mesh(top, new THREE.MeshStandardMaterial({ color: '#cbb994', roughness: 1 }));
     mesh.receiveShadow = true;
     mesh.userData.terrain = true;
     group.add(mesh);
@@ -397,9 +431,15 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
   for (const ol of outlines) {
     const pos: number[] = [];
     for (let i = 0; i < ol.length; i++) {
-      const pts = grid.breaks(ol[i], ol[(i + 1) % ol.length]);
+      const a = ol[i], b = ol[(i + 1) % ol.length], pts = grid.breaks(a, b);
+      // Where a street runs out of the site the side is as low as the street.
+      for (const g of t.dug) for (const [t0, t1] of segmentInsideIntervals(a, b, g.poly)) for (const u of [t0, t1]) pts.push(v2(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u));
+      const at = (p: Vec2) => Math.hypot(p.x - a.x, p.y - a.y);
+      pts.sort((p, q) => at(p) - at(q));
       for (let k = 0; k + 1 < pts.length; k++) {
-        const p = pts[k], q = pts[k + 1], zp = grid.z(p), zq = grid.z(q);
+        const p = pts[k], q = pts[k + 1];
+        if (at(q) - at(p) < 0.01) continue;
+        const mid = v2((p.x + q.x) / 2, (p.y + q.y) / 2), low = t.dug.find((g) => pointInPoly(mid, g.poly))?.drop ?? 0, zp = grid.z(p) - low, zq = grid.z(q) - low;
         pos.push(p.x, p.y, bottom, q.x, q.y, bottom, q.x, q.y, zq, p.x, p.y, bottom, q.x, q.y, zq, p.x, p.y, zp);
       }
     }

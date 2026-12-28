@@ -6,7 +6,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import type { SiteData, SiteElement } from '../../site/types';
-import { LIBRARY, lib } from '../../site/library';
+import { LIBRARY, lib, prm } from '../../site/library';
+import { carBody } from '../../town/cars';
 import { pointSize } from '../../site/outline';
 import { fmtArea } from '../../site/units';
 import { DEFAULT_NEIGHBOURHOOD, URBAN_DISCLAIMER, fillParking, furnishStreet, neighbourhood, zoningTable, type NeighbourhoodOpts } from '../../site/urban';
@@ -34,7 +35,10 @@ function addAll(setData: SetData, els: SiteElement[], what: string) {
   toast(`נוספו ${els.length} ${what}. אפשר לבטל ב־Ctrl+Z או לערוך כל אחד בנפרד.`);
 }
 
-// ------------------------------------------------------------------ street: trees and lamps
+// ------------------------------------------------------------------ street: trees, lamps and parked cars
+
+/** How many of the parking places have a car. */
+const CAR_SHARE = 0.7;
 
 function StreetFurnish({ d, road, setData }: { d: SiteData; road: SiteElement; setData: SetData }) {
   const [open, setOpen] = useState(false);
@@ -42,16 +46,19 @@ function StreetFurnish({ d, road, setData }: { d: SiteData; road: SiteElement; s
   const [treeSpacing, setTreeSpacing] = useState(8000);
   const [lampSpacing, setLampSpacing] = useState(25000);
   const [sides, setSides] = useState<'both' | 'left' | 'right'>('both');
+  const [cars, setCars] = useState(true);
   const trees = useMemo(() => LIBRARY.filter((l) => l.category === 'plants' && l.sub === 'עצים' && l.geom === 'point'), []);
-  const els = useMemo(() => (open ? furnishStreet(d, road, { tree, treeSpacing, lampSpacing, sides }, () => 'p') : []), [open, d, road, tree, treeSpacing, lampSpacing, sides]);
+  const opts = useMemo(() => ({ tree, treeSpacing, lampSpacing, sides, cars: cars ? CAR_SHARE : 0 }), [tree, treeSpacing, lampSpacing, sides, cars]);
+  const els = useMemo(() => (open ? furnishStreet(d, road, opts, () => 'p') : []), [open, d, road, opts]);
   usePreview(open, els);
-  const nT = els.filter((e) => e.kind !== 'lamp').length, nL = els.length - nT;
+  const nL = els.filter((e) => e.kind === 'lamp').length, nC = els.filter((e) => carBody(e.kind)).length, nT = els.length - nL - nC, parks = prm(road, 'park') > 0, walk = prmSidewalk(road) >= 800;
   return (
     <div className="scatter6" data-testid="street-furnish">
-      <button type="button" className="btn sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>🌳 עצים ותאורה לאורך הרחוב (6.0)</button>
+      <button type="button" className="btn sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>🌳 עצים, תאורה ומכוניות לאורך הרחוב</button>
       {open && (
         <div className="scatter-body">
-          {prmSidewalk(road) < 800 ? <span className="small">כדי לשתול עצים צריך מדרכה ברוחב 0.8 מ׳ לפחות.</span> : (
+          {!walk && <span className="small">כדי לשתול עצים צריך מדרכה ברוחב 0.8 מ׳ לפחות.</span>}
+          {walk && (
             <>
               <label className="field"><span>עץ רחוב</span>
                 <select className="input" aria-label="עץ רחוב" value={tree} onChange={(e) => setTree(e.target.value)}>
@@ -62,9 +69,14 @@ function StreetFurnish({ d, road, setData }: { d: SiteData; road: SiteElement; s
                 <MField label="מרווח בין עצים (0 = בלי)" value={treeSpacing} min={0} max={50000} onChange={setTreeSpacing} />
                 <MField label="מרווח בין עמודי תאורה (0 = בלי)" value={lampSpacing} min={0} max={100000} onChange={setLampSpacing} />
               </div>
+            </>
+          )}
+          {parks ? <Check checked={cars} onChange={setCars}>מכוניות חונות במפרצי החניה</Check> : <span className="small muted">כדי להוסיף מכוניות חונות, בחרי למעלה חניה לאורך הרחוב.</span>}
+          {(walk || parks) && (
+            <>
               <Seg value={sides} options={[{ v: 'both', label: 'שני הצדדים' }, { v: 'left', label: 'צד אחד' }, { v: 'right', label: 'הצד השני' }]} onChange={setSides} ariaLabel="צדי הרחוב" />
-              <span className="small" data-testid="street-count">יתווספו <b className="num">{nT}</b> עצים ו־<b className="num">{nL}</b> עמודי תאורה (מסומנים בתוכנית).</span>
-              <button type="button" className="btn sm primary" disabled={!els.length} onClick={() => addAll(setData, furnishStreet(d, road, { tree, treeSpacing, lampSpacing, sides }, uid), 'עצים ועמודי תאורה')}>הוספה לאורך הרחוב</button>
+              <span className="small" data-testid="street-count">יתווספו <b className="num">{nT}</b> עצים, <b className="num">{nL}</b> עמודי תאורה ו־<b className="num">{nC}</b> מכוניות (מסומנים בתוכנית).</span>
+              <button type="button" className="btn sm primary" disabled={!els.length} onClick={() => addAll(setData, furnishStreet(d, road, opts, uid), 'פריטים לאורך הרחוב')}>הוספה לאורך הרחוב</button>
             </>
           )}
         </div>
@@ -84,8 +96,9 @@ function ParkingFill({ area, setData }: { area: SiteElement; setData: SetData })
   const [stallD, setD] = useState(5000);
   const [aisle, setA] = useState(6000);
   const [margin, setM] = useState(500);
-  const o = { stallW, stallD, aisle, margin };
-  const els = useMemo(() => (open ? fillParking(area, o, () => 'p') : []), [open, area, stallW, stallD, aisle, margin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cars, setCars] = useState(false);
+  const o = { stallW, stallD, aisle, margin, cars: cars ? CAR_SHARE : 0 };
+  const els = useMemo(() => (open ? fillParking(area, o, () => 'p') : []), [open, area, stallW, stallD, aisle, margin, cars]); // eslint-disable-line react-hooks/exhaustive-deps
   usePreview(open, els);
   return (
     <div className="scatter6" data-testid="parking-fill">
@@ -98,8 +111,9 @@ function ParkingFill({ area, setData }: { area: SiteElement; setData: SetData })
             <MField label="רוחב מעבר נסיעה" value={aisle} min={3000} max={10000} onChange={setA} />
             <MField label="מרחק מהשוליים" value={margin} min={0} max={5000} onChange={setM} />
           </div>
-          <span className="small" data-testid="parking-count">ייכנסו <b className="num">{els.length}</b> מקומות חניה בניצב, בשורות לאורך הצלע הארוכה.</span>
-          <button type="button" className="btn sm primary" disabled={!els.length} onClick={() => addAll(setData, fillParking(area, o, uid), 'מקומות חניה')}>הוספת מקומות החניה</button>
+          <span className="small" data-testid="parking-count">ייכנסו <b className="num">{els.filter((e) => e.kind === 'parking-space').length}</b> מקומות חניה בניצב, בשורות לאורך הצלע הארוכה.</span>
+          <Check checked={cars} onChange={setCars}>מכוניות חונות בחלק מהמקומות</Check>
+          <button type="button" className="btn sm primary" disabled={!els.length} onClick={() => addAll(setData, fillParking(area, o, uid), cars ? 'מקומות חניה ומכוניות' : 'מקומות חניה')}>הוספת מקומות החניה</button>
           <span className="small muted">המידות ניתנות לשינוי. אין כאן בדיקה של תקן חניה, רדיוסי סיבוב או נגישות.</span>
         </div>
       )}

@@ -76,12 +76,12 @@ export class GroundGrid {
     this.y0 = this.level ? (t.domain.minY + t.domain.maxY) / 2 - this.step * 0.2 : t.domain.minY;
   }
 
-  /** Height of the ground at a grid point. */
+  /** Height of the ground at a grid point (without the streets sunk into it: those are cut out along their edges). */
   private h(i: number, j: number): number {
     if (this.level) return this.t.base;
     const k = keyOf(i, j);
     let z = this.zs.get(k);
-    if (z === undefined) { z = this.t.z(v2(this.x0 + i * this.step, this.y0 + j * this.step)); this.zs.set(k, z); }
+    if (z === undefined) { z = this.t.land(v2(this.x0 + i * this.step, this.y0 + j * this.step)).z; this.zs.set(k, z); }
     return z;
   }
 

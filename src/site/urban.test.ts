@@ -6,9 +6,12 @@ import { emptySite, migrateSite } from './migrate';
 import { makeElement, isKnownKind } from './library';
 import { buildSiteModel, computeSection } from './section';
 import { buildTerrain } from './terrain';
-import { elementSolids, linAt, primTop } from './prims';
+import { elementSolids, primTop } from './prims';
 import { elementOutline, pointSize } from './outline';
 import { pointInPoly, polyArea, rectAround } from './poly';
+import * as THREE from 'three';
+import { sidewalkAt, streetsOf } from './streets';
+import { elementGroup, surfaceLayers } from './three';
 import { DEFAULT_NEIGHBOURHOOD, fillParking, furnishStreet, neighbourhood, zoningTable } from './urban';
 import { URBAN_LIBRARY, ZONING_USES } from './urbanLib';
 import type { SiteData, SiteElement } from './types';
@@ -31,22 +34,29 @@ describe('6.0 urban library', () => {
     expect(ZONING_USES.length).toBe(6);
   });
 
-  it('a street: footprint = carriageway + two sidewalks, sidewalks raised by the curb, dashed lane line', () => {
+  it('a street: footprint = carriageway + two sidewalks, the carriageway below them by the kerb, dashed lane line', () => {
     const road = makeElement('road', { type: 'line', pts: [v2(0, 0), v2(60000, 0)], curved: false }, id());
     const ol = elementOutline(road);
     expect(polyArea(ol)).toBeCloseTo(60000 * (7000 + 2 * 2500), -3);
-    const s = elementSolids(road, T);
-    expect(s.surfaces.length).toBe(1);
-    expect(polyArea(s.surfaces[0].poly)).toBeCloseTo(60000 * 7000, -3);
-    const walks = s.prims.filter((p) => p.t === 'prism' && p.material === 'paving' && p.color !== '#f4f4f0');
+    const d = site([road]), m = buildSiteModel(d), s = m.items[0].s;
+    const asphalt = s.surfaces.filter((x) => x.kind === 'road'), walks = s.surfaces.filter((x) => x.kind === 'sidewalk');
+    expect(asphalt.length).toBe(1);
+    expect(polyArea(asphalt[0].poly)).toBeCloseTo(60000 * 7000, -3);
+    expect(asphalt[0].drop).toBe(150);
     expect(walks.length).toBe(2);
-    for (const w of walks) if (w.t === 'prism') expect(linAt(w.z1, v2(100, 0)) - T.z(v2(100, 0))).toBeCloseTo(150, 5);
-    const dashes = s.prims.filter((p) => p.color === '#f4f4f0');
-    expect(dashes.length).toBe(Math.ceil(60000 / 9000));
-    // In a section across the street the sidewalks show as raised solids.
-    const d = site([road]);
-    const sec = computeSection(buildSiteModel(d), { id: 's', label: 'A', mode: 'section', a: v2(30000, -10000), b: v2(30000, 10000), side: 1, depth: 500, showDims: true, showLevels: true });
-    expect(sec).toBeTruthy();
+    expect(walks.reduce((n, w) => n + polyArea(w.poly), 0)).toBeCloseTo(2 * 60000 * (2500 - 150), -3); // behind the kerb stones
+    // Dashes of 3 m every 9 m.
+    expect(s.marks!.length).toBe(7);
+    // Whatever stands on the carriageway stands 15 cm lower than on the sidewalk.
+    expect(m.terrain.z(v2(30000, 1000)) - m.terrain.z(v2(30000, 5000))).toBeCloseTo(-150, 6);
+    // A section across the street: the ground steps down between two kerb stones.
+    const sec = computeSection(m, { id: 's', label: 'A', mode: 'section', a: v2(30000, -10000), b: v2(30000, 10000), side: 1, depth: 500, showDims: true, showLevels: true })!;
+    const at = (x: number) => sec.ground.filter((g) => Math.abs(g.s - x) < 60).map((g) => g.z);
+    expect(Math.max(...at(3000))).toBeCloseTo(0, 6);
+    expect(Math.max(...at(10000))).toBeCloseTo(-150, 6);
+    expect(sec.levels.some((l) => l.ground && Math.abs(l.z + 150) < 1e-6)).toBe(true);
+    expect(sec.cut.filter((c) => c.color === '#bab6ac').length).toBe(2);
+    expect(sec.surfaces.find((x) => x.kind === 'road')!.top.every((q) => Math.abs(q.z + 150) < 1e-6)).toBe(true);
   });
 
   it('a building mass is exactly floors × floor height tall', () => {
@@ -97,6 +107,40 @@ describe('6.0 generators', () => {
     expect(trees.length).toBeGreaterThan(12);
     expect(lamps.length).toBeGreaterThan(4);
     for (const e of els) if (e.geom.type === 'point') { const y = Math.abs(e.geom.p.y); expect(y).toBeGreaterThan(3500); expect(y).toBeLessThan(6000); }
+  });
+
+  it('6.1: trees and lamps keep off rounded corners, crossings, lowered kerbs and lanes', () => {
+    const line = (kind: string, pts: [number, number][]) => makeElement(kind, { type: 'line', pts: pts.map(([x, y]) => v2(x * 1000, y * 1000)), curved: false }, id()), pt = (kind: string, x: number, y: number) => makeElement(kind, { type: 'point', p: v2(x * 1000, y * 1000), rot: 0 }, id());
+    const a = line('road', [[-60, 0], [60, 0]]), els = [a, line('road', [[0, 5], [0, 60]]), line('street-shared', [[30, 3], [30, 30]]), pt('crosswalk', -30, 0), pt('curb-ramp', 45, 5)], net = streetsOf(els)!;
+    const out = els.filter((e) => e.kind === 'road').flatMap((r) => furnishStreet(site(els), r, { tree: 'tree-round', treeSpacing: 3000, lampSpacing: 5000, sides: 'both' }, id));
+    expect(out.length).toBeGreaterThan(60);
+    const ramps = [...[...net.streets.values()].flatMap((s) => s.ramps), ...[...net.lanes.values()].flatMap((l) => l.ramps)].map((r) => r.outline), paved = [...net.lanes.values()].flatMap((l) => l.paving), roads = [...net.streets.values()].flatMap((s) => s.carriage);
+    expect(ramps.length).toBeGreaterThan(3);
+    for (const e of out) if (e.geom.type === 'point') {
+      const p = e.geom.p;
+      expect(sidewalkAt(net, p), JSON.stringify(p)).not.toBeNull();
+      for (const q of [...ramps, ...paved, ...roads]) expect(pointInPoly(p, q), JSON.stringify(p)).toBe(false);
+    }
+  });
+
+  it('6.1: a street tree stands in a pit of soil that is cut out of the paving; a tree in a garden does not', () => {
+    const road = makeElement('road', { type: 'line', pts: [v2(-40000, 0), v2(40000, 0)], curved: false }, 'r'), at = (n: string, x: number, y: number) => makeElement('tree-round', { type: 'point', p: v2(x, y), rot: 0 }, n);
+    const m = buildSiteModel(site([road, at('a', 0, 4750), at('b', 9000, -4750), at('c', 0, 12000)])), of = (n: string) => m.items.find((i) => i.e.id === n)!, layers = surfaceLayers(m);
+    for (const n of ['a', 'b']) {
+      const pit = of(n).s.surfaces;
+      expect(pit.map((q) => q.kind)).toEqual(['pit']); expect(Math.sqrt(polyArea(pit[0].poly))).toBeCloseTo(1200, 0);
+      // Both sidewalks belong to one street: each pit is cut out, whichever sidewalk it is in.
+      expect(layers.get(of('r').s)!.cut).toContain(pit[0].poly);
+      expect(of(n).s.prims.filter((q) => q.material === 'concrete')).toHaveLength(4);
+    }
+    expect(of('c').s.surfaces).toHaveLength(0);
+    const g = elementGroup('r', of('r').s, m.terrain, 1000, { kind: 'road', wind: false }, layers.get(of('r').s));
+    let paved = 0;
+    for (const o of g.children as THREE.Mesh[]) if (o.userData.surface) {
+      const q = o.geometry.getAttribute('position');
+      for (let i = 0; i < q.count; i += 3) { const [A, B, C] = [0, 1, 2].map((k) => v2(q.getX(i + k), q.getY(i + k))), t = polyArea([A, B, C]), c = v2((A.x + B.x + C.x) / 3, (A.y + B.y + C.y) / 3); if (t > 1 && Math.abs(c.y) > 3500) { paved += t; expect(Math.max(Math.abs(c.x), Math.abs(c.y - 4750)) < 590 || Math.max(Math.abs(c.x - 9000), Math.abs(c.y + 4750)) < 590, JSON.stringify(c)).toBe(false); } }
+    }
+    expect(paved).toBeCloseTo(2 * 80000 * 2350 - 2 * 1200 * 1200, -5);
   });
 
   it('a neighbourhood: streets do not overlap, plots and buildings inside the area, buildings inside their plots', () => {

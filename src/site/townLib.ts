@@ -2,6 +2,7 @@
 // sizes are common starting values and none of them is a plan of a real building.
 
 import type { LibItem, ParamDef } from './library';
+import { type CarBody, CARS, carKind } from '../town/cars';
 import { HOUSE_SIZES, type HouseStyle } from '../town/form';
 import { houseKind, ROOFED, usualColors } from '../town/house';
 
@@ -20,6 +21,18 @@ const house = (style: HouseStyle, label: string, desc: string, kw: string): LibI
   };
 };
 
+const car = (body: CarBody, label: string, color: string, desc: string, kw: string): LibItem => {
+  const c = CARS[body];
+  return {
+    kind: carKind(body), label, category: 'urban', sub: 'כלי רכב', geom: 'point', layer: 'furniture', material: 'metal', footprint: 'rect', solid: true, color, params: { w: c.W, d: c.L, h: c.H },
+    fields: [
+      { key: 'd', label: 'אורך', unit: 'm', min: Math.round(c.L * 0.85), max: Math.round(c.L * 1.15) }, { key: 'w', label: 'רוחב', unit: 'm', min: Math.round(c.W * 0.85), max: Math.round(c.W * 1.15) },
+      { key: 'h', label: 'גובה', unit: 'm', min: Math.round(c.H * 0.85), max: Math.round(c.H * 1.15) },
+    ],
+    desc, kw: `${kw} מכונית רכב אוטו חניה`, note: 'רכב להמחשה בלבד, ואינו דגם של יצרן. המידות אופייניות לסוג הרכב.',
+  };
+};
+
 export const TOWN_LIBRARY: LibItem[] = [
   house('modern', 'בית מודרני', 'בית פרטי מודרני: קופסאות לבנות זו על זו, חלונות גדולים, אבן ועץ וגג שטוח.', 'וילה מודרנית קוביות פרטי'),
   house('tiled', 'בית עם גג רעפים', 'בית פרטי עם גג רעפים, מרפסת כניסה, תריסי עץ וארובה.', 'וילה רעפים פרטי קוטג׳'),
@@ -28,4 +41,10 @@ export const TOWN_LIBRARY: LibItem[] = [
   house('farm', 'בית כפרי', 'בית נמוך וארוך עם גג רעפים ומרפסת עץ לכל אורכו.', 'כפרי מושב חווה צימר'),
   house('flats', 'בניין דירות', 'בניין מגורים עם מרפסות, קומת כניסה מחופה אבן ודודי שמש על הגג. אפשר להוסיף חנויות בקומת הקרקע.', 'דירות קומות משותף שיכון'),
   house('tower', 'מגדל מגורים', 'מגדל עם מרפסות זכוכית בפינות.', 'מגדל גורד שחקים קומות'),
+  car('hatch', 'מכונית משפחתית', '#f0f0ec', 'רכב משפחתי עם חמש דלתות.', 'האצ׳בק'),
+  car('mini', 'מכונית קטנה', '#9c1c1f', 'רכב עירוני קטן.', 'מיני סופר מיני עירונית'),
+  car('sedan', 'מכונית סדאן', '#24416e', 'רכב ארוך עם תא מטען נפרד.', 'סדאן מנהלים'),
+  car('suv', 'רכב פנאי', '#c6c9cb', 'רכב גבוה ורחב.', 'ג׳יפ SUV קרוסאובר'),
+  car('van', 'רכב מסחרי', '#d2c9b6', 'רכב גבוה עם תא אחד גדול.', 'ואן מסחרית הסעות'),
+  car('pickup', 'טנדר', '#3b3f44', 'רכב עבודה עם ארגז אחורי מכוסה.', 'טנדר משאית קטנה'),
 ];

@@ -11,6 +11,7 @@ import { type Box, emptyBox, addPt, boxValid } from '../drawing/viewport';
 import type { HeightSource, Mound, SiteData, SiteElement } from './types';
 import { pointInPoly, segCross } from './poly';
 import { elementOutline } from './outline';
+import { type StreetNet, isStreet, streetsOf } from './streets';
 
 export type ZSource = HeightSource | 'interpolated' | 'base' | 'terrace' | 'design';
 
@@ -35,6 +36,10 @@ export interface TerrainModel {
   pads: Pad[];
   z(p: Vec2): number;
   sample(p: Vec2): { z: number; src: ZSource };
+  /** 6.1: the ground as if no street were sunk into it, the streets themselves, and where they lie below the ground. */
+  land(p: Vec2): { z: number; src: ZSource };
+  streets: StreetNet | null;
+  dug: { id: string; poly: Vec2[]; drop: number; box: Box }[];
   /** Triangle edges, for exact breakpoints in section profiles. */
   edges: [Vec2, Vec2][];
 }
@@ -118,6 +123,9 @@ export function buildTerrain(d: SiteData): TerrainModel {
     .filter((e) => e.kind === 'terrace' && e.geom.type === 'area' && e.geom.pts.length >= 3 && d.layers.find((l) => l.id === e.layer)?.visible !== false)
     .map((e) => ({ id: e.id, pts: elementOutline(e), z: e.params.level ?? t.base }));
   const mounds = t.mounds.filter((m) => m.r > 0);
+  const hidden = new Set(d.layers.filter((l) => !l.visible).map((l) => l.id));
+  const streets = streetsOf(d.elements.filter((e) => isStreet(e.kind) && !hidden.has(e.layer)));
+  const dug = streets ? [...streets.streets.values()].flatMap((r) => (r.drop > 0 ? r.carriage.map((poly) => ({ id: r.id, poly, drop: r.drop, box: poly.reduce((b, q) => addPt(b, q), emptyBox()) })) : [])) : [];
 
   // Bucket grid over the triangles for fast lookup.
   const G = 24;
@@ -162,12 +170,18 @@ export function buildTerrain(d: SiteData): TerrainModel {
     return { z: t.base, src: 'base' };
   };
 
-  const sample = (p: Vec2): { z: number; src: ZSource } => {
+  const land = (p: Vec2): { z: number; src: ZSource } => {
     for (let i = pads.length - 1; i >= 0; i--) if (pointInPoly(p, pads[i].pts)) return { z: pads[i].z, src: 'terrace' };
     const s = tinSample(p);
     let dz = 0;
     for (const m of mounds) dz += moundAt(m, p);
     return dz !== 0 ? { z: s.z + dz, src: 'design' } : s;
+  };
+  // The carriageway of a street lies below the ground around it by the height of the kerb.
+  const sample = !dug.length ? land : (p: Vec2) => {
+    const s = land(p);
+    for (const g of dug) if (p.x >= g.box.minX && p.x <= g.box.maxX && p.y >= g.box.minY && p.y <= g.box.maxY && pointInPoly(p, g.poly)) return { z: s.z - g.drop, src: s.src };
+    return s;
   };
 
   const edges: [Vec2, Vec2][] = [];
@@ -177,7 +191,7 @@ export function buildTerrain(d: SiteData): TerrainModel {
     if (!seen.has(k)) { seen.add(k); edges.push([uniq[u].p, uniq[w].p]); }
   }
 
-  return { base: t.base, domain, verts: uniq, tris, mounds, pads, z: (p) => sample(p).z, sample, edges };
+  return { base: t.base, domain, verts: uniq, tris, mounds, pads, z: (p) => sample(p).z, sample, land, streets, dug, edges };
 }
 
 /** Slope between two points on the terrain: rise / horizontal run (0.05 = 5%). */
@@ -203,7 +217,7 @@ export function contours(m: TerrainModel, step: number, maxCells = 180): Contour
   const z: number[] = new Array((nx + 1) * (ny + 1));
   let zmin = Infinity, zmax = -Infinity;
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
-    const v = m.z(v2(b.minX + i * dx, b.minY + j * dy));
+    const v = m.land(v2(b.minX + i * dx, b.minY + j * dy)).z;
     z[j * (nx + 1) + i] = v;
     zmin = Math.min(zmin, v); zmax = Math.max(zmax, v);
   }
@@ -267,8 +281,8 @@ function joinSegments(segs: [Vec2, Vec2][]): Vec2[][] {
 export function terrainBreaks(m: TerrainModel, a: Vec2, b: Vec2): { t: number; step: boolean }[] {
   const out: { t: number; step: boolean }[] = [];
   for (const [p, q] of m.edges) { const t = segCross(a, b, p, q); if (t !== null) out.push({ t, step: false }); }
-  for (const pad of m.pads) for (let i = 0; i < pad.pts.length; i++) {
-    const t = segCross(a, b, pad.pts[i], pad.pts[(i + 1) % pad.pts.length]);
+  for (const pts of [...m.pads.map((x) => x.pts), ...m.dug.map((x) => x.poly)]) for (let i = 0; i < pts.length; i++) {
+    const t = segCross(a, b, pts[i], pts[(i + 1) % pts.length]);
     if (t !== null) out.push({ t, step: true });
   }
   return out;
@@ -285,7 +299,7 @@ export function terrainRange(m: TerrainModel): { lo: number; hi: number } {
   for (let i = 0; i <= 30; i++) for (let j = 0; j <= 30; j++) cand.push({ x: b.minX + ((b.maxX - b.minX) * i) / 30, y: b.minY + ((b.maxY - b.minY) * j) / 30 });
   let lo = Infinity, hi = -Infinity;
   const inside = (p: Vec2) => p.x >= b.minX - 1e-6 && p.x <= b.maxX + 1e-6 && p.y >= b.minY - 1e-6 && p.y <= b.maxY + 1e-6;
-  for (const p of cand) if (inside(p)) { const z = m.z(p); if (z < lo) lo = z; if (z > hi) hi = z; }
+  for (const p of cand) if (inside(p)) { const z = m.land(p).z; if (z < lo) lo = z; if (z > hi) hi = z; }
   for (const pad of m.pads) { lo = Math.min(lo, pad.z); hi = Math.max(hi, pad.z); }
   return { lo, hi };
 }

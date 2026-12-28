@@ -17,7 +17,7 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, presetDir, siteBounds, siteHoles, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, presetDir, siteBounds, siteCuts, siteHoles, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -400,6 +400,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const holes = siteHoles(model);
     holesRef.current = holes;
     setGroundHoles(holes);
+    // Where a sunk street goes on beyond the site, the ground of the landscape opens for it.
+    s.eng.setGroundCuts(siteCuts(model));
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
     s.eng.setLamps(viz.lampsOut ? siteLamps(model) : []);

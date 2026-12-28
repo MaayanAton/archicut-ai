@@ -8,7 +8,7 @@ import { Dimension } from '../../drawing/dimension';
 import { addPt, emptyBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import type { SiteData, SiteElement, SiteSection } from '../types';
 import { lib, prm } from '../library';
-import { centroid, insetPolygon, localToWorld, offsetPath, polyArea, ribbon, rotatePt, sub, norm, perpL, mul, add } from '../poly';
+import { centroid, insetPolygon, localToWorld, offsetPath, polyArea, rotatePt, sub, norm, perpL, mul, add } from '../poly';
 import { USE_OF, isZoning } from '../urbanLib';
 import { elementOutline, elementPath, pointSize } from '../outline';
 import { orderOf } from '../order';
@@ -19,9 +19,12 @@ import type { Prim } from '../prims';
 import { isRich } from '../../materials/finish';
 import { floorPattern } from '../../building/render/plan';
 import type { FloorFinish } from '../../building/types';
+import { type Car, carPlan } from '../../town/cars';
 import { houseForm } from '../../town/form';
 import type { House } from '../../town/house';
 import { housePlan } from '../../town/parts';
+import { islandCover, sidewalkPaving } from '../streetLib';
+import { KERB, type Ramp, type Street } from '../streets';
 
 export const SELECT_COLOR = '#e8590c';
 
@@ -89,6 +92,45 @@ export function houseSymbol(h: House, p: Vec2, rot: number, ctx: ViewCtx): React
     <g transform={placeTransform(p, rot, ctx)}>
       {shapes.map((s, i) => (small && !s.fill && i < shapes.length - 1 ? null
         : <path key={i} d={s.d} fill={s.fill ? tone(s.fill, ctx.bw) : 'none'} stroke={s.line && !(small && s.fill) ? (ctx.bw ? tone(s.line, true) : s.line) : 'none'} strokeWidth={(s.w * ctx.pu) / ctx.k} strokeLinejoin="round" />))}
+    </g>
+  );
+}
+
+/** 6.1: a parked car from above. */
+export function carSymbol(car: Car, p: Vec2, rot: number, ctx: ViewCtx): ReactNode {
+  const s = carPlan(car), path = (l: Vec2[]) => `M${l.map((q) => `${q.x.toFixed(1)} ${q.y.toFixed(1)}`).join('L')}Z`, w = (mm: number) => (mm * ctx.pu) / ctx.k, line = darker(car.color, ctx.bw);
+  return (
+    <g transform={placeTransform(p, rot, ctx)}>
+      <path d={path(s.outline)} fill={tone(car.color, ctx.bw, 0.15)} stroke={ctx.bw ? '#222' : '#3a3d40'} strokeWidth={w(0.2)} strokeLinejoin="round" />
+      <path d={s.glass.map(path).join('')} fill={ctx.bw ? '#9a9a9a' : '#7f8f98'} stroke={line} strokeWidth={w(0.08)} strokeLinejoin="round" />
+      {s.lines.length > 0 && <path d={s.lines.map(path).join('')} fill="none" stroke={ctx.bw ? '#222' : '#3a3d40'} strokeWidth={w(0.1)} />}
+    </g>
+  );
+}
+
+/** 6.1: lowered kerbs: the outline of each ramp and the direction it rises in. */
+function rampLines(ramps: Ramp[], ctx: ViewCtx): ReactNode {
+  return ramps.map((r, i) => <path key={`r${i}`} d={r.faces.map((f) => pathD(f.p, ctx, true)).join('')} fill="none" stroke={ctx.bw ? '#666' : '#9a917f'} strokeWidth={0.1 * ctx.pu} />);
+}
+
+/** 6.1: a street of the network: sidewalks, carriageway, kerb stones, lines and lowered kerbs. */
+function streetSymbol(st: Street, e: SiteElement, ctx: ViewCtx): ReactNode {
+  const { bw } = ctx, lw = (mm: number) => mm * ctx.pu, paving = sidewalkPaving(prm(e, 'paving'));
+  // The areas of streets that meet touch each other: a hair of their own colour closes the seam.
+  const area = (list: Vec2[][], color: string, key: string) => <path key={key} d={list.map((q) => pathD(q, ctx, true)).join('')} fill={color} stroke={color} strokeWidth={lw(0.15)} />;
+  const kerb = KERB * ctx.k > 0.3 * ctx.pu;
+  return (
+    <g>
+      {area(st.walks, tone(paving.color, bw, 0.45), 'w')}
+      {st.walks.map((q, i) => isRich(paving) && floorPattern(paving as FloorFinish, q, ctx, `sw${e.id}${i}`))}
+      {area(st.carriage, bw ? '#c4c4c4' : tone(e.color, false, 0.35), 'c')}
+      {st.island && <path d={pathD(st.island, ctx, true)} fill={tone(islandCover(prm(e, 'cover')).color, bw, 0.35)} />}
+      {st.ramps.length > 0 && area(st.ramps.map((r) => r.outline), tone(paving.color, bw, 0.7), 'r')}
+      {rampLines(st.ramps, ctx)}
+      <path d={st.marks.map((q) => pathD(q, ctx, true)).join('')} fill="#fff" />
+      {kerb && <path d={st.kerbs.map((k) => pathD(offsetPath(k.pts, -KERB), ctx, false)).join('')} fill="none" stroke={bw ? '#777' : '#8d8576'} strokeWidth={lw(0.1)} />}
+      <path d={st.outer.map((o) => pathD(o.pts, ctx, o.closed)).join('')} fill="none" stroke={bw ? '#444' : '#8d8576'} strokeWidth={lw(0.25)} />
+      <path d={st.kerbs.map((k) => pathD(k.pts, ctx, k.closed)).join('')} fill="none" stroke={bw ? '#222' : '#333'} strokeWidth={lw(0.35)} />
     </g>
   );
 }
@@ -207,22 +249,16 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       );
       labels.push(<Txt key={`ml${key}`} p={centroid(pts)} ctx={ctx} size={2.4} color="#111" bold bg>{`${e.name ? `${e.name} · ` : ''}${floors} קומות`}</Txt>);
       if (opts.areaLabels !== false) labels.push(<Txt key={`ma${key}`} p={v2(centroid(pts).x, centroid(pts).y - 4 * ctx.pu / ctx.k)} ctx={ctx} size={2} color="#333" bg>{`${fmtArea(polyArea(pts) * floors)} בנוי`}</Txt>);
-    } else if (g.type === 'line' && e.kind === 'road') {
-      // 6.0: street: sidewalks, carriageway, curb lines and lane lines.
-      const path = elementPath(e);
-      const w = prm(e, 'width'), sw = prm(e, 'sidewalk'), lanes = Math.max(1, Math.round(prm(e, 'lanes')));
-      const carriage = ribbon(path, w);
-      node = (
-        <g>
-          <path d={pathD(elementOutline(e), ctx, true)} fill={tone('#ddd3c2', bw, 0.2)} stroke={bw ? '#444' : '#8d8576'} strokeWidth={lw(0.25)} />
-          <path d={pathD(carriage, ctx, true)} fill={bw ? '#bdbdbd' : tone(e.color, false, 0.35)} stroke={bw ? '#222' : '#333'} strokeWidth={lw(sw > 0 ? 0.35 : 0.2)} />
-          {Array.from({ length: lanes - 1 }, (_, k) => {
-            const off = -w / 2 + (w * (k + 1)) / lanes;
-            const solid = lanes >= 4 && k + 1 === lanes / 2;
-            return <path key={k} d={pathD(offsetPath(path, off), ctx, false)} fill="none" stroke={bw ? '#fff' : '#fafafa'} strokeWidth={lw(0.3)} strokeDasharray={solid ? undefined : `${3000 * ctx.k} ${6000 * ctx.k}`} />;
-          })}
-        </g>
-      );
+    } else if (model.terrain.streets?.streets.has(e.id)) {
+      node = streetSymbol(model.terrain.streets.streets.get(e.id)!, e, ctx);
+    } else if (model.terrain.streets?.lanes.has(e.id)) {
+      // 6.1: a paved lane ends at the kerb of the street it meets.
+      const lane = model.terrain.streets.lanes.get(e.id)!;
+      node = <g>{lane.paving.map((q, i) => <path key={i} d={pathD(q, ctx, true)} fill={fill} stroke={stroke} strokeWidth={lw(0.2)} />)}{lane.ramps.map((r, i) => <path key={`f${i}`} d={pathD(r.outline, ctx, true)} fill={tone(e.color, bw, 0.6)} />)}{rampLines(lane.ramps, ctx)}</g>;
+    } else if (solidsById.get(e.id)?.marks && g.type === 'point') {
+      node = <g>{solidsById.get(e.id)!.marks!.map((q, i) => <path key={i} d={pathD(q.poly, ctx, true)} fill={tone(e.color, bw, 0.35)} stroke={stroke} strokeWidth={lw(0.12)} />)}</g>;
+    } else if (e.kind === 'curb-ramp') {
+      node = <path d={pathD(elementOutline(e), ctx, true)} fill="none" stroke={stroke} strokeWidth={lw(0.13)} strokeDasharray={`${lw(0.8)} ${lw(0.5)}`} />;
     } else if (g.type === 'area' && (L.surface || e.kind === 'pond' || e.kind === 'pool' || e.kind === 'pool-kids' || e.kind === 'deck' || e.kind === 'bed' || e.kind === 'terrace')) {
       const pts = elementOutline(e);
       const water = e.kind === 'pond' || e.kind === 'pool' || e.kind === 'pool-kids';
@@ -257,8 +293,11 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       } else node = <path d={pathD(outline, ctx, true)} fill={e.kind === 'wall' ? (bw ? '#555' : darker(e.color, false)) : tone(e.color, bw, 0.3)} stroke={e.kind === 'wall' ? '#111' : stroke} strokeWidth={lw(e.kind === 'wall' ? 0.35 : 0.2)} />;
     } else if (g.type === 'point' && solidsById.get(e.id)?.house) {
       node = houseSymbol(solidsById.get(e.id)!.house!.house, g.p, g.rot, ctx);
+    } else if (g.type === 'point' && solidsById.get(e.id)?.car) {
+      node = carSymbol(solidsById.get(e.id)!.car!.car, g.p, g.rot, ctx);
     } else if (g.type === 'point' && L.symbol === 'tree') {
-      node = treeSymbol(e, ctx, bw);
+      const pit = solidsById.get(e.id)?.surfaces.find((q) => q.kind === 'pit');
+      node = <g>{pit && <path d={pathD(pit.poly, ctx, true)} fill={tone(pit.color, bw, 0.4)} stroke={bw ? '#555' : '#7d776b'} strokeWidth={lw(0.15)} />}{treeSymbol(e, ctx, bw)}</g>;
     } else if (g.type === 'point' && L.symbol === 'shrub') {
       const c = ctx.T(g.p);
       const r = (prm(e, 'dia') / 2) * ctx.k;

@@ -19,6 +19,8 @@ import { QUALITY, type QualityMode, type QualitySpec } from './quality';
 import { DEFAULT_SUN, sunAzAlt, sunVector } from './sun';
 import { MOON, Sky, SkyDome, type SkyUniforms } from './sky';
 import { cloudsReady, type CloudKind } from './clouds';
+import type { Vec2 } from '../geometry/vec';
+import { cutSheet } from './land/cut';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
 import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
@@ -593,6 +595,7 @@ export class VizEngine {
     const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y]].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
     this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: (R * 1.45 + 8000) / 1000, renderer: this.renderer, sunBox: this.sun.shadow.matrix }, this.sky);
     this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.placeSun(); this.onChange?.(); };
+    this.cutLand();
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;
@@ -603,6 +606,25 @@ export class VizEngine {
     this.meadow?.touch();
     this.envDirty = true;
     this.placeSun();
+  }
+
+  private cuts: Vec2[][] = [];
+  /** 6.1: outlines (mm) where the ground of the landscape is cut out, because something is sunk into it. */
+  setGroundCuts(polys: Vec2[][]) {
+    if (polys.length === this.cuts.length && polys.every((p, i) => p === this.cuts[i])) return;
+    this.cuts = polys;
+    if (!this.landscape) return;
+    this.cutLand();
+    this.meadow?.touch();
+  }
+  private cutLand() {
+    this.landscape!.near.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.userData.ground) return;
+      const whole = (m.userData.whole ??= m.geometry) as THREE.BufferGeometry, p = m.position;
+      if (m.geometry !== whole) m.geometry.dispose();
+      m.geometry = this.cuts.length ? cutSheet(whole, this.cuts.map((c) => c.map((q) => ({ x: q.x - p.x, y: q.y - p.y })))) : whole;
+    });
   }
 
   /** Haze colour: the sky's colour near the horizon. */

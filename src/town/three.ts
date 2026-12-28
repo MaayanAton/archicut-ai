@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { resolveFinish, richFinish } from '../materials/finish';
 import type { RoofKind } from '../materials/roofTile';
+import { type Car, carMesh } from './cars';
 import { houseForm } from './form';
 import type { House } from './house';
 import { type Detail, houseMesh, type HouseMesh, type Sheet, type Stuff } from './mesh';
@@ -42,6 +43,16 @@ export function houseTriangles(h: House, detail: Detail): HouseMesh {
     kept.set(key, m);
   }
   return m;
+}
+
+const cars = new Map<string, HouseMesh>();
+/** A parked car in its own frame: its front looks to -y, the road is at 0. */
+export function carGroup(c: Car, detail: Detail): THREE.Group {
+  const key = `${detail}|${JSON.stringify(c)}`, g = new THREE.Group();
+  let m = cars.get(key);
+  if (!m) { m = carMesh(c, detail); if (cars.size > 60) cars.clear(); cars.set(key, m); }
+  g.add(...townMeshes(m, 'marseille'));
+  return g;
 }
 
 /** A house in its own frame: its front looks to -y. */

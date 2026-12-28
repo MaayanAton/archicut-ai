@@ -15,6 +15,15 @@ const TILT = (map: string, uv: string, frame: string) => `
   vec2 slope = ( texture2D( ${map}, ${uv} ).xy * 255.0 - 128.0 ) / 127.0 * uGain * normalScale;
   normal = normalize( normal + ${frame}[0] * ( slope.x * inversesqrt( max( 1e-12, dot( ${frame}[0], ${frame}[0] ) ) ) ) + ${frame}[1] * ( slope.y * inversesqrt( max( 1e-12, dot( ${frame}[1], ${frame}[1] ) ) ) ) );`;
 
+/** Soft patches of lighter and darker ground, from one to twenty metres wide. */
+const BROAD = `
+varying vec2 vBroad;
+float broadCell( vec2 i ) { return fract( sin( dot( mod( i, 289.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ); }
+float broadAt( vec2 p ) {
+  vec2 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( broadCell( i ), broadCell( i + vec2( 1.0, 0.0 ) ), f.x ), mix( broadCell( i + vec2( 0.0, 1.0 ) ), broadCell( i + 1.0 ), f.x ), f.y ) - 0.5;
+}`;
+
 export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
   surface: Surface | null;
   /** The folds and seams of a model (packed relief picture of its own), under the relief of the surface. */
@@ -33,6 +42,9 @@ export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
     this.defines = { ...this.defines, FOLDS: '', ...(this.surface?.slope ? { FOLDS_RELIEF: '' } : {}) };
     return this;
   }
+
+  /** For wide ground: patches that belong to the place and not to the picture, so its repeat is not seen from afar. */
+  broad(): this { this.defines = { ...this.defines, BROAD: '' }; return this; }
 
   override copy(from: SurfaceMaterial): this {
     super.copy(from);
@@ -55,11 +67,17 @@ export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
 #ifdef FOLDS_RELIEF
 uniform sampler2D uSlope;
 #endif
+#ifdef BROAD
+${BROAD}
+#endif
 void main() {`)
       .replace('#include <map_fragment>', `
 #ifdef USE_MAP
   vec4 surfaceTexel = texture2D( map, vMapUv );
   diffuseColor.rgb *= surfaceTexel.rgb;
+#endif
+#ifdef BROAD
+  diffuseColor.rgb *= 1.0 + 0.1 * broadAt( vBroad * 0.83 ) + 0.13 * broadAt( vBroad * 0.19 ) + 0.13 * broadAt( vBroad * 0.043 );
 #endif`)
       .replace('#include <roughnessmap_fragment>', `
 float roughnessFactor = roughness;
@@ -81,6 +99,7 @@ float roughnessFactor = roughness;
 #elif defined( USE_NORMALMAP_TANGENTSPACE )
   ${TILT('normalMap', 'vNormalMapUv', 'tbn')}
 #endif`);
+    if (this.defines && 'BROAD' in this.defines) sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec2 vBroad;\nvoid main() {').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBroad = ( modelMatrix * vec4( transformed, 1.0 ) ).xy * 0.001;');
     this.more?.patch(sh);
   }
 }

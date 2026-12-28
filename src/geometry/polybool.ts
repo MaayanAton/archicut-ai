@@ -51,6 +51,35 @@ export function union(polys: Vec2[][]): Region[] {
   try { return toRegions(api.union([ring(p[0])], ...p.slice(1).map((q) => [ring(q)])) as Ring[][]); } catch { return p.map((outer) => ({ outer, holes: [] })); }
 }
 
+const rings = (r: Region): Ring[] => [ring(r.outer), ...r.holes.map(ring)];
+
+/** Several regions joined into one drawing of the plane (6.1: the streets of a neighbourhood). */
+export function unionOf(list: Region[]): Region[] {
+  if (list.length < 2) return list;
+  try { return toRegions(api.union(rings(list[0]), ...list.slice(1).map(rings)) as Ring[][]); } catch { return list; }
+}
+
+/** The regions a without everything covered by the regions b. */
+export function subtractOf(a: Region[], b: Region[]): Region[] {
+  if (!a.length || !b.length) return a;
+  try { return toRegions(api.difference(a.map(rings), ...b.map(rings)) as Ring[][]); } catch { return a; }
+}
+
+/** A region as polygons without holes: it is cut through its holes. */
+export function withoutHoles(r: Region): Vec2[][] {
+  if (!r.holes.length) return [r.outer];
+  const h = r.holes[0], x = h.reduce((n, q) => n + q.x, 0) / h.length;
+  let lo = Infinity, hi = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const q of r.outer) { lo = Math.min(lo, q.x); hi = Math.max(hi, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  const half = (a: number, b: number): Region[] => {
+    const box = ring([v2(a, y0 - 1000), v2(b, y0 - 1000), v2(b, y1 + 1000), v2(a, y1 + 1000)]);
+    try { return toRegions(api.intersection(rings(r), [box]) as Ring[][]); } catch { return []; }
+  };
+  const parts = [...half(lo - 1000, x), ...half(x, hi + 1000)];
+  // A cut that did not take the hole apart must not go on for ever.
+  return parts.length && parts.reduce((n, q) => n + q.holes.length, 0) < r.holes.length ? parts.flatMap(withoutHoles) : [r.outer];
+}
+
 /** Do the bounding boxes of two polygons overlap? */
 export function boxesMeet(a: Vec2[], b: Vec2[]): boolean {
   const f = (p: Vec2[]) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of p) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } return [x0, y0, x1, y1]; };

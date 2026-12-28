@@ -7,6 +7,8 @@ import type { SiteData, SiteElement } from './types';
 import { lib, makeElement, prm } from './library';
 import { elementOutline, elementPath } from './outline';
 import { closestOnSegment, offsetPath, pointInPoly, polyArea, ribbon } from './poly';
+import { freeToStand, streetsOf } from './streets';
+import { CAR_COLORS, type CarBody, CARS, carKind } from '../town/cars';
 import { ZONING_USES, USE_OF, isZoning } from './urbanLib';
 
 export const URBAN_DISCLAIMER = 'תכנון רעיוני להמחשה בלבד. אינו תוכנית מאושרת, אינו בדיקת התאמה לתקנות, לתב״ע או לתקן חניה, ואינו אישור הנדסי.';
@@ -52,9 +54,38 @@ export function zoningTable(d: SiteData): { rows: ZoningRow[]; total: number; ba
   return { rows: [...rows.values()].filter((r) => r.count > 0 || r.gfa > 0), total, base, massGfa, massUnits, outside };
 }
 
-// ------------------------------------------------------------------ trees and lamps along a street
+// ------------------------------------------------------------------ parked cars
 
-export interface StreetFurnishOpts { tree: string; treeSpacing: number; lampSpacing: number; sides: 'both' | 'left' | 'right'; seedOffset?: number }
+/** Random numbers that come out the same for the same seed, so a preview shows exactly what will be added. */
+export function dice(seed: number): () => number {
+  let a = (Math.round(seed) ^ 0x5f3759df) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/** A place for a car: its middle, the angle of the car in it (front to -y at 0), and the size of the place. */
+export interface ParkPlace { p: Vec2; rot: number; w: number; d: number }
+/** How often a kind of car is seen. */
+const BODIES: [CarBody, number][] = [['hatch', 0.3], ['suv', 0.24], ['sedan', 0.18], ['mini', 0.14], ['van', 0.08], ['pickup', 0.06]];
+
+/** Cars in a share of the places (0 to 1), of kinds that fit in them and never parked quite straight. */
+export function parkCars(places: ParkPlace[], share: number, seed: number, newId: () => string): SiteElement[] {
+  const rnd = dice(seed), out: SiteElement[] = [];
+  for (const q of places) {
+    const [take, kind, color, dx, dy, turn] = [rnd(), rnd(), rnd(), rnd() - 0.5, rnd() - 0.5, rnd() - 0.5];
+    if (take >= share) continue;
+    const fit = BODIES.filter(([b]) => CARS[b].L <= q.d - 100 && CARS[b].W <= q.w - 100), sum = fit.reduce((a, [, w]) => a + w, 0);
+    if (!fit.length) continue;
+    let k = kind * sum, body = fit[0][0];
+    for (const [b, w] of fit) { body = b; if ((k -= w) <= 0) break; }
+    const room = Math.max(0, q.d - CARS[body].L), a = (q.rot * Math.PI) / 180, x = dx * 120, y = dy * Math.min(500, room * 0.7);
+    out.push(makeElement(carKind(body), { type: 'point', p: v2(q.p.x + Math.cos(a) * x - Math.sin(a) * y, q.p.y + Math.sin(a) * x + Math.cos(a) * y), rot: q.rot + turn * 1.6 }, newId(), { color: CAR_COLORS[Math.floor(color * CAR_COLORS.length)] }));
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ trees, lamps and cars along a street
+
+export interface StreetFurnishOpts { tree: string; treeSpacing: number; lampSpacing: number; sides: 'both' | 'left' | 'right'; /** 6.1: which share of the parking bays along the street has a car (0 to 1). */ cars?: number }
 
 /** Points every `spacing` along a path, starting half a spacing in, skipping its ends by `end`. */
 function along(path: Vec2[], spacing: number, end: number, start = spacing / 2): Vec2[] {
@@ -74,11 +105,14 @@ function along(path: Vec2[], spacing: number, end: number, start = spacing / 2):
 export function furnishStreet(d: SiteData, road: SiteElement, o: StreetFurnishOpts, newId: () => string): SiteElement[] {
   if (road.kind !== 'road' || road.geom.type !== 'line') return [];
   const path = elementPath(road);
-  const w = prm(road, 'width'), sw = prm(road, 'sidewalk');
-  if (sw < 800) return [];
+  const w = prm(road, 'width'), sw = prm(road, 'sidewalk'), cars = (o.cars ?? 0) > 0 ? parkedAlong(d, road, o, newId) : [];
+  if (sw < 800) return cars;
   const others = d.elements.filter((e) => e.id !== road.id && (e.kind === 'road' || e.kind === 'street-shared') && e.geom.type === 'line').map((e) => ribbon(elementPath(e), prm(e, 'width') + 2000));
   const taken = d.elements.filter((e) => e.geom.type === 'point').map((e) => (e.geom.type === 'point' ? e.geom.p : v2(0, 0)));
-  const free = (p: Vec2, r: number) => !others.some((q) => pointInPoly(p, q)) && !taken.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < r);
+  // 6.1: on the real sidewalk of the network (corners are rounded), away from lowered kerbs, crossings and lanes.
+  const net = streetsOf(d.elements.some((e) => e.id === road.id) ? d.elements : [...d.elements, road]);
+  const free = (p: Vec2, r: number, kerb: number, clear: number) => !others.some((q) => pointInPoly(p, q)) && !taken.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < r) && (!net || freeToStand(net, p, kerb, clear));
+  const treeKerb = Math.min(700, sw * 0.42), lampKerb = Math.min(350, sw * 0.25);
   const out: SiteElement[] = [];
   const sides = o.sides === 'both' ? [1, -1] : o.sides === 'left' ? [1] : [-1];
   for (const side of sides) {
@@ -86,15 +120,22 @@ export function furnishStreet(d: SiteData, road: SiteElement, o: StreetFurnishOp
     const treeLine = offsetPath(path, side * (w / 2 + sw / 2));
     const lampLine = offsetPath(path, side * (w / 2 + Math.min(500, sw / 3)));
     // Lamps first (lighting keeps its rhythm); a tree that would stand at a lamp is left out.
-    if (o.lampSpacing > 0) for (const p of along(lampLine, o.lampSpacing, 2000, o.lampSpacing / 2 + (side < 0 ? o.lampSpacing / 2 : 0))) if (free(p, 1500)) { out.push(makeElement('lamp', { type: 'point', p, rot: 0 }, newId())); taken.push(p); }
-    if (o.treeSpacing > 0) for (const p of along(treeLine, o.treeSpacing, 3000)) if (free(p, 1500)) { out.push(makeElement(o.tree, { type: 'point', p, rot: 0 }, newId())); taken.push(p); }
+    if (o.lampSpacing > 0) for (const p of along(lampLine, o.lampSpacing, 2000, o.lampSpacing / 2 + (side < 0 ? o.lampSpacing / 2 : 0))) if (free(p, 1500, lampKerb, 300)) { out.push(makeElement('lamp', { type: 'point', p, rot: 0 }, newId())); taken.push(p); }
+    if (o.treeSpacing > 0) for (const p of along(treeLine, o.treeSpacing, 3000)) if (free(p, 1500, treeKerb, 1200)) { out.push(makeElement(o.tree, { type: 'point', p, rot: 0 }, newId())); taken.push(p); }
   }
-  return out;
+  return [...out, ...cars];
+}
+
+/** 6.1: cars in the free parking bays of a street; they look the way the traffic of their side drives. */
+function parkedAlong(d: SiteData, road: SiteElement, o: StreetFurnishOpts, newId: () => string): SiteElement[] {
+  const bays = streetsOf(d.elements)?.streets.get(road.id)?.bays ?? [], taken = d.elements.flatMap((e) => (e.geom.type === 'point' && e.kind.startsWith('car-') ? [e.geom.p] : []));
+  const places = bays.filter((b) => (o.sides === 'both' || b.side === o.sides) && !taken.some((q) => Math.hypot(q.x - b.p.x, q.y - b.p.y) < 3500));
+  return parkCars(places.map((b) => ({ p: b.p, rot: b.rot + (b.side === 'right' ? 90 : -90), w: 2200, d: 5700 })), o.cars ?? 0, Math.round(bays.length * 7919 + prm(road, 'width')), newId);
 }
 
 // ------------------------------------------------------------------ parking spaces in an area
 
-export interface ParkingOpts { stallW: number; stallD: number; aisle: number; margin: number }
+export interface ParkingOpts { stallW: number; stallD: number; aisle: number; margin: number; /** 6.1: which share of the spaces has a car (0 to 1). */ cars?: number }
 
 /** Direction of the longest edge of a polygon (radians). */
 function mainAngle(poly: Vec2[]): number {
@@ -122,7 +163,7 @@ export function fillParking(area: SiteElement, o: ParkingOpts, newId: () => stri
   const xs = loc.map((p) => p.x), ys = loc.map((p) => p.y);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const W = o.stallW, D = o.stallD, A = o.aisle;
-  const out: SiteElement[] = [];
+  const out: SiteElement[] = [], places: ParkPlace[] = [], nose = dice(17);
   const toWorld = (x: number, y: number) => v2(x * u.x + y * nrm.x, x * u.y + y * nrm.y);
   const fits = (cx: number, cy: number) => {
     const corners = [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2]].map(([dx, dy]) => toWorld(cx + dx, cy + dy));
@@ -132,10 +173,16 @@ export function fillParking(area: SiteElement, o: ParkingOpts, newId: () => stri
   // Module: row (D) + aisle (A) + row (D); modules repeat across the area.
   for (let y = y0 + o.margin; y + D <= y1 - o.margin + 1e-6;) {
     const rows = y + 2 * D + A <= y1 - o.margin + 1e-6 ? [y + D / 2, y + D + A + D / 2] : [y + D / 2];
-    for (const cy of rows) for (let x = x0 + o.margin + W / 2; x + W / 2 <= x1 - o.margin + 1e-6; x += W) if (fits(x, cy)) out.push(makeElement('parking-space', { type: 'point', p: toWorld(x, cy), rot }, newId()));
+    rows.forEach((cy, row) => {
+      for (let x = x0 + o.margin + W / 2; x + W / 2 <= x1 - o.margin + 1e-6; x += W) if (fits(x, cy)) {
+        out.push(makeElement('parking-space', { type: 'point', p: toWorld(x, cy), rot }, newId()));
+        // Most drivers go in forwards: away from the aisle.
+        places.push({ p: toWorld(x, cy), rot: rot + ((row === 0) === nose() < 0.75 ? 0 : 180), w: W, d: D });
+      }
+    });
     y += rows.length === 2 ? 2 * D + A + 300 : D + A;
   }
-  return out;
+  return (o.cars ?? 0) > 0 ? [...out, ...parkCars(places, o.cars!, places.length * 131 + 5, newId)] : out;
 }
 
 // ------------------------------------------------------------------ a small neighbourhood

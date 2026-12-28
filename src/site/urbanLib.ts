@@ -39,10 +39,10 @@ function crossing(p: (k: string) => number): SPart[] {
 
 export const URBAN_LIBRARY: LibItem[] = [
   {
-    kind: 'road', label: 'רחוב עם מדרכות', category: 'urban', sub: 'רחובות', geom: 'line', layer: 'hardscape', material: 'concrete', color: '#5b5f64', finish: 'asphalt',
-    params: { width: 7000, sidewalk: 2500, curbH: 150, lanes: 2 },
+    kind: 'road', label: 'רחוב עם מדרכות', category: 'urban', sub: 'רחובות', geom: 'line', layer: 'hardscape', material: 'concrete', color: '#595856', finish: 'asphalt',
+    params: { width: 7000, sidewalk: 2500, curbH: 150, lanes: 2, park: 0, kerb: 0, paving: 0 },
     fields: [m('רוחב המיסעה', 'width', 2500, 40000), m('רוחב מדרכה (בכל צד)', 'sidewalk', 0, 10000), m('גובה אבן השפה', 'curbH', 0, 300), n('מספר נתיבים', 'lanes', 1, 8)],
-    desc: 'רחוב: מיסעת אספלט עם סימון נתיבים, ומדרכות מוגבהות בשני הצדדים. ציירי את ציר הרחוב.', kw: 'רחוב כביש דרך מדרכה מיסעה נתיבים', solid: true,
+    desc: 'רחוב: מיסעת אספלט עם סימון נתיבים, אבני שפה ומדרכות בשני הצדדים. ציירי את ציר הרחוב. רחובות שנפגשים מתחברים לצומת עם פינות מעוגלות.', kw: 'רחוב כביש דרך מדרכה מיסעה נתיבים', solid: true,
   },
   {
     kind: 'street-shared', label: 'סמטה / רחוב משולב', category: 'urban', sub: 'רחובות', geom: 'line', layer: 'hardscape', material: 'paving', finish: 'pavers',
@@ -50,9 +50,20 @@ export const URBAN_LIBRARY: LibItem[] = [
     desc: 'רחוב מרוצף ללא מדרכות, משותף להולכי רגל ולרכב איטי.', kw: 'סמטה רחוב משולב מרוצף הולכי רגל', solid: true, surface: true,
   },
   {
+    kind: 'roundabout', label: 'כיכר תנועה', category: 'urban', sub: 'רחובות', geom: 'point', layer: 'hardscape', material: 'concrete', color: '#595856', finish: 'asphalt', footprint: 'circle',
+    params: { dia: 24000, island: 10000, sidewalk: 2500, curbH: 150, kerb: 0, paving: 0, cover: 0 },
+    fields: [m('קוטר המיסעה', 'dia', 10000, 80000), m('קוטר האי שבמרכז (0 = רחבת סיבוב)', 'island', 0, 60000), m('רוחב מדרכה', 'sidewalk', 0, 10000), m('גובה אבן השפה', 'curbH', 0, 300)],
+    desc: 'כיכר עם אי במרכז. רחובות שהקצה שלהם נוגע בה מתחברים אליה. בלי אי זו רחבת סיבוב בסוף רחוב.', kw: 'כיכר מעגל תנועה סיבוב צומת רחבת סיבוב', solid: true,
+  },
+  {
+    kind: 'curb-ramp', label: 'הנמכת מדרכה', category: 'urban', sub: 'רחובות', geom: 'point', layer: 'hardscape', material: 'paving', color: '#c9c2b2', footprint: 'rect',
+    params: { w: 3500, d: 1500 }, fields: [m('רוחב', 'w', 900, 12000)],
+    desc: 'מקום שבו אבן השפה מונמכת: כניסת רכב לחניה או מעבר לעגלות. מניחים על המדרכה ליד המיסעה. במעבר חצייה ההנמכה נוצרת לבד.', kw: 'הנמכה מדרכה אבן שפה כניסה לחניה רמפה נגישות', solid: true,
+  },
+  {
     kind: 'crosswalk', label: 'מעבר חצייה', category: 'urban', sub: 'רחובות', geom: 'point', layer: 'hardscape', material: 'paving', color: '#f4f4f0', footprint: 'rect',
     params: { w: 6000, d: 3000 }, fields: [m('אורך (לרוחב הכביש)', 'w', 2000), m('רוחב', 'd', 1500)],
-    desc: 'פסי מעבר חצייה. סובבי אותו כך שהפסים יחצו את המיסעה.', kw: 'מעבר חציה זברה', solid: true, parts: crossing,
+    desc: 'פסי מעבר חצייה. על רחוב הוא מסתדר לבד: לרוחב המיסעה, מאבן שפה לאבן שפה, עם הנמכת מדרכה בשני הצדדים.', kw: 'מעבר חציה זברה', solid: true, parts: crossing,
   },
   {
     kind: 'massing', label: 'מסת בינוי (בניין)', category: 'urban', sub: 'בינוי', geom: 'area', layer: 'built', material: 'plaster', color: '#ebe5d9',

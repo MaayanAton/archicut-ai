@@ -26,7 +26,11 @@ export function elementPath(e: SiteElement): Vec2[] {
 /** Size of a point object's footprint (width along local X, depth along local Y). */
 export function pointSize(e: SiteElement): { w: number; d: number; round: boolean } {
   const L = lib(e.kind);
-  if (L.footprint === 'circle') { const dia = prm(e, 'dia'); return { w: dia, d: dia, round: true }; }
+  if (L.footprint === 'circle') {
+    // 6.1: a roundabout includes the sidewalk around it.
+    const dia = prm(e, 'dia') + (e.kind === 'roundabout' ? 2 * prm(e, 'sidewalk') : 0);
+    return { w: dia, d: dia, round: true };
+  }
   if (e.kind === 'text') return { w: 1000, d: 1000, round: false };
   return { w: prm(e, 'w'), d: prm(e, 'd'), round: false };
 }

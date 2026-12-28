@@ -4,14 +4,17 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import type { SiteData, SiteElement, MaterialId } from './types';
 import { MATERIALS, lib, prm } from './library';
-import { centroid, insetPolygon, localToWorld, offsetPath, rectAround, ribbon, segmentQuads, sub, dot, norm, rotatePt } from './poly';
+import { centroid, insetPolygon, localToWorld, offsetPath, rectAround, segmentQuads, sub, dot, norm, rotatePt } from './poly';
 import { elementOutline, elementPath } from './outline';
 import type { TerrainModel } from './terrain';
-import type { FinishLike } from '../materials/finish';
+import { type FinishLike, richFinish } from '../materials/finish';
 import type { SPart, Slot } from './library';
+import { type Car, carOf, carParts } from '../town/cars';
 import { type House, houseOf } from '../town/house';
 import { houseForm } from '../town/form';
 import { houseParts } from '../town/parts';
+import { KERB, type Ramp, sidewalkAt, type Street, streetsOf } from './streets';
+import { islandCover, sidewalkPaving } from './streetLib';
 
 /** Height as a linear function of plan position: z = c + cx·x + cy·y. */
 export interface Lin { c: number; cx: number; cy: number }
@@ -43,13 +46,22 @@ export type Prim =
   | (PrimBase & { t: 'sheet'; a: Vec2; b: Vec2; face: [number, number][]; host: [Vec2, Vec2] | null });
 
 /** A layer draped on the ground: lawn, paving, path. thick = paving depth below the ground line. */
-export interface Surface { id: string; poly: Vec2[]; color: string; material: MaterialId; thick: number; kind: string; tex?: FinishLike }
+export interface Surface { id: string; poly: Vec2[]; color: string; material: MaterialId; thick: number; kind: string; tex?: FinishLike; /** 6.1: how far it lies below the ground around it (a carriageway between its kerbs). */ drop?: number }
 
 /** 6.1: a house of the neighbourhood in its place: the level of its floor, and how far its foundation goes down. */
 export interface HouseSolid { house: House; p: Vec2; rot: number; z: number; foot: number }
 
-/** house: the 3D views draw it from its shape, not from its `prims` (those are for the drawings). */
-export interface ElementSolids { prims: Prim[]; surfaces: Surface[]; house?: HouseSolid }
+/** 6.1: a parked car in its place. tilt: how the road under it rises along its width and its length. */
+export interface CarSolid { car: Car; p: Vec2; rot: number; z: number; tilt: Vec2 }
+
+/** 6.1: the kerbs and ramps of a street, and the paving they belong to. */
+export interface StreetSolid { drop: number; kerbs: Street['kerbs']; ramps: Ramp[]; /** The outer edges of its sidewalks. */ outer: Vec2[][]; paving: FinishLike; /** Kerb stones painted by the rules of parking: the places where no one may park. */ paint: { c: Vec2; r: number }[] | null }
+
+/**
+ * house, street, car: the 3D views draw them from their shape, not from their `prims` (those are for the drawings).
+ * marks: paint on the ground, `drop` below it.
+ */
+export interface ElementSolids { prims: Prim[]; surfaces: Surface[]; house?: HouseSolid; car?: CarSolid; street?: StreetSolid; marks?: { poly: Vec2[]; drop: number }[] }
 
 const C = (m: MaterialId) => MATERIALS[m].color;
 
@@ -70,6 +82,25 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
   const P = (poly: Vec2[], z0: Lin | number, z1: Lin | number, role: Role = 'solid', color = col, material = mat) =>
     out.prims.push({ t: 'prism', id, role, color, material, poly, z0: typeof z0 === 'number' ? flat(z0) : z0, z1: typeof z1 === 'number' ? flat(z1) : z1 });
   const g = e.geom;
+
+  // ---- streets: one network, drawn from its geometry ----
+  if (e.kind === 'road' || e.kind === 'roundabout') { streetSolids(e, t, out); return out; }
+  if (e.kind === 'curb-ramp') return out; // it changes the kerb of the street it stands at
+  if (e.kind === 'street-shared') {
+    const lane = t.streets?.lanes.get(id);
+    if (lane) {
+      for (const poly of lane.paving) out.surfaces.push({ id, poly, color: col, material: mat, thick: prm(e, 'thick'), kind: e.kind, ...(e.finish ? { tex: e.finish } : {}) });
+      rampPrims(id, lane.ramps, t, out, col);
+      if (lane.ramps.length) out.street = { drop: 0, kerbs: [], ramps: lane.ramps, outer: [], paving: e.finish ?? sidewalkPaving(0), paint: null };
+      return out;
+    }
+  }
+  if ((e.kind === 'crosswalk' || e.kind === 'parking-space') && g.type === 'point') {
+    // Paint on the ground; a crossing on a street reaches from kerb to kerb.
+    const on = t.streets?.crossings.get(id), at = on ?? { c: g.p, rot: g.rot, w: prm(e, 'w'), d: prm(e, 'd') }, drop = t.land(at.c).z - t.z(at.c);
+    out.marks = (L.parts?.((k) => (k === 'w' ? at.w : k === 'd' ? at.d : prm(e, k))) ?? []).flatMap((q) => (q.t === 'box' ? [{ poly: [v2(q.x0, q.y0), v2(q.x1, q.y0), v2(q.x1, q.y1), v2(q.x0, q.y1)].map((c) => localToWorld(at.c, at.rot, c)), drop }] : []));
+    return out;
+  }
 
   // ---- surfaces draped on the ground ----
   if (L.surface && g.type !== 'point' && g.type !== 'dim') {
@@ -99,7 +130,6 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
       }
       return out;
     }
-    if (e.kind === 'road') { roadSolids(e, groundAt, out); return out; }
     for (const q of segmentQuads(elementPath(e), w)) {
       const bottom = linAlong(q.a, q.b, groundAt(q.a), groundAt(q.b));
       if (e.kind === 'water-channel') {
@@ -160,6 +190,9 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
   const p = g.p, rot = g.rot;
   const house = houseOf(e);
   if (house) { houseSolids(e, house, base, t, out); return out; }
+  const car = carOf(e);
+  if (car) { carSolids(e, car, base, t, out); return out; }
+  if (t.streets && (e.kind.startsWith('tree-') || e.kind === 'palm') && e.elevMode !== 'absolute') treePit(e, t, out);
   if (L.parts) { partsSolids(e, L.parts((k) => prm(e, k)), base, out); return out; }
   const box = (cx: number, cy: number, w: number, d: number, z0: number, z1: number, role: Role = 'solid', color = col, material = mat) =>
     P(rectAround(localToWorld(p, rot, v2(cx, cy)), w, d, rot), base + z0, base + z1, role, color, material);
@@ -367,6 +400,35 @@ function houseSolids(e: SiteElement, house: House, base: number, t: TerrainModel
   out.house = { house, p, rot, z: base, foot };
 }
 
+const PIT_SOIL = richFinish('soil');
+/** 6.1: a street tree stands in a square of soil with an edging, cut into the paving of the sidewalk along its kerb. */
+function treePit(e: SiteElement, t: TerrainModel, out: ElementSolids) {
+  if (e.geom.type !== 'point' || !t.streets) return;
+  const p = e.geom.p, w = sidewalkAt(t.streets, p), half = w ? Math.min(600, w.kerb - KERB - 60, w.edge - 60) : 0;
+  if (!w || half < 280) return;
+  out.surfaces.push({ id: e.id, poly: rectAround(p, half * 2, half * 2, w.dir), color: PIT_SOIL.color ?? C('soil'), material: 'soil', thick: 400, kind: 'pit', tex: PIT_SOIL, drop: 18 });
+  for (let k = 0; k < 4; k++) {
+    const q = rectAround(localToWorld(p, w.dir + k * 90, v2(0, half + 20)), half * 2 + (k % 2 ? 0 : 80), 40, w.dir + k * 90), z = Math.min(...q.map((v) => t.z(v)));
+    out.prims.push({ t: 'prism', id: e.id, role: 'solid', color: '#8f8b82', material: 'concrete', poly: q, z0: flat(z - 80), z1: flat(z + 50) });
+  }
+}
+
+/** 6.1: a parked car; it stands on the slope of the road under its wheels. */
+function carSolids(e: SiteElement, car: Car, base: number, t: TerrainModel, out: ElementSolids) {
+  if (e.geom.type !== 'point') return;
+  const p = e.geom.p, rot = e.geom.rot, id = e.id, W = (q: Vec2) => localToWorld(p, rot, q), z = (x: number, y: number) => t.z(W(v2(x, y))), a = car.w * 0.42, b = car.d * 0.32;
+  const steep = (g: number) => Math.max(-0.3, Math.min(0.3, g)), tilt = e.elevMode === 'absolute' ? v2(0, 0) : v2(steep((z(a, b) + z(a, -b) - z(-a, b) - z(-a, -b)) / (4 * a)), steep((z(a, b) + z(-a, b) - z(a, -b) - z(-a, -b)) / (4 * b)));
+  for (const q of carParts(car)) {
+    const o = { id, role: 'solid' as const, color: q.color, material: 'metal' as const }, on = (l: Lin): Lin => ({ c: l.c, cx: l.cx + tilt.x, cy: l.cy + tilt.y });
+    if (q.t === 'prism') out.prims.push({ ...o, t: 'prism', poly: q.poly.map(W), z0: linTo(on(q.z0), p, rot, base), z1: linTo(on(q.z1), p, rot, base) });
+    else {
+      const L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) || 1, rise = (u: number) => tilt.x * (q.a.x + ((q.b.x - q.a.x) * u) / L) + tilt.y * (q.a.y + ((q.b.y - q.a.y) * u) / L), A = W(q.a), B = W(q.b);
+      out.prims.push({ ...o, t: 'sheet', a: A, b: B, face: q.face.map(([u, h]) => [u, base + h + rise(u)]), host: [A, B] });
+    }
+  }
+  out.car = { car, p, rot, z: base, tilt };
+}
+
 /** Arrow direction (up the stairs or ramp) in plan, for drawing. */
 export const upDirection = (rot: number) => rotatePt(v2(0, 1), rot);
 
@@ -397,48 +459,46 @@ function darkerHex(hex: string, k: number): string {
   return `#${[(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) => f(c).toString(16).padStart(2, '0')).join('')}`;
 }
 
-/**
- * 6.0: a street: the carriageway is draped on the ground (asphalt), lane lines are thin white strips on it, and the
- * sidewalks are raised by the curb height on both sides, each segment following the ground at its ends.
- */
-function roadSolids(e: SiteElement, groundAt: (q: Vec2) => number, out: ElementSolids) {
-  const path = elementPath(e);
-  if (path.length < 2) return;
-  const w = prm(e, 'width'), sw = prm(e, 'sidewalk'), curb = prm(e, 'curbH'), lanes = Math.max(1, Math.round(prm(e, 'lanes')));
-  const id = e.id;
-  out.surfaces.push({ id, poly: ribbon(path, w), color: e.color, material: e.material, thick: 80, kind: 'road', ...(e.finish ? { tex: e.finish } : {}) });
-  const n = path.length;
-  if (sw > 0) {
-    const full = ribbon(path, w + 2 * sw), inner = ribbon(path, w);
-    if (full.length === 2 * n && inner.length === 2 * n) {
-      const fl = full.slice(0, n), fr = full.slice(n).reverse(), il = inner.slice(0, n), ir = inner.slice(n).reverse();
-      for (let i = 0; i < n - 1; i++) {
-        const bottom = linAlong(path[i], path[i + 1], groundAt(path[i]), groundAt(path[i + 1]));
-        for (const quad of [[fl[i], fl[i + 1], il[i + 1], il[i]], [ir[i], ir[i + 1], fr[i + 1], fr[i]]]) {
-          out.prims.push({ t: 'prism', id, role: 'solid', color: MATERIALS.paving.color, material: 'paving', poly: quad, z0: shift(bottom, -100), z1: shift(bottom, curb) });
-        }
-      }
-    }
-  }
-  // Lane lines: dashed between lanes of one direction, a solid pair in the middle of a two-way street with 4+ lanes.
-  for (let k = 1; k < lanes; k++) {
-    const off = -w / 2 + (w * k) / lanes;
-    const line = offsetPath(path, off);
-    const solid = lanes >= 4 && k === lanes / 2;
-    const dash = 3000, period = solid ? 0 : 9000;
-    let S = 0;
-    for (let i = 0; i + 1 < line.length; i++) {
-      const a = line[i], b = line[i + 1], L2 = Math.hypot(b.x - a.x, b.y - a.y);
-      if (L2 < 1) continue;
-      const u = v2((b.x - a.x) / L2, (b.y - a.y) / L2), ang = (Math.atan2(u.y, u.x) * 180) / Math.PI;
-      const pieces: [number, number][] = [];
-      if (solid) pieces.push([0, L2]);
-      else for (let q = Math.floor(S / period) * period; q < S + L2; q += period) { const s0 = Math.max(q, S) - S, s1 = Math.min(q + dash, S + L2) - S; if (s1 - s0 > 50) pieces.push([s0, s1]); }
-      for (const [s0, s1] of pieces) {
-        const c = v2(a.x + u.x * (s0 + s1) / 2, a.y + u.y * (s0 + s1) / 2), z = groundAt(c);
-        out.prims.push({ t: 'prism', id, role: 'solid', color: '#f4f4f0', material: 'paving', poly: rectAround(c, s1 - s0, 120, ang), z0: flat(z + 4), z1: flat(z + 14) });
-      }
-      S += L2;
-    }
+const KERB_COLOR = '#bab6ac';
+/** The plane through three points with heights, over the ground at one of them. */
+function plane(p: Vec2[], h: number[]): Lin {
+  const [a, b, c] = p, ux = b.x - a.x, uy = b.y - a.y, vx = c.x - a.x, vy = c.y - a.y, k = ux * vy - uy * vx;
+  if (Math.abs(k) < 1) return flat(h[0]);
+  const cx = ((h[1] - h[0]) * vy - (h[2] - h[0]) * uy) / k, cy = ((h[2] - h[0]) * ux - (h[1] - h[0]) * vx) / k;
+  return { c: h[0] - cx * a.x - cy * a.y, cx, cy };
+}
+function rampPrims(id: string, ramps: Ramp[], t: TerrainModel, out: ElementSolids, color: string) {
+  for (const r of ramps) for (const f of r.faces) {
+    const h = f.h.map((x, i) => t.land(f.p[i]).z + x), top = plane(f.p, h);
+    out.prims.push({ t: 'prism', id, role: 'solid', color, material: 'paving', poly: f.p, z0: flat(Math.min(...h) - 120), z1: top });
   }
 }
+
+/**
+ * 6.1: a street of the network: the carriageway lies below the ground by the height of the kerb, the sidewalks are level
+ * with it, and the kerb stones stand between them. In the drawings the kerbs are prisms along their edge.
+ */
+function streetSolids(e: SiteElement, t: TerrainModel, out: ElementSolids) {
+  const st = t.streets?.streets.get(e.id) ?? streetsOf([e])?.streets.get(e.id);
+  if (!st) return;
+  const id = e.id, paving = sidewalkPaving(prm(e, 'paving'));
+  for (const poly of st.carriage) out.surfaces.push({ id, poly, color: e.color, material: e.material, thick: 80, kind: 'road', drop: st.drop, ...(e.finish ? { tex: e.finish } : {}) });
+  for (const poly of st.walks) out.surfaces.push({ id, poly, color: paving.color, material: 'paving', thick: 80, kind: 'sidewalk', tex: paving });
+  if (st.island) {
+    const cover = islandCover(prm(e, 'cover'));
+    out.surfaces.push({ id, poly: insetPolygon(st.island, KERB), color: cover.color, material: 'grass', thick: 100, kind: 'island', tex: cover });
+  }
+  const land = (q: Vec2) => t.land(q).z;
+  for (const k of st.kerbs) {
+    const back = offsetPath(k.pts, -KERB);
+    for (let i = 0; i + 1 < k.pts.length; i++) {
+      const a = k.pts[i], b = k.pts[i + 1];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 1) continue;
+      out.prims.push({ t: 'prism', id, role: 'solid', color: KERB_COLOR, material: 'concrete', poly: [a, b, back[i + 1], back[i]], z0: linAlong(a, b, land(a) - st.drop - 120, land(b) - st.drop - 120), z1: linAlong(a, b, land(a) + k.top[i], land(b) + k.top[i + 1]) });
+    }
+  }
+  rampPrims(id, st.ramps, t, out, paving.color);
+  out.marks = st.marks.map((poly) => ({ poly, drop: st.drop }));
+  out.street = { drop: st.drop, kerbs: st.kerbs, ramps: st.ramps, outer: prm(e, 'sidewalk') > 0 ? st.outer.map((o) => o.pts) : [], paving, paint: prm(e, 'kerb') > 0 ? t.streets?.noParking ?? [] : null };
+}
+

@@ -225,7 +225,7 @@ function ground(p: string, s: TexSpec, rough: number): Look {
   const G: Record<string, [SheetId, number, number]> = { grass: ['grass', 0.85, 0.5], soil: ['soil', 1, 6], sand: ['sand', 0.6, 0.45], gravel: ['gravel', 0.8, 0.55], pebbles: ['pebbles', 0.75, 0.5], woodchips: ['woodchips', 0.8, 0.6], groundcover: ['leaves', 0.8, 0.45], flowerbed: ['flowers', 1, 0.45], asphalt: ['gravel', 0.3, 0.12] };
   const [sheet, k, relief] = G[p] ?? G.soil;
   const from = p === 'grass' ? '#83b25e' : p === 'groundcover' ? '#5f8f47' : p === 'flowerbed' ? '#6f9a50' : undefined;
-  return look({ sheet, dye: p === 'flowerbed' ? 'bloom' : 'tint', k: same(k), relief, rough, uneven: 0.02, blend: true, cloud: 0.06, ...(from ? { from } : {}) }, s);
+  return look({ sheet, dye: p === 'flowerbed' ? 'bloom' : 'tint', k: same(k), relief, rough, uneven: p === 'asphalt' ? 0 : 0.02, blend: true, cloud: p === 'asphalt' ? 0 : 0.06, ...(from ? { from } : {}) }, s);
 }
 function mixHex(a: string, b: string, t: number): string {
   const f = (h: string) => { const v = /^#?([0-9a-f]{6})$/i.exec(h)?.[1] ?? '999999'; return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)); }, x = f(a), y = f(b);

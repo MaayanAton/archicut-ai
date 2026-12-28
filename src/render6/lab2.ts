@@ -199,6 +199,7 @@ async function site(d: SiteData, s: Shot = {}) {
   e.setCamera(camera(s, box, W / H));
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
   holes = sThree.siteHoles(m); setGroundHoles(holes);
+  e.setGroundCuts(sThree.siteCuts(m));
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);
 }

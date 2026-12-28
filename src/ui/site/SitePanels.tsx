@@ -24,6 +24,7 @@ import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
 import { UrbanGenerators } from './UrbanPanels';
 import { HousePanel } from './HousePanel';
+import { isStreetKind, StreetPanel } from './StreetPanel';
 import { houseStyle } from '../../town/house';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
@@ -236,6 +237,7 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
         </div>
       )}
       {houseStyle(e.kind) && <HousePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
+      <StreetPanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
       {canScatterIn(e) && <ScatterPanel d={d} area={e} setData={setData} />}
       <UrbanGenerators d={d} e={e} setData={setData} />
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}
@@ -250,7 +252,7 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
         <Check checked={g.curved} onChange={(v) => upd(e.id, (x) => (x.geom.type === 'line' || x.geom.type === 'area' ? { ...x, geom: { ...x.geom, curved: v } } : x))}>קו מעוקל</Check>
       )}
       {g.type === 'dim' && <MField label="מרחק קו המידה מהאלמנט" value={g.offset} allowNegative onChange={(v) => upd(e.id, (x) => (x.geom.type === 'dim' ? { ...x, geom: { ...x.geom, offset: v } } : x))} />}
-      {L.solid && e.kind !== 'terrace' && (
+      {L.solid && e.kind !== 'terrace' && !isStreetKind(e.kind) && (
         <div className="field">
           <span>גובה בסיס</span>
           <Seg value={e.elevMode} options={[{ v: 'ground', label: 'צמוד לקרקע' }, { v: 'absolute', label: 'מפלס קבוע' }]} onChange={(v) => upd(e.id, (x) => ({ ...x, elevMode: v, elev: v === 'absolute' ? base : 0 }))} />

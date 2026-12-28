@@ -73,11 +73,11 @@ const OUT = process.env.SHOTS || '';
   }
   check(picked.includes('רחוב'), `a street is selected (${picked})`);
   const sf = page.locator('[data-testid="street-furnish"]');
-  await sf.getByRole('button', { name: /עצים ותאורה/ }).click();
+  await sf.getByRole('button', { name: /עצים, תאורה/ }).click();
   await page.waitForTimeout(300);
   const st = await sf.locator('[data-testid="street-count"]').innerText();
   const sn = (st.match(/\d+/g) || []).map(Number);
-  check(sn[0] > 4 && sn[1] > 1, `trees and lamps along the street are previewed (${st})`);
+  check(sn[0] > 4 && sn[1] > 1, `trees, lamps and cars along the street are counted (${st})`);
   await sf.getByRole('button', { name: 'הוספה לאורך הרחוב' }).click();
   await page.waitForTimeout(500);
   check((await planIds(page)).length === ids0.length + sn[0] + sn[1], 'they are added');
