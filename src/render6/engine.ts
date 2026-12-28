@@ -26,6 +26,7 @@ import { setGlow, toneTint } from './light/glow';
 import './light/attach';
 import { rooms as roomSwitch } from './light/roomShader';
 import { Rooms, type RoomsSource } from './light/rooms';
+import { LampShades } from './light/shades';
 import { halfTable } from '../tracer/half';
 import { FinishPass } from './finish';
 import { Balance } from './balance';
@@ -99,8 +100,8 @@ THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef 
 
 /** 6.1: how bright a room is shown: the average light in it, times the exposure. */
 const IN_ROOM = 0.2 / 0.55;
-/** The eye gets used to a room this many times dimmer than outside. */
-const MOST_SEEN = 32;
+/** The eye gets used to a room this many times dimmer than outside, and to one so much brighter (a kitchen at night). */
+const MOST_SEEN = 32, LEAST_SEEN = 0.25;
 /** How much of that is taken back from what is seen outside (0: nothing, windows burn out; 1: all of it, as if there were no difference). */
 const OUTSIDE = 0.3;
 /** As in the professional render: how much bright and dark places of a room are evened out, and how much of the light's tint is taken out. */
@@ -117,7 +118,7 @@ const NIGHT_FILL = 0.25;
 /** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number }
 
 /** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
 export type LitLamp = LampDef & { rgb: [number, number, number] };
@@ -228,13 +229,14 @@ export class VizEngine {
     this.envDirty = true;
     this.touchShadows();
     this.programs.clear(); this.extras.clear();
+    this.inRooms?.restored();
     this.asked = { far: '', lights: '', effects: '', finish: '' };
     this.onRestored?.();
   };
   onRestored: (() => void) | null = null;
 
   /** 6.1: the things of the project changed: their shadows, and where grass can grow. */
-  changed() { this.touchShadows(); this.meadow?.touch(); }
+  changed() { this.touchShadows(); this.inRooms?.touch(); this.meadow?.touch(); }
 
   /** Something that casts a shadow changed (or the sun moved). */
   touchShadows() { this.renderer.shadowMap.needsUpdate = true; }
@@ -295,6 +297,7 @@ export class VizEngine {
     this.renderer.shadowMap.enabled = this.q.shadows && on;
     this.sun.castShadow = this.q.shadows && on;
     this.touchShadows();
+    this.inRooms?.setShades(this.q.shadows && on ? this.q.maxLamps : 0);
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
   }
 
@@ -447,6 +450,7 @@ export class VizEngine {
       this.inRooms.onFail = () => { this.roomsFailed = true; this.openRooms(); this.onChange?.(); };
       this.otherLight();
     }
+    this.inRooms.setShades(this.renderer.shadowMap.enabled ? this.q.maxLamps : 0);
     this.inRooms.setSource(this.roomSource);
   }
   private roomsFailed = false;
@@ -477,17 +481,18 @@ export class VizEngine {
   private look(smooth: boolean): number {
     const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
     const l = c ? Math.max(1e-6, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) : 0;
-    const to = c ? { gain: Math.log(Math.max(1, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), tint: WHITE * Math.max(-0.6, Math.min(1, Math.log((c[0] + l * 0.02) / (c[2] + l * 0.02)) / 2)), even: EVEN } : { gain: 0, tint: 0, even: 0 };
+    const to = c ? { gain: Math.log(Math.max(LEAST_SEEN, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), tint: WHITE * Math.max(-0.6, Math.min(1, Math.log((c[0] + l * 0.02) / (c[2] + l * 0.02)) / 2)), even: EVEN } : { gain: 0, tint: 0, even: 0 };
     const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.even - S.even) * 2);
     this.seenAt = now;
-    this.settling = smooth && dt < 0.6 && way > 0.03;
-    const k = this.settling ? 1 - Math.exp(-dt / 0.3) : 1;
+    const slow = smooth && dt < 0.6 && way > 0.03;
+    this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
+    const k = slow ? 1 - Math.exp(-dt / 0.3) : 1;
     S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.even += (to.even - S.even) * k;
     this.expose();
     const r = Math.exp(-S.tint), b = Math.exp(S.tint), n = 0.2126 * r + 0.7152 + 0.0722 * b;
     if (S.even < 0.01) this.finish.room = null;
     else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, 1 / n, b / n] };
-    return Math.exp(-S.gain * OUTSIDE);
+    return Math.min(1, Math.exp(-S.gain * OUTSIDE));
   }
   private balance: Balance | null = null;
   /** The balance of a picture that is drawn in parts was measured before, on the whole of it: where this part is. */
@@ -804,7 +809,7 @@ export class VizEngine {
     if (a.finish !== look) {
       a.finish = look;
       this.finish.ahead((o, to) => p.ask(o, this.scene, this.camera, to), this.aaPass ? this.sceneRT : null);
-      if (this.inRooms) p.ask(flats([...(this.balance ??= new Balance()).ahead, this.veilMat]), this.scene, this.camera, this.sceneRT);
+      if (this.inRooms) p.ask(flats([...(this.balance ??= new Balance()).ahead, this.veilMat, ...LampShades.ahead]), this.scene, this.camera, this.sceneRT);
       if (this.aaPass) { const s = this.aaPass as unknown as Record<string, THREE.Material>; p.ask(flats([s._materialEdges, s._materialWeights]), this.scene, this.camera, this.sceneRT); p.ask(flats([s._materialBlend, s.material]), this.scene, this.camera, null); }
     }
     if (!p.ready) return false;
@@ -857,11 +862,15 @@ export class VizEngine {
     return (this.spares[i] ??= new THREE.WebGLRenderTarget(this.canvas.width, this.canvas.height, { type: THREE.HalfFloatType, depthBuffer: false }));
   }
 
-  /** Effects that draw the scene again with materials of their own: without the blades of grass, which need theirs. */
+  /**
+   * Effects that draw the scene again with materials of their own: without the blades of grass, which need theirs, and
+   * without what one sees through (the folds of a sheer curtain would darken the view behind it).
+   */
   private plainly(fn: () => void) {
-    const s = this.inRooms?.shell, on = s?.visible;
-    if (s) s.visible = false;
-    try { if (this.meadow) this.meadow.without(fn); else fn(); } finally { if (s) s.visible = !!on; }
+    const off: THREE.Object3D[] = [];
+    this.scene.traverseVisible((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (o === this.inRooms?.shell || (m && (Array.isArray(m) ? m.every((x) => x.transparent) : m.transparent))) off.push(o); });
+    for (const o of off) o.visible = false;
+    try { if (this.meadow) this.meadow.without(fn); else fn(); } finally { for (const o of off) o.visible = true; }
   }
 
   private draw(o: Partial<Frame>) { this.lit61(() => this.drawLit(o)); }
@@ -873,7 +882,8 @@ export class VizEngine {
     this.ensureLandscape();
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
-    const outside = this.look(!o.sum && o.scale !== undefined);
+    const quick = !o.sum && o.scale !== undefined, outside = this.look(quick);
+    this.inRooms?.drawShades(r, this.scene, quick ? 2 : 99);
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
     NIGHT.value = this.lampK;

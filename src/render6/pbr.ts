@@ -151,6 +151,7 @@ export function thinGlass(type: GlassType, tint = '#a9cde0'): THREE.Material {
   });
   m.premultipliedAlpha = true;
   m.userData.glass = type;
+  if (p.opacity < 0.5) m.defines = { ...m.defines, CLEAR_GLASS: '' };
   m.onBeforeCompile = (sh) => {
     withLight(sh);
     // Keep reflections at full strength: colour × alpha + reflection, blended as premultiplied alpha.

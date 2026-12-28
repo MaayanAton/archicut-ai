@@ -138,6 +138,11 @@ for (const m of MODELS) {
       A += a; for (let i = 0; i < 3; i++) { c[i] += (a * (q[0][i] + q[1][i] + q[2][i])) / 3; for (const x of q) { lo[i] = Math.min(lo[i], x[i]); hi[i] = Math.max(hi[i], x[i]); } }
     }
     e.l = [+(c[0] / A / w).toFixed(3), +(c[1] / A / d).toFixed(3), +(c[2] / A / h).toFixed(3)];
+    // Lamps without a shining part show their bulbs.
+    if (m.bulbs?.length) e.l = [0, 1, 2].map((i) => +(m.bulbs.reduce((a, b) => a + b[i], 0) / m.bulbs.length).toFixed(3));
+    if (!m.slots.some((s) => s[0] === 'glow')) e.b = m.bulbs ?? [e.l];
+    // A shade that lets nothing through: the light goes down only.
+    if (e.b?.length && /^(metal|concrete|stone)$/.test(m.slots[0][0])) e.dn = 1;
     const c2 = HANGS.test(m.id) ? m.hang ?? cable(p) : null; if (c2) e.hang = c2; // only the cable gets longer or shorter
   }
   if (SHAPED.test(m.id) && !m.flat) { e.p = blocks(p, /^(vase|pot|bowl|jar|candle|pouf|plant)/.test(m.id) ? 2 : 4); }

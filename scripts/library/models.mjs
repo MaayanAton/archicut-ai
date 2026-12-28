@@ -12,7 +12,8 @@
 //            tex = px of the pictures, size = real size in mm when the source has another scale, rot = quarter turns,
 //            by = 'tri' (a part has several materials) or 'mat' (as in the file: names = what each slot's
 //            material is called), wl/wr/wm = weight of brightness,
-//            roughness and metal when looks are told apart, st = styles, side = it has a left and a right version, flat = a rug (one picture from above).
+//            roughness and metal when looks are told apart, bulbs = where the bulbs of a lamp without a shining part
+//            are (parts of the width, the depth and the height; default: in the middle of its shade), st = styles, side = it has a left and a right version, flat = a rug (one picture from above).
 
 const F = 'fabric', L = 'leather', W = 'wood', M = 'metal', S = 'stone', G = 'glass', C = 'ceramic', P = 'plastic', R = 'rattan', B = 'bedding', X = 'mirror', O = 'glow', A = 'art', K = 'concrete', V = 'leaf';
 const up = 'ריפוד', legs = 'רגליים', frame = 'מסגרת', body = 'גוף', top = 'משטח', shade = 'אהיל', base = 'בסיס', handles = 'ידיות', bedding = 'מזרן ומצעים', mirror = 'מראה';
@@ -139,19 +140,19 @@ m('floor-arc', 'B0742F79TS', 'lamp-floor', 'מנורת קשת', [[O, shade], [M,
 m('floor-tripod', 'B0742DJS8J', 'lamp-floor', 'מנורת חצובה', [[O, shade], [M, legs]], { st: 'modern minimal' });
 m('floor-wood', 'B07B51FDV8', 'lamp-floor', 'מנורת חצובה מעץ', [[O, shade], [W, legs]], { k: 3, merge: [0, 1, 1], st: 'scandi industrial', tris: 5000 });
 m('floor-globe', 'B07DTLF7DN', 'lamp-floor', 'מנורה עומדת עם כדור', [[M, base], [O, 'כדור']], { st: 'glam modern' });
-m('floor-trio', 'B073P3HHFV', 'lamp-floor', 'מנורה עומדת, שלושה ראשים', [[M, 'ראשים'], [M, base]], { k: 3, merge: [0, 1, 0], st: 'mid', tris: 4000 });
+m('floor-trio', 'B073P3HHFV', 'lamp-floor', 'מנורה עומדת, שלושה ראשים', [[M, 'ראשים'], [M, base]], { k: 3, merge: [0, 1, 0], st: 'mid', tris: 4000, bulbs: [] });
 m('table-globe', 'B07DTFBDTL', 'lamp-table', 'מנורת שולחן עם כדור', [[O, 'כדור'], [M, base]], { st: 'glam modern' });
 m('table-ceramic', 'B075X2Y3Q9', 'lamp-table', 'מנורת שולחן מקרמיקה', [[O, shade], [C, base], [M, 'טבעת']], { wr: 90, st: 'classic modern' });
 m('table-carved', 'B07QJL73XD', 'lamp-table', 'מנורת שולחן מגולפת', [[O, shade], [C, base]], { st: 'boho country' });
-m('table-brass', 'B0742DNBGB', 'lamp-table', 'מנורת קריאה, פליז ושיש', [[S, base], [M, 'ראש']], { k: 3, merge: [0, 1, 1], st: 'glam mid' });
+m('table-brass', 'B0742DNBGB', 'lamp-table', 'מנורת קריאה, פליז ושיש', [[S, base], [M, 'ראש']], { k: 3, merge: [0, 1, 1], st: 'glam mid', bulbs: [[0, -0.29, 0.745]] });
 m('pend-dome', 'B082JH9VVL', 'pendant', 'כיפה שחורה', [[M, shade], [M, 'כבל']], { st: 'industrial', tris: 4500 });
 m('pend-concrete', 'B07374QGD7', 'pendant', 'פעמון בטון', [[K, shade], [M, 'כבל']], { k: 3, merge: [0, 1, 1], st: 'industrial minimal' });
 m('pend-copper', 'B07374M9ZW', 'pendant', 'אהיל נחושת', [[M, shade], [M, 'כבל']], { k: 3, merge: [0, 0, 1], st: 'industrial glam' });
 m('pend-glass', 'B07374K539', 'pendant', 'אהיל זכוכית', [[G, shade], [M, 'כבל']], { st: 'modern' });
 m('pend-drum', 'B08B8TV5PR', 'pendant', 'אהיל תוף מבד', [[O, shade], [M, 'כבל']], { k: 3, merge: [0, 0, 1], st: 'classic scandi' });
-m('pend-rattan', 'B082JH9VVD', 'pendant', 'כדור קלוע', [[R, shade], [M, 'כבל']], { st: 'boho', tris: 8000, sloppy: true, err: 10 });
+m('pend-rattan', 'B082JH9VVD', 'pendant', 'כדור קלוע', [[R, shade], [M, 'כבל']], { st: 'boho', tris: 8000, sloppy: true, err: 10, bulbs: [[0, 0, 0.114]] });
 m('pend-opal', 'light.pendant-modern', 'pendant', 'כדור אופל', [[O, 'כדור'], [M, base]], { st: 'mid glam' });
-m('island-trio', 'B07374QGD8', 'island-pendants', 'שלישיית מנורות זכוכית', [[G, shade], [M, frame]], { st: 'industrial modern', hang: [0.3, 0.97] });
+m('island-trio', 'B07374QGD8', 'island-pendants', 'שלישיית מנורות זכוכית', [[G, shade], [M, frame]], { st: 'industrial modern', hang: [0.3, 0.97], bulbs: [[-0.385, 0, 0.108], [0, 0, 0.108], [0.385, 0, 0.108]] });
 m('chand-sputnik', 'B07B4SC6SS', 'chandelier', 'נברשת קרניים', [[O, 'נורות'], [M, frame]], { st: 'mid glam', tris: 5000 });
 m('chand-globes', 'B07HKFRTVC', 'chandelier ceiling-flush', 'נברשת כדורים', [[O, 'כדורים'], [M, frame]], { st: 'modern mid', tris: 5000 });
 m('chand-drum', 'B07374K537', 'chandelier pendant', 'נברשת עם אהיל בד', [[O, shade], [M, frame]], { st: 'classic', tris: 4000 });
@@ -216,7 +217,7 @@ m('bath-chest', 'B07S4CDHRD', 'bath-cabinet', 'ארון אמבטיה, לבן ו�
 m('bath-tall', 'B07RMJPJM6', 'bath-cabinet', 'ארון אמבטיה גבוה לקיר', [[W, body], [W, 'דלתות']], { st: 'minimal', tris: 2500 });
 m('wine-rack', 'B07HSMVFJX', 'side-table', 'מעמד יין', [[M, frame]], { st: 'country industrial', tris: 4000 });
 m('vanity-trio', 'B07B4YBVN9', 'sconce', 'תאורת מראה, שלושה אהילים', [[O, shade], [M, base]], { st: 'classic modern', tris: 4000 });
-m('vanity-jars', 'B07B51FDT9', 'sconce', 'תאורת מראה, צנצנות זכוכית', [[G, shade], [M, base]], { st: 'country industrial', tris: 4500 });
+m('vanity-jars', 'B07B51FDT9', 'sconce', 'תאורת מראה, צנצנות זכוכית', [[G, shade], [M, base]], { st: 'country industrial', tris: 4500, bulbs: [[-0.382, -0.08, 0.31], [0, -0.08, 0.31], [0.382, -0.08, 0.31]] });
 m('mirror-wood', 'B07JM71BQC', 'mirror mirror-deco', 'מראה מלבנית, מסגרת עץ', [[W, frame], [X, mirror]], { st: 'country mid', by: 'tri' });
 m('tote-trio', 'B07JLGBYYD', 'basket laundry-basket', 'שלישיית סלי בד', [[F, 'בד']], { rot: 1, st: 'country classic', tris: 6000 });
 // ---- rugs: a picture from above on a thin slab

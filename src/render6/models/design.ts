@@ -14,7 +14,7 @@ import { forgetLooks, forgetModels, viewLook, type Look, type Model } from '../.
 import { finishMaterial, finishRepeat, v6 } from '../../materials/three';
 import { SurfaceMaterial } from '../../surface/material';
 import { bedMeshes } from './bedding';
-import { mirrorMat } from './mats';
+import { glowMat, matteMat, mirrorMat } from './mats';
 import { thinGlass } from '../pbr';
 import { withLight } from '../light/attach';
 import { lampGlow } from '../light/glow';
@@ -233,6 +233,8 @@ function withRepeat(g: THREE.BufferGeometry, rep: { w: number; h: number }, tall
   return o;
 }
 
+let bulb: THREE.BufferGeometry | null = null;
+
 /** The item as its design, in the item's own place (not yet turned or moved). */
 export function designGroup(f: Furniture, x: Design, m: Model, o: DesignOpts, lampOn: boolean): THREE.Group {
   const g = new THREE.Group(), lit = lampOn ? itemLightColor(f) : null;
@@ -246,6 +248,15 @@ export function designGroup(f: Furniture, x: Design, m: Model, o: DesignOpts, la
     mesh.userData.id = f.id;
     mesh.userData.shared = true;
     g.add(mesh);
+  }
+  if (x.bulbs) {
+    const fit = fitDesign(x, f.w, f.d, f.h, f.flip), mat = lit ? glowMat(lit, 3) : matteMat('#efece4', 0.35);
+    for (const b of x.bulbs) {
+      const q = new THREE.Mesh((bulb ??= new THREE.SphereGeometry(1, 20, 14).scale(20, 20, 27)), mat);
+      q.position.set(fit.x(b[0] * x.w), fit.y(b[1] * x.d), fit.z(b[2] * x.h));
+      q.userData.id = f.id; q.userData.shared = true;
+      g.add(q);
+    }
   }
   if (MATTRESS[x.id]) for (const q of dress(f, x, o) ?? []) g.add(q);
   return g;

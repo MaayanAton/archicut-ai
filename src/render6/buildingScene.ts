@@ -214,7 +214,7 @@ export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): 
 export function lampDefs(m: BuildingModel, levels: Set<string> | null, dark?: Set<string>): LampDef[] {
   return m.lights
     .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)) && !dark?.has(l.id))
-    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}), ...(l.fire ? { fire: true } : {}) }));
+    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}), ...(l.fire ? { fire: true } : {}), ...(l.body !== undefined ? { body: l.body } : {}) }));
 }
 
 /**

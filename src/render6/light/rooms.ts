@@ -12,6 +12,7 @@ import { bakeShape, type BakeShape, type Ground } from './bakeScene';
 import { Baker, SH, type BakePort, type RoomsLight } from './baker';
 import BakeWorker from './bakeWorker?worker&inline';
 import { EMPTY, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
+import { LampShades, ROW, type ShadeLamp } from './shades';
 import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
 
 /** What the view shows of the building. */
@@ -30,6 +31,8 @@ type Shining = LitLamp & { k: number };
 const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
 /** Most lamps that light one room; width of the picture of the sky, px; pause after an edit and between two moves of the sun, ms. */
 const MOST = 24, SKY = 128, REST = 350, STEP = 150;
+/** A room with less light than this at night is dark. */
+const DARK = 0.03;
 /** How much smaller the shell is than the walls, mm. */
 const INSET = 30;
 /** Nothing is enclosed: the lamps still shine. */
@@ -53,6 +56,10 @@ export class Rooms {
   private texTab: THREE.DataTexture | null = null;
   private texSH: THREE.Data3DTexture | null = null;
   private place: { x: number; y: number }[] = [];
+  /** Shadows of the lamps (null: this level has none), where each lamp stands in the table, and where the camera was when they were chosen. */
+  private shades: LampShades | null = null;
+  private stands: { lamp: ShadeLamp; room: number; at: number }[] = [];
+  private from = new THREE.Vector3(); private fromRoom = -1;
   private deep = 1;
   private due: 'all' | 'light' | null = null; private timer: ReturnType<typeof setTimeout> | undefined; private lit = 0; private lightKey = '';
   private told: ReturnType<typeof setTimeout> | undefined;
@@ -68,7 +75,7 @@ export class Rooms {
 
   constructor(eng: VizEngine) {
     this.eng = eng;
-    this.shell.castShadow = true; this.shell.frustumCulled = false; this.shell.visible = false; this.shell.raycast = () => {}; this.shell.name = 'shell';
+    this.shell.castShadow = true; this.shell.frustumCulled = false; this.shell.visible = false; this.shell.raycast = () => {}; this.shell.name = 'shell'; this.shell.userData.sunOnly = true;
     this.baker = new Baker(() => new BakeWorker() as unknown as BakePort, threads());
     this.baker.onLight = (l, pass) => this.take(l, pass);
     this.baker.onFail = (m) => { this.drop(); this.onFail?.(m); };
@@ -159,6 +166,7 @@ export class Rooms {
   around(p: THREE.Vector3): [number, number, number] | null {
     const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
     this.near = id;
+    if (this.shades && (id !== this.fromRoom || p.distanceToSquared(this.from) > 4e6)) this.choose(p);
     const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k];
     return id ? [c(0), c(1), c(2)] : null;
   }
@@ -172,6 +180,7 @@ export class Rooms {
     for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) this.mean[g.space * 3 + k] += l.sh[(g.at + i) * SH + k * 4] / n; }
     if (fresh) this.arrange(l);
     this.writeLight(l);
+    this.writeFill();
     // Many small improvements within a moment are shown together.
     if (pass === 0) { clearTimeout(this.told); this.told = undefined; this.onChange?.(); } else this.told ??= setTimeout(() => { this.told = undefined; this.onChange?.(); }, 250);
   }
@@ -232,6 +241,7 @@ export class Rooms {
     const key = JSON.stringify([...by]);
     if (key === this.lampKey) return;
     this.lampKey = key;
+    this.stands = [];
     this.direct = new Float32Array(l.map.spaces.length * 3 + 3);
     const w = t.image.width, d = t.image.data as unknown as Float32Array;
     for (let id = 0; id <= l.map.spaces.length; id++) {
@@ -239,15 +249,65 @@ export class Rooms {
       d[o + 7] = own.length;
       own.forEach((q, i) => {
         const strip = q.type === 'strip' && q.half, I = LAMP_I * q.k * KIND_K[q.type], rgb = q.rgb.map((c) => c * I);
-        d.set([q.x, q.y, q.z, strip ? 2 : q.type === 'spot' ? 1 : 0, ...rgb, q.range ?? 0, ...(q.half ?? [0, 0, 0]), 0], o + (HEAD + i * PER_LAMP) * 4);
+        const at = o + (HEAD + i * PER_LAMP) * 4;
+        d.set([q.x, q.y, q.z, strip ? 2 : q.type === 'spot' ? 1 : 0, ...rgb, q.range ?? 0, ...(q.half ?? [0, 0, 0]), 0], at);
+        // (Fires shine to the front, lamps in a tub through the water, and strips are too long for clear shadows.)
+        if (id && !strip && !q.fire && !q.range) this.stands.push({ lamp: { key: q.id ?? `${q.x}|${q.y}|${q.z}`, x: q.x, y: q.y, z: q.z, near: Math.max(40, q.body ?? 200) }, room: id, at: at + 11 });
         if (g) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
       });
     }
     t.needsUpdate = true;
+    this.writeFill();
+    this.choose(this.eye);
   }
 
+  /** How much of the faint light at night a room needs: a lit one nothing at all. */
+  private writeFill() {
+    const t = this.texTab, l = this.light;
+    if (!t || !l) return;
+    const w = t.image.width * 4, d = t.image.data as unknown as Float32Array, c = (id: number, k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k];
+    for (let id = 1; id <= l.map.spaces.length; id++) d[id * w + 14] = Math.max(0, 1 - (0.2126 * c(id, 0) + 0.7152 * c(id, 1) + 0.0722 * c(id, 2)) / DARK);
+    t.needsUpdate = true;
+  }
+
+  // ------------------------------------------------------------ shadows of the lamps
+
+  /** How many lamps have shadows (0: none). */
+  setShades(count: number) {
+    if (count === (this.shades?.count ?? 0)) return;
+    this.shades?.dispose();
+    this.shades = count ? new LampShades(count) : null;
+    this.choose(this.from);
+  }
+
+  /** Things moved: the shadows of the lamps do too. */
+  touch() { this.shades?.touch(); }
+
+  /** The graphics card was reset. */
+  restored() { this.shades?.forget(); this.tellShades(); }
+
+  /** Are shadows of lamps still to be drawn? */
+  get shadesLeft() { return this.shades?.left ?? 0; }
+
+  /** The lamps of the camera's room come first, then the nearest others. */
+  private choose(p: THREE.Vector3) {
+    this.from.copy(p); this.fromRoom = this.near;
+    const far = (s: ShadeLamp) => Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z);
+    this.shades?.want(this.stands.slice().sort((a, b) => Number(b.room === this.near) - Number(a.room === this.near) || far(a.lamp) - far(b.lamp)).map((s) => s.lamp));
+    this.tellShades();
+  }
+
+  private tellShades() {
+    const t = this.texTab, d = t?.image.data as unknown as Float32Array;
+    if (!t) return;
+    for (const s of this.stands) { const c = this.shades?.code(s.lamp.key) ?? 0; if (Math.abs(d[s.at] - c) > 1e-6) { d[s.at] = c; t.needsUpdate = true; } }
+  }
+
+  /** Draws what is missing of the lamps' shadows, for at most so many lamps. */
+  drawShades(r: THREE.WebGLRenderer, scene: THREE.Object3D, most: number) { if (this.shades?.draw(r, scene, most)) this.tellShades(); }
+
   private drop() {
-    this.light = null; this.map = null; this.lampKey = '';
+    this.light = null; this.map = null; this.lampKey = ''; this.stands = [];
     clearTimeout(this.told); this.told = undefined;
     for (const t of [this.texMap, this.texTab, this.texSH]) t?.dispose();
     this.texMap = null; this.texTab = null; this.texSH = null;
@@ -260,11 +320,12 @@ export class Rooms {
     U.uRoomMap.value = this.texMap!; U.uRoomTab.value = this.texTab!; U.uRoomSH.value = this.texSH!;
     U.uRoomAt.value.set(l.map.x, l.map.y, 1 / l.map.cell, l.map.levels.length + 1);
     U.uRoomSize.value.set(l.map.w, l.map.h, outside, fill);
+    if (this.shades) { U.uShade.value = this.shades.picture; U.uShadeAt.value.set(1 / ROW, ROW / this.shades.count); }
     l.map.levels.forEach((q, i) => U.uRoomZ.value[i].set(floorOf(l.map, i), q.z));
-    try { draw(); } finally { U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; }
+    try { draw(); } finally { U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; U.uShade.value = null; }
   }
 
-  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
+  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.setShades(0); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
 }
 
 /** The average light that a lamp of strength 1 gives to its room (as the mean of all directions). */

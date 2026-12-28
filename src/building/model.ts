@@ -35,7 +35,7 @@ export type BPrim =
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
-export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean }
+export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number }
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
@@ -333,6 +333,9 @@ const NOT_BUILT = new Set<keyof BuildingData>(['annotations', 'measures', 'measu
 const partsOf = (d: BuildingData) => new Map(Object.entries(d).filter(([k]) => !NOT_BUILT.has(k as keyof BuildingData)).map(([k, v]) => [k, [v, Array.isArray(v) ? v.length : 0] as const]));
 const sameParts = (a: ReturnType<typeof partsOf>, b: ReturnType<typeof partsOf>) => a.size === b.size && [...a].every(([k, [v, n]]) => { const o = b.get(k); return !!o && o[0] === v && o[1] === n; });
 
+/** 6.1: how far a lamp reaches below its light: all of it when it hangs or sits on a wall; a standing lamp has only its shade there, and its foot far below. */
+const lampBody = (f: Furniture, lz: number) => Math.round((f.elev > 600 || lz < 700 ? lz : Math.min(lz, 170)) + 8);
+
 export function buildModel(d: BuildingData, state: ViewState = 'proposed'): BuildingModel {
   const parts = partsOf(d);
   if (cache && cache.state === state && sameParts(cache.parts, parts)) return cache.m;
@@ -504,7 +507,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         const lz = own ? own[2] : it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
         const c = rotatePt(v2(f.p.x + (own ? own[0] : 0), f.p.y + (own ? own[1] : 0)), f.rot, f.p);
         const ra = (f.rot * Math.PI) / 180;
-        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative, ...(it.light.fire ? { fire: true } : {}), ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
+        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: x?.down ? 'spot' : it.light.type, decorative: !!it.light.decorative, ...(it.light.fire ? { fire: true } : {}), body: lampBody(f, lz), ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
       }
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);

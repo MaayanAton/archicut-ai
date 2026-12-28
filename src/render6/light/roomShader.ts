@@ -4,6 +4,7 @@
 // them out of the next one. Outside, all stays as it was: the sky and the landscape around.
 
 import * as THREE from 'three';
+import { FAR, ROW, SIDE, SPREAD } from './shades';
 
 /** Most levels of a building that the map holds. */
 export const LEVELS = 8;
@@ -19,6 +20,9 @@ sh0.format = THREE.RGBAFormat; sh0.type = THREE.HalfFloatType; tiny(sh0);
 /** Stand-ins while there is no light of rooms (every sampler of a program must have a picture of its kind). */
 export const EMPTY = { map: map0, tab: tab0, sh: sh0 };
 
+/** The soft edge of a shadow in a moving view: four looks, at ± these two places, px. */
+export const SOFT = [1.1, 0.5, -0.5, 1.1] as const;
+
 /** Shared by all materials. at.w = 0: not in use (previews, sheets, and views without rooms). */
 export const ROOM = {
   uRoomMap: { value: map0 as THREE.DataArrayTexture },
@@ -28,6 +32,10 @@ export const ROOM = {
   uRoomAt: { value: new THREE.Vector4() },
   /** Cells along x and y; how much of the light outside is shown (less while the camera is in a dim room). */
   uRoomSize: { value: new THREE.Vector4(1, 1, 1, 0) },
+  /** What the lamps see from above (shades.ts), the size of a square in it, and the two directions of the soft edge, px. */
+  uShade: { value: null as THREE.DepthTexture | null },
+  uShadeAt: { value: new THREE.Vector2(1, 1) },
+  uShadeSoft: { value: new THREE.Vector4(...SOFT) },
   /** Per level: from which height it counts, and its floor. */
   uRoomZ: { value: Array.from({ length: LEVELS }, () => new THREE.Vector2()) },
 };
@@ -47,6 +55,9 @@ uniform highp sampler3D uRoomSH;
 uniform highp vec4 uRoomAt;
 uniform highp vec4 uRoomSize;
 uniform highp vec2 uRoomZ[ ${LEVELS} ];
+uniform highp sampler2DShadow uShade;
+uniform highp vec2 uShadeAt;
+uniform highp vec4 uShadeSoft;
 struct RoomHit { int id; int other; float share; };
 struct RoomSH { vec4 r; vec4 g; vec4 b; };
 
@@ -106,6 +117,23 @@ void roomLamp( const in highp vec4 a, const in highp vec4 b, const in highp vec4
 	}
 	color = b.rgb * f;
 }
+
+// How much of a lamp is seen from p (n: which way the surface faces): code tells the lamp's square and where its own body ends.
+float lampSeen( const in highp float code, const in highp vec3 lamp, const in highp vec3 p, const in vec3 n ) {
+	highp float tile = floor( code ) - 1.0, near = fract( code ) * 4096.0;
+	highp vec3 d = p - lamp;
+	d += n * ( 5.0 + ${(2.6 * 2 * SPREAD / SIDE).toFixed(5)} * max( 0.0, - d.z ) );
+	highp float z = - d.z;
+	if ( z <= near ) return 1.0;
+	highp vec2 u = d.xy / ( z * ${SPREAD.toFixed(3)} );
+	float edge = max( abs( u.x ), abs( u.y ) );
+	if ( edge >= 0.97 ) return 1.0;
+	highp float at = ${FAR.toFixed(1)} / ( ${FAR.toFixed(1)} - near ) * ( 1.0 - near / z );
+	highp vec2 c = ( vec2( mod( tile, ${ROW.toFixed(1)} ), floor( tile / ${ROW.toFixed(1)} ) ) + 0.5 + 0.5 * u ) * uShadeAt;
+	highp vec2 a = uShadeSoft.xy * uShadeAt / ${SIDE.toFixed(1)}, b = uShadeSoft.zw * uShadeAt / ${SIDE.toFixed(1)};
+	float s = texture( uShade, vec3( c + a, at ) ) + texture( uShade, vec3( c - a, at ) ) + texture( uShade, vec3( c + b, at ) ) + texture( uShade, vec3( c - b, at ) );
+	return mix( 0.25 * s, 1.0, smoothstep( 0.8, 0.97, edge ) );
+}
 #endif
 `;
 
@@ -122,7 +150,8 @@ C.lights_fragment_begin += /* glsl */`
 	#endif
 	if ( uRoomAt.w > 0.5 ) {
 		highp vec3 roomP = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
-		roomHit = roomOf( roomP + 60.0 * normalize( ( vec4( nonPerturbedNormal, 0.0 ) * viewMatrix ).xyz ) );
+		vec3 roomG = normalize( ( vec4( nonPerturbedNormal, 0.0 ) * viewMatrix ).xyz );
+		roomHit = roomOf( roomP + 60.0 * roomG );
 		if ( roomHit.id > 0 ) {
 			roomGrid( roomHit.id, roomP, 1.0 - roomHit.share, roomSH );
 			if ( roomHit.share > 0.0 ) roomGrid( roomHit.other, roomP, roomHit.share, roomSH );
@@ -135,7 +164,13 @@ C.lights_fragment_begin += /* glsl */`
 			for ( int i = 0; i < n; i ++ ) {
 				int x = ${HEAD} + i * ${PER_LAMP};
 				vec3 dir;
-				roomLamp( texelFetch( uRoomTab, ivec2( x, rid ), 0 ), texelFetch( uRoomTab, ivec2( x + 1, rid ), 0 ), texelFetch( uRoomTab, ivec2( x + 2, rid ), 0 ), roomP, directLight.color, dir );
+				highp vec4 lampA = texelFetch( uRoomTab, ivec2( x, rid ), 0 ), lampH = texelFetch( uRoomTab, ivec2( x + 2, rid ), 0 );
+				roomLamp( lampA, texelFetch( uRoomTab, ivec2( x + 1, rid ), 0 ), lampH, roomP, directLight.color, dir );
+				#ifdef CLEAR_GLASS
+					// The clear shade of a lamp is not lit up by the bulb inside it.
+					directLight.color *= smoothstep( 120.0, 500.0, distance( lampA.xyz, roomP ) );
+				#endif
+				if ( lampH.w >= 1.0 ) directLight.color *= lampSeen( lampH.w, lampA.xyz, roomP, dot( roomG, dir ) < 0.0 ? - roomG : roomG );
 				directLight.color *= part;
 				directLight.direction = normalize( ( viewMatrix * vec4( dir, 0.0 ) ).xyz );
 				directLight.visible = true;
@@ -153,7 +188,8 @@ C.lights_fragment_maps = /* glsl */`
 #if defined( ROOM_LIGHT ) && defined( STANDARD )
 	if ( roomHit.id > 0 ) {
 		vec3 roomN = normalize( ( vec4( geometryNormal, 0.0 ) * viewMatrix ).xyz );
-		irradiance *= uRoomSize.w;
+		// (A dark room is not black: a little of the night's own light.)
+		irradiance *= uRoomSize.w * texelFetch( uRoomTab, ivec2( 3, roomHit.id ), 0 ).z;
 		#ifdef THROUGH
 			iblIrradiance = PI * mix( roomOn( roomSH, roomN ), roomOn( roomSH, - roomN ), THROUGH );
 		#else

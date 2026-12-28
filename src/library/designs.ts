@@ -30,6 +30,10 @@ export interface Design {
   cut: boolean;
   /** Lamps: where the light is, as parts of the width, the depth (from the middle) and the height. */
   light?: [number, number, number];
+  /** Lamps whose shade does not shine itself: where their bulbs are. */
+  bulbs?: [number, number, number][];
+  /** The shade lets nothing through: the light goes down only. */
+  down?: boolean;
   /** Hanging lamps: the cable or rod, from and to, as parts of the height. Under it is the lamp, above it the plate on the ceiling. */
   hang?: [number, number];
   /** Where the model comes from, for the credits. */
@@ -38,12 +42,12 @@ export interface Design {
   blocks?: Block[];
 }
 type Block = [number, number, number, ...number[][]];
-interface Raw { id: string; k: string[]; n: string; s: [SlotFamily, string, string, number, number][]; z: [number, number, number]; t?: string; side?: 1; cut?: 1; flat?: 1; ph?: 1; l?: [number, number, number]; hang?: [number, number]; p?: Block[] }
+interface Raw { id: string; k: string[]; n: string; s: [SlotFamily, string, string, number, number][]; z: [number, number, number]; t?: string; side?: 1; cut?: 1; flat?: 1; ph?: 1; l?: [number, number, number]; b?: [number, number, number][]; dn?: 1; hang?: [number, number]; p?: Block[] }
 
 export const DESIGNS: Design[] = (raw as unknown as Raw[]).map((r) => ({
   id: r.id, kinds: r.k, label: r.n, slots: r.s.map(([family, label, color, rough, metal]) => ({ family, label, color, rough, metal })), w: r.z[0], d: r.z[1], h: r.z[2],
   styles: (r.t ?? '').split(' ').filter(Boolean), side: !!r.side, cut: !!r.cut, source: r.ph ? 'polyhaven' : 'abo',
-  ...(r.l ? { light: r.l } : {}), ...(r.hang ? { hang: r.hang } : {}), ...(r.p ? { blocks: r.p } : {}),
+  ...(r.l ? { light: r.l } : {}), ...(r.b?.length ? { bulbs: r.b } : {}), ...(r.dn ? { down: true } : {}), ...(r.hang ? { hang: r.hang } : {}), ...(r.p ? { blocks: r.p } : {}),
 }));
 
 const BY_ID = new Map(DESIGNS.map((d) => [d.id, d]));
