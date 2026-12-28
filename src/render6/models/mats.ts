@@ -9,7 +9,7 @@ import { itemLightColor, slotFinish } from '../../building/model';
 import { mat } from '../../materials/catalog';
 import { finishMaterial, finishRepeat } from '../../materials/three';
 import { richFinish, type FinishLike } from '../../materials/finish';
-import { thinGlass, weaveNormal } from '../pbr';
+import { thinGlass } from '../pbr';
 
 const cache = new Map<string, THREE.Material>();
 const repOf = new WeakMap<THREE.Material, { w: number; h: number }>();
@@ -20,14 +20,8 @@ function phys(key: string, make: () => THREE.MeshPhysicalMaterial, rep = { w: 10
   return m;
 }
 
-export function fabricMat(color: string, rough = 0.92): THREE.Material {
-  return phys(`fab|${color}|${rough}`, () => {
-    const m = new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0, sheen: 0.85, sheenRoughness: 0.7, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.4) });
-    const n = weaveNormal();
-    if (n) { m.normalMap = n; m.normalScale.set(0.35, 0.35); }
-    return m;
-  }, { w: 24, h: 24 });
-}
+/** Upholstery and bed linen in one colour. */
+export const fabricMat = (color: string, rough = 0.92): THREE.Material => fromFinish({ material: rough > 0.94 ? 'linen' : 'fabric', color, rough });
 export const lacquerMat = (color: string, rough = 0.32) => phys(`lac|${color}|${rough}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.15 }));
 export const matteMat = (color: string, rough = 0.75) => phys(`mat|${color}|${rough}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0 }));
 export const metalMat = (color: string, rough = 0.28) => phys(`met|${color}|${rough}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0.92 }));
@@ -48,7 +42,7 @@ export const matRepeat = (m: THREE.Material) => repOf.get(m) ?? (m.userData.rep 
 /** A material from a finish, remembering its repeat size. */
 function fromFinish(f: FinishLike): THREE.Material {
   const m = finishMaterial(f);
-  if (!repOf.has(m)) { const r = finishRepeat(f); repOf.set(m, r); m.userData.rep = r; }
+  if (!repOf.has(m)) { const { w, h } = finishRepeat(f), r = { w, h }; repOf.set(m, r); m.userData.rep = r; }
   return m;
 }
 

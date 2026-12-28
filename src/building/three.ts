@@ -11,7 +11,7 @@ import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, inFinalMaterials, setV6 } from '../materials/three';
-import { normalMapOf, plasterNormal, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
+import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
 
@@ -40,8 +40,9 @@ export function setBuildingLook(on: boolean) {
   clearGroupCache();
 }
 
-/** Repeat of the fine plaster relief on plain walls, mm. */
-const PLASTER_REP = 900;
+/** 6.1: plain walls, ceilings and columns are painted: the fine relief that a roller leaves. */
+const painted = (color: string): FinishLike => ({ material: 'paint', color });
+const PAINT_REP = () => finishRepeat(PAINT).w, PAINT = painted('#ffffff');
 
 function v6Material(color: string, role: string, gt?: string): THREE.Material {
   if (role === 'glass') return thinGlass((gt as GlassType) || 'clear', color);
@@ -50,14 +51,13 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
   if (role === 'water') return waterMaterial(color, 0.5, false);
   if (role === 'lamp') return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.4 });
   if (role === 'metal') return new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.9 });
-  const plaster = role === 'wall' || role === 'ceiling' || role === 'column' || role === 'beam' || role === 'slab';
+  if (role === 'wall' || role === 'ceiling' || role === 'column' || role === 'beam' || role === 'slab') return finishMaterial(painted(color));
   const m = new THREE.MeshPhysicalMaterial({
     color,
     roughness: role === 'frame' ? 0.42 : role === 'leaf' ? 0.5 : role === 'roof' ? 0.82 : role === 'stair' ? 0.6 : role === 'furniture' ? 0.62 : 0.9,
     metalness: role === 'frame' ? 0.35 : 0,
     clearcoat: role === 'leaf' ? 0.25 : 0,
   });
-  if (plaster) { const nm = plasterNormal(); if (nm) { m.normalMap = nm; m.normalScale.set(0.35, 0.35); m.userData.rep = PLASTER_REP; } }
   return m;
 }
 
@@ -128,15 +128,8 @@ const floorMatCache = new Map<string, THREE.Material>();
 function floorMaterial(f: FloorFinish): THREE.Material {
   const tex = patternTexture(f);
   if (!tex) return bMaterial(f.color, 'finish');
-  const key = `${bV6.on ? 6 : 5}|${f.material}|${f.color}|${f.tileW}|${f.tileH}`;
+  const key = `${f.material}|${f.color}|${f.tileW}|${f.tileH}`;
   let m = floorMatCache.get(key);
-  if (!m && bV6.on) {
-    const pm = new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.55, metalness: 0, clearcoat: 0.15 });
-    const nm = normalMapOf(tex);
-    if (nm) { pm.normalMap = nm; pm.normalScale.set(0.6, 0.6); }
-    m = pm;
-    floorMatCache.set(key, m);
-  }
   if (!m) { m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0 }); floorMatCache.set(key, m); }
   return m;
 }
@@ -243,7 +236,8 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
     if (!noTop) top.push(all[i].x, all[i].y, zt[i], all[j].x, all[j].y, zt[j], all[k].x, all[k].y, zt[k]);
     if (!noBot) caps.push(all[i].x, all[i].y, zb[i], all[k].x, all[k].y, zb[k], all[j].x, all[j].y, zb[j]);
   }
-  const texAll: FinishLike | undefined = pr.tex ?? (pr.floor && isRich(pr.floor) ? pr.floor : undefined);
+  // 6.1: floors of 3.0 show their real material too in the realistic look, in their own colour, size and direction.
+  const texAll: FinishLike | undefined = pr.tex ?? (pr.floor && (isRich(pr.floor) || bV6.on) ? pr.floor : undefined);
   if (texAll) {
     // 4.0: the finish on the top and bottom faces, in plan coordinates (5.0: a grain turned along the part).
     const tTop = pr.grain !== undefined ? { ...texAll, angle: (texAll.angle ?? 0) + pr.grain } : texAll;
@@ -374,10 +368,10 @@ export function solidGroup(s: BSolid): THREE.Group {
     if (bV6.on) {
       // 6.0: curved surfaces (domes, vaults, arches, columns, curtains) are shaded smoothly across their facets;
       // edges sharper than 35° (wall corners, reveals) stay crisp. Plain surfaces get texture coordinates for the
-      // fine plaster relief.
+      // relief of their paint.
       if (!b.uv && (b.mat as THREE.MeshPhysicalMaterial).normalMap) {
         g.computeVertexNormals();
-        boxUVmm(g, (b.mat.userData.rep as number) ?? PLASTER_REP);
+        boxUVmm(g, PAINT_REP());
       }
       creasedNormals(g, 35);
     } else if (b.smooth) creasedNormals(g, 35);

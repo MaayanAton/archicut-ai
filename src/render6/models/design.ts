@@ -10,6 +10,7 @@ import { itemLightColor, slotFinish } from '../../building/model';
 import { fitDesign, type Design, type DesignSlot } from '../../library/designs';
 import { forgetLooks, forgetModels, viewLook, type Look, type Model } from '../../library/store';
 import { finishMaterial, finishRepeat, v6 } from '../../materials/three';
+import { SurfaceMaterial } from '../../surface/material';
 import { mirrorMat } from './mats';
 import { thinGlass } from '../pbr';
 
@@ -113,8 +114,9 @@ function slotMaterial(x: Design, i: number, f: Furniture, m: Model, look: Look, 
     const key = `over|${base.uuid}|${x.id}|${look}`;
     let over = cache.get(key) as THREE.MeshPhysicalMaterial | undefined;
     if (!over) {
-      over = base.clone(); over.normalMap = secondRelief(maps); over.normalScale.set(1, 1); over.userData = { ...base.userData };
-      patch(over, null, 'over');
+      const folds = secondRelief(maps)!;
+      over = base.clone(); over.userData = { ...base.userData };
+      if (over instanceof SurfaceMaterial) over.over(folds); else { over.normalMap = folds; over.normalScale.set(1, 1); patch(over, null, 'over'); }
       over.userData.uv1 = uvRange(m);
       keep(key, over);
     }

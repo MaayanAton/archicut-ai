@@ -114,10 +114,10 @@ function bedModel(pillows: number): Model {
     b.add(m.isFabric(2) ? frame : fabricMat(tone(m.color(2), 0.05)), cushion(-w / 2, d / 2 - head, 80, w / 2, d / 2, Math.max(h, matTop + 380), 0.08, 30));
     // Mattress, then the duvet hanging over the sides and folded back at the top.
     b.add(fabricMat('#f4f2ee', 0.95), cushion(-w / 2 + 12, -d / 2 + 12, frameTop - 5, w / 2 - 12, d / 2 - head - 8, matTop - 30, 0.12, 50));
-    const duv = m.isFabric(1) ? m.slot(1) : fabricMat(m.color(1));
+    const duv = m.isFabric(1) ? m.slot(1) : fabricMat(m.color(1), 0.95);
     const dl = d - head - 420;
     b.add(duv, cushion(-w / 2 - 6, -d / 2 + 4, frameTop + 60, w / 2 + 6, -d / 2 + 4 + dl, matTop + 10, 0.2, 60));
-    b.add(fabricMat('#f7f6f2'), cushion(-w / 2 + 2, -d / 2 + dl - 120, matTop - 40, w / 2 - 2, -d / 2 + dl + 60, matTop + 30, 0.3, 40));
+    b.add(fabricMat('#f7f6f2', 0.95), cushion(-w / 2 + 2, -d / 2 + dl - 120, matTop - 40, w / 2 - 2, -d / 2 + dl + 60, matTop + 30, 0.3, 40));
     // A throw across the foot of the bed.
     b.add(fabricMat(tone(m.color(1), -0.12)), cushion(-w / 2 - 10, -d / 2 + 60, frameTop + 40, w / 2 + 10, -d / 2 + 520, matTop + 22, 0.2, 40));
     // Pillows.
@@ -127,7 +127,7 @@ function bedModel(pillows: number): Model {
       const p = cushion(x0, -170, -60, x0 + pw, 170, 60, 0.5, 70);
       p.rotateX(-0.25);
       p.translate(0, d / 2 - head - 220, matTop + 55);
-      b.add(fabricMat('#fbfaf7'), p);
+      b.add(fabricMat('#fbfaf7', 0.95), p);
     }
   };
 }

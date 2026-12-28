@@ -5,6 +5,7 @@
 import LibraryWorker from './worker?worker&inline';
 import { decode, type Done, type Pics, type Shape } from './decode';
 import { designById } from './designs';
+import { libraryFile } from './file';
 
 /** Size of the pictures: up to 256 px for the lightest view, up to 512 px for the ordinary one, or as they are in the file. */
 export type Look = 'low' | 'view' | 'full';
@@ -25,22 +26,6 @@ const failed = new Map<string, number>();
 const listeners = new Set<(id: string) => void>();
 /** Called with the id of every model that has arrived for the view, or could not come. */
 export function onModel(fn: (id: string) => void): () => void { listeners.add(fn); return () => { listeners.delete(fn); }; }
-
-/** A file of the library kept inside the page (offline file). */
-function inPage(name: string): Uint8Array | null {
-  const t = typeof document === 'undefined' ? null : document.getElementById(`lib:${name}`)?.textContent;
-  if (!t) return null;
-  const s = atob(t), b = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
-  return b;
-}
-async function file(id: string): Promise<ArrayBuffer> {
-  const own = inPage(`models/${id}.acm`);
-  if (own) return own.buffer as ArrayBuffer;
-  const r = await fetch(`${import.meta.env.BASE_URL}library/models/${id}.acm`);
-  if (!r.ok) throw new Error(`model ${id}: ${r.status}`);
-  return r.arrayBuffer();
-}
 
 // ---------------------------------------------------------------- unpacking, in a worker
 
@@ -80,7 +65,7 @@ export function loadModel(id: string, look: Look): Promise<Model> {
   if (on) return on;
   const p = (async () => {
     let f = files.get(id);
-    if (!f) { f = file(id); files.set(id, f); f.catch(() => files.delete(id)); }
+    if (!f) { f = libraryFile(`models/${id}.acm`); files.set(id, f); f.catch(() => files.delete(id)); }
     const d = await unpack(id, await f, MAX[look]), m = models.get(id) ?? { id, shape: d.shape, pics: {} };
     m.pics[look] = d.pics;
     models.set(id, m);

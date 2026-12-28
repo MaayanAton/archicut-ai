@@ -7,6 +7,7 @@ import type { Part } from '../../building/furniture';
 import { type Builder, cyl, rbox } from './kit';
 import type { ItemMats } from './mats';
 import { WIND_TIME } from '../wind';
+import { SurfaceMaterial } from '../../surface/material';
 
 /** Softness of the edges by part size: small parts get small rounds. */
 const edge = (a: number, b: number, c: number, soft: boolean) => Math.min(soft ? 22 : 5, Math.min(a, b, c) * (soft ? 0.25 : 0.12));
@@ -138,8 +139,7 @@ function clothWind(m: THREE.Material): THREE.Material {
   if (c) return c;
   const w = m.clone();
   w.userData = { ...m.userData, cloth: true };
-  w.customProgramCacheKey = () => 'cloth-wind';
-  w.onBeforeCompile = (sh) => {
+  const sway = (sh: THREE.WebGLProgramParametersWithUniforms) => {
     sh.uniforms.uWindT = WIND_TIME;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uWindT;')
@@ -148,6 +148,8 @@ function clothWind(m: THREE.Material): THREE.Material {
         float hang = clamp(1.0 - position.z / 2600.0, 0.0, 1.0);
         transformed.y += (sin(uWindT * 0.9 + position.x * 0.0035) * 0.7 + sin(uWindT * 1.7 + position.x * 0.009 + 1.3) * 0.3) * 22.0 * hang * hang;`);
   };
+  if (w instanceof SurfaceMaterial) w.more = { key: 'cloth-wind', patch: sway };
+  else { w.customProgramCacheKey = () => 'cloth-wind'; w.onBeforeCompile = sway; }
   windCache.set(m, w);
   return w;
 }

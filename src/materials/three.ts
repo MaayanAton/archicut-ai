@@ -5,6 +5,10 @@ import * as THREE from 'three';
 import { resolveFinish, type FinishLike } from './finish';
 import { drawTexture, repeatMM, texKey, type TexSpec } from './texture';
 import { normalMapOf, reliefOf, thinGlass } from '../render6/pbr';
+import type { Recipe } from '../surface/compose';
+import { SurfaceMaterial } from '../surface/material';
+import { recipeOf, tintOf } from '../surface/recipes';
+import { onSurfaces, surfaceOf } from '../surface/store';
 
 /**
  * 6.0: physically based looks (relief maps, sheen on fabrics, clear coat on polished stone, thin glass) and a scene
@@ -28,9 +32,9 @@ export function setCustomImages(list: { id: string; dataUrl: string }[] | undefi
   images = new Map((list ?? []).map((i) => [i.id, i.dataUrl]));
 }
 
-/** Views that must redraw when an image texture finishes loading. */
+/** Views that must redraw when an image texture finishes loading, or when pictures of finishes have arrived. */
 const listeners = new Set<() => void>();
-export function onTextureLoaded(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
+export function onTextureLoaded(fn: () => void) { listeners.add(fn); const off = onSurfaces(fn); return () => { listeners.delete(fn); off(); }; }
 
 function canvasTexture(spec: TexSpec, maxPx: number): THREE.Texture | null {
   const key = `${texKey(spec)}|${maxPx}`;
@@ -106,7 +110,7 @@ function studioEnv(): THREE.CubeTexture | null {
 
 export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide): THREE.Material {
   const r = resolveFinish(f);
-  const key = `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}|${v6.on ? `6${v6.normalMaps ? 'n' : ''}${v6.texPx}${v6.sceneEnv ? 'e' : ''}` : ''}`;
+  const key = v6.on ? `6|${r.def.id}|${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${side}|${v6.sceneEnv}|${r.img ? `${v6.normalMaps}${v6.texPx}` : ''}` : `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}|`;
   const hit = matCache.get(key);
   if (hit) return hit;
   if (v6.on) { const m = finishMaterial6(r, side); matCache.set(key, m); return m; }
@@ -129,35 +133,43 @@ export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide
   return m;
 }
 
+/** Recipes of the finishes that are in use: they are asked for at every corner of a wall. */
+const recipes = new WeakMap<FinishLike, Recipe | null>();
+function recipeFor(f: FinishLike): Recipe | null {
+  let r = recipes.get(f);
+  if (r === undefined) { r = recipeOf(resolveFinish(f)); recipes.set(f, r); }
+  return r;
+}
+
 /** Size of one texture repeat of a finish, mm (for texture coordinates); images use the finish's tile size. */
 export function finishRepeat(f: FinishLike): { w: number; h: number } {
+  if (v6.on) { const p = recipeFor(f); if (p) return p; }
   const r = resolveFinish(f);
   if (r.img) return { w: r.spec.tw, h: r.spec.th };
   return repeatMM(r.spec);
 }
 
-/** 6.0: the physically based material of a finish (see v6). Same colour, texture and size as 5.0. */
+/**
+ * 6.0: the physically based material of a finish (see v6). 6.1: with the composed picture of its surface: photographed
+ * wood, stone and cloth, cut and laid at the size and in the colours of the finish.
+ */
 function finishMaterial6(r: ReturnType<typeof resolveFinish>, side: THREE.Side): THREE.Material {
   const pat = r.def.pattern;
   if (pat === 'glass' || pat === 'glass-deco' || r.def.cat === 'glass') {
     if (pat === 'glass-deco' || r.opacity > 0.7) return thinGlass(r.rough > 0.3 ? 'frosted' : 'textured', r.spec.color);
     return thinGlass(r.metal > 0.4 ? 'reflective' : r.opacity > 0.4 ? 'tinted' : 'clear', r.spec.color);
   }
-  const map = r.img ? imageTexture(r.img) : r.textured ? canvasTexture(r.spec, v6.texPx) : null;
-  const clear = r.opacity < 0.99;
-  const rel = reliefOf(r.def);
-  const m = new THREE.MeshPhysicalMaterial({
-    color: map ? 0xffffff : r.spec.color,
-    map,
-    roughness: r.rough,
-    metalness: r.metal,
-    transparent: clear,
-    opacity: r.opacity,
-    depthWrite: !clear,
-    side: clear ? THREE.DoubleSide : side,
-  });
-  if (map && v6.normalMaps && !r.img) {
-    const nm = normalMapOf(map);
+  const clear = r.opacity < 0.99, rel = reliefOf(r.def), recipe = recipeOf(r), surface = surfaceOf(r, recipe);
+  const o: THREE.MeshPhysicalMaterialParameters = { metalness: r.metal, transparent: clear, opacity: r.opacity, depthWrite: !clear, side: clear ? THREE.DoubleSide : side };
+  let m: THREE.MeshPhysicalMaterial;
+  if (surface) {
+    m = new SurfaceMaterial(surface, o);
+    // Pictures of one plain colour are grey, and the material brings the colour.
+    if (recipe?.tint) { const t = tintOf(recipe.tint); m.color.setRGB(t[0], t[1], t[2], THREE.LinearSRGBColorSpace); }
+  } else {
+    // The user's own picture, water, or a plain colour (lacquer, polished metal).
+    const map = r.img ? imageTexture(r.img) : r.textured && r.def.cat === 'water' ? canvasTexture(r.spec, v6.texPx) : null, nm = map && !r.img && v6.normalMaps ? normalMapOf(map) : null;
+    m = new THREE.MeshPhysicalMaterial({ ...o, color: map ? 0xffffff : r.spec.color, map, roughness: r.rough });
     if (nm) { m.normalMap = nm; m.normalScale.set(rel.normal, rel.normal); }
   }
   if (rel.sheen) { m.sheen = rel.sheen; m.sheenRoughness = 0.75; m.sheenColor = new THREE.Color(r.spec.color).lerp(new THREE.Color('#ffffff'), 0.35); }

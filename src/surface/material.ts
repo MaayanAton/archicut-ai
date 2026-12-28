@@ -1,0 +1,82 @@
+// 6.1: the 3D material of a composed surface: its colour and roughness come from one picture and its relief from another,
+// both packed for the graphics card. A copy of the material shows the same surface.
+
+import * as THREE from 'three';
+import type { Surface } from './store';
+
+type Shader = THREE.WebGLProgramParametersWithUniforms;
+/** A further change of the shader (cloth that moves), with a name of its own. */
+export interface More { key: string; patch(sh: Shader): void }
+
+/** The slopes of the relief: directions T and B on the surface, both one mm long whatever the size of the picture. */
+const TILT = (map: string, uv: string, frame: string) => `
+  vec2 slope = ( texture2D( ${map}, ${uv} ).xy * 255.0 - 128.0 ) / 127.0 * uGain * normalScale;
+  normal = normalize( normal + ${frame}[0] * ( slope.x * inversesqrt( max( 1e-12, dot( ${frame}[0], ${frame}[0] ) ) ) ) + ${frame}[1] * ( slope.y * inversesqrt( max( 1e-12, dot( ${frame}[1], ${frame}[1] ) ) ) ) );`;
+
+export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
+  surface: Surface | null;
+  /** The folds and seams of a model (packed relief picture of its own), under the relief of the surface. */
+  folds: THREE.Texture | null = null;
+  more: More | null = null;
+
+  constructor(surface: Surface | null = null, o: THREE.MeshPhysicalMaterialParameters = {}) {
+    super({ ...o, roughness: 1, ...(surface ? { map: surface.map, ...(surface.slope ? { normalMap: surface.slope } : {}) } : {}) });
+    this.surface = surface;
+  }
+
+  /** The surface over the folds of a model, whose relief is read with its own coordinates. */
+  over(folds: THREE.Texture): this {
+    this.folds = folds; this.normalMap = folds;
+    this.defines = { ...this.defines, FOLDS: '', ...(this.surface?.slope ? { FOLDS_RELIEF: '' } : {}) };
+    return this;
+  }
+
+  override copy(from: SurfaceMaterial): this {
+    super.copy(from);
+    this.surface = from.surface; this.more = from.more;
+    if (from.folds) this.over(from.folds);
+    return this;
+  }
+
+  override onBeforeRender(): void { this.surface?.touch(); }
+
+  override customProgramCacheKey(): string { return `surface|${this.more?.key ?? ''}`; }
+
+  override onBeforeCompile(sh: Shader): void {
+    const s = this.surface;
+    sh.uniforms.uGain = s?.gain ?? { value: 0 };
+    if (this.folds) sh.uniforms.uSlope = { value: s?.slope ?? null };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', `uniform float uGain;
+#ifdef FOLDS_RELIEF
+uniform sampler2D uSlope;
+#endif
+void main() {`)
+      .replace('#include <map_fragment>', `
+#ifdef USE_MAP
+  vec4 surfaceTexel = texture2D( map, vMapUv );
+  diffuseColor.rgb *= surfaceTexel.rgb;
+#endif`)
+      .replace('#include <roughnessmap_fragment>', `
+float roughnessFactor = roughness;
+#ifdef USE_MAP
+  roughnessFactor *= surfaceTexel.a;
+#endif`)
+      .replace('#include <normal_fragment_maps>', `
+#ifdef FOLDS
+  vec3 foldN = vec3( texture2D( normalMap, vNormalMapUv ).xy * 2.0 - 1.0, 0.0 );
+  foldN.z = sqrt( max( 0.05, 1.0 - dot( foldN.xy, foldN.xy ) ) );
+  normal = normalize( tbn * foldN );
+  #ifdef FOLDS_RELIEF
+  mat3 own = getTangentFrame( - vViewPosition, normal, vMapUv );
+  #ifdef DOUBLE_SIDED
+  own[0] *= faceDirection; own[1] *= faceDirection;
+  #endif
+  ${TILT('uSlope', 'vMapUv', 'own')}
+  #endif
+#elif defined( USE_NORMALMAP_TANGENTSPACE )
+  ${TILT('normalMap', 'vNormalMapUv', 'tbn')}
+#endif`);
+    this.more?.patch(sh);
+  }
+}

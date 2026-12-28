@@ -1005,13 +1005,13 @@ function outdoor(x: Ctx) {
 }
 
 /** Draws one repeat of a texture on a canvas (its size is chosen here from the repeat size). */
-export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512): void {
+export function drawTexture(canvas: HTMLCanvasElement | OffscreenCanvas, s: TexSpec, maxPx = 512): void {
   const rep = repeatMM(s);
   // 5.0 seamless textures use the pixel budget of a square on their (long) repeat, so the short side keeps its detail.
   const k = SEAMLESS5.has(s.pattern) ? Math.min(maxPx / Math.sqrt(rep.w * rep.h), 2048 / Math.max(rep.w, rep.h), 4) : Math.min(maxPx / rep.w, maxPx / rep.h, 4);
   const W = Math.max(8, Math.round(rep.w * k)), H = Math.max(8, Math.round(rep.h * k));
   canvas.width = W; canvas.height = H;
-  const g = canvas.getContext('2d');
+  const g = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!g) return;
   const x: Ctx = { g, W, H, k: W / rep.w, s, c1: rgb(s.color), c2: rgb(s.color2), cg: rgb(s.grout), rnd: rng(1 + s.pattern.length * 101 + Math.round(s.tw) % 97) };
   g.fillStyle = s.color;
