@@ -115,7 +115,7 @@ export function TablesTab({ project, model }: { project: BProject; model: Buildi
 
         <section>
           <h3>ספירת אלמנטים</h3>
-          <table className="area-table"><tbody>{q.counts.map((c) => <tr key={c.key}><td>{c.label}</td><td className="num">{c.count}</td></tr>)}</tbody></table>
+          <table className="area-table"><tbody>{q.counts.map((c) => <tr key={c.key}><td>{c.label}{c.detail && <span className="muted small"> · {c.detail}</span>}</td><td className="num">{c.count}</td></tr>)}</tbody></table>
         </section>
       </div>
     </div>

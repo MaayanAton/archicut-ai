@@ -7,7 +7,7 @@ import { flat, linAlong, type Lin } from '../site/prims';
 import { isRich, type FinishLike } from '../materials/finish';
 import { mat } from '../materials/catalog';
 import type { BPrim, BRole, SceneLight } from './model';
-import { bandPoly, buildOf, treadOf, type Flight, type StairGeom } from './stairs';
+import { bandPoly, buildOf, goingOf, treadOf, type Flight, type StairGeom } from './stairs';
 import type { Finish, RailKind, Stair } from './types';
 
 export type V3 = [number, number, number];
@@ -90,7 +90,6 @@ export interface Edges {
   /** Is there a wall beside this place that can carry the stair? */
   held(p: Vec2): boolean;
 }
-export const NO_EDGES: Edges = { step: () => [0, 0], land: { x1: 0, y0: 0, y1: 0 }, held: () => false };
 
 /** The body of a stair with its steps. ground: height it stands on; top: the floor it leads to, when there is one, and the thickness of that floor. */
 export function stairBody(s: Stair, g: StairGeom, z: number, top: { z: number; slab: number } | null, edges: Edges, going: number): BPrim[] {
@@ -179,11 +178,13 @@ const LED = 0.03;
 export function stairLight(s: Stair, g: StairGeom, z: number, edges: Edges, color: string): { prims: BPrim[]; lights: SceneLight[] } {
   const prims: BPrim[] = [], lights: SceneLight[] = [], led = s.led;
   if (!led || !buildOf(s)) return { prims, lights };
-  const th = treadOf(s), r = g.riser, w = s.width, look: Look = led.on ? { color, role: 'lamp' } : { color: '#d9d5cc', role: 'stair' };
+  const th = treadOf(s), r = g.riser, w = s.width;
+  // The working view does not see what stands in the way of a strip: before closed risers its light stays on the next step.
+  const within = buildOf(s) === 'solid' || s.closed ? { within: Math.hypot(r - th, goingOf(s)) } : {}, look: Look = led.on ? { color, role: 'lamp' } : { color: '#d9d5cc', role: 'stair' };
   const strip = (at: (d: number, v: number) => Vec2, h: number, vr: number, vl: number) => {
     const y = h - th, a = at(22, vr), b = at(22, vl);
     prims.push({ t: 'prism', poly: [at(27, vr), at(17, vr), at(17, vl), at(27, vl)], z0: flat(y - 7), z1: flat(y), ...look });
-    if (led.on) lights.push({ id: `stair:${s.id}#${lights.length}`, levelId: s.levelId, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: y - 12, color, power: (LED * led.dim * Math.hypot(b.x - a.x, b.y - a.y)) / 1000, type: 'strip', decorative: false, half: [(b.x - a.x) / 2, (b.y - a.y) / 2, 0], dir: [0, 0, -1], item: s.id, shaded: true, body: 0 });
+    if (led.on) lights.push({ id: `stair:${s.id}#${lights.length}`, levelId: s.levelId, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: y - 12, color, power: (LED * led.dim * Math.hypot(b.x - a.x, b.y - a.y)) / 1000, type: 'strip', decorative: false, half: [(b.x - a.x) / 2, (b.y - a.y) / 2, 0], dir: [0, 0, -1], item: s.id, shaded: true, body: 0, ...within });
   };
   const inner = buildOf(s) === 'sides' ? BEAM.w : 0;
   g.flights.forEach((f, n) => { for (let i = 0; i < f.k; i++) { const [er, el] = edges.step(n, i); strip((d, v) => f.at(i - d / f.deep(v), v), z + f.z + (i + 1) * r, -w / 2 + Math.max(inner, er) + 60, w / 2 - Math.max(inner, el) - 60); } });

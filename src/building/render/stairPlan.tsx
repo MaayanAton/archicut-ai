@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import { type Vec2, v2 } from '../../geometry/vec';
 import type { ViewCtx } from '../../drawing/viewport';
-import { add, closestOnSegment, dist, mul, norm, perpL, ribbon, sub } from '../../site/poly';
+import { add, closestOnSegment, dist, mul, norm, perpL, pointInPoly, ribbon, sub } from '../../site/poly';
 import { tone } from '../../site/render/plan';
 import type { RailLine } from '../railings';
 import { bandPoly, buildOf, goingOf, type Flight, type StairGeom } from '../stairs';
@@ -48,7 +48,8 @@ function runLines(s: Stair, f: Flight, cut: Break | null, part: 'low' | 'high'):
 }
 const cross = (a: Vec2, b: Vec2) => a.x * b.y - a.y * b.x;
 
-export interface StairLook { line: string; bw: boolean }
+/** walls: their outlines, which hide a text. */
+export interface StairLook { line: string; bw: boolean; walls?: Vec2[][] }
 interface Mark { p: Vec2; text: string; size: number; color: string }
 export interface StairDrawing { nodes: ReactNode[]; marks: Mark[] }
 
@@ -63,32 +64,41 @@ function arrow(pts: Vec2[], ctx: ViewCtx, col: string, key: string): ReactNode[]
     <circle key={`${key}s`} cx={s.x} cy={s.y} r={pw(0.55)} fill="#fff" stroke={col} strokeWidth={pw(0.15)} />,
   ];
 }
-/** Lines of text beside a place, on the side the direction u points to. Sizes in mm on paper. */
-function beside(p: Vec2, u: Vec2, lines: [string, number][], color: string, ctx: ViewCtx): Mark[] {
-  const mm = ctx.pu / ctx.k, gap = 0.5, H = lines.reduce((a, l) => a + l[1] + gap, -gap), W = Math.max(...lines.map(([t, z]) => t.length * z * 0.5)), c = add(p, mul(u, (Math.abs(u.x) * W * 0.5 + Math.abs(u.y) * H * 0.5 + 1) * mm));
+/** Lines of text beside a place, on the side the direction u points to; where a wall is in the way, at the other place. Sizes in mm on paper. */
+function beside(p: Vec2, u: Vec2, lines: [string, number][], look: StairLook, ctx: ViewCtx, other: Vec2): Mark[] {
+  const mm = ctx.pu / ctx.k, gap = 0.5, H = lines.reduce((a, l) => a + l[1] + gap, -gap), W = Math.max(...lines.map(([t, z]) => t.length * z * 0.5)), color = look.line;
+  let c = add(p, mul(u, (Math.abs(u.x) * W * 0.5 + Math.abs(u.y) * H * 0.5 + 1) * mm));
+  if (look.walls?.some((w) => [-0.4, 0, 0.4].some((k) => pointInPoly(v2(c.x + k * W * mm, c.y), w)))) c = other;
   let y = H / 2;
   return lines.map(([text, size]) => { y -= size / 2; const q = v2(c.x, c.y + y * mm); y -= size / 2 + gap; return { p: q, text, size, color }; });
 }
 
 const tint = (s: Stair, bw: boolean, k: number) => (bw ? '#ffffff' : tone(s.treadFin?.color ?? s.color, false, k));
 
-/** A stair on the level it starts from. numbers: with the number and the size of its steps. */
-export function stairUp(s: Stair, g: StairGeom, ctx: ViewCtx, look: StairLook, numbers = false): StairDrawing {
-  const pw = (x: number) => x * ctx.pu, { line } = look, cut = breakOf(s, g), h = s.width / 2, nodes: ReactNode[] = [], fill = tint(s, look.bw, 0.62), K = g.flights.length;
-  const at = cut?.run ?? K, whole = (n: number) => n < at, low: Vec2[][] = [], high: Vec2[][] = [];
+/** The runs of a stair as far as the break line. */
+const lowRuns = (s: Stair, g: StairGeom, cut: Break | null): Vec2[][] => g.flights.slice(0, cut ? cut.run + 1 : undefined).map((f, n) => {
+  const h = s.width / 2;
+  return n === cut?.run ? [...side(f, -h, 0, cut.right), ...side(f, h, cut.left, 0)] : bandPoly(f, 0, f.k, -h, h);
+});
+/** A stair with its geometry. */
+export interface Placed { s: Stair; g: StairGeom }
+
+/** A stair on the level it starts from. numbers: with the number and the size of its steps. below: the stairs that come
+ *  up here; where one of them is seen through its opening, the upper part of this one is not dashed over it. */
+export function stairUp({ s, g }: Placed, ctx: ViewCtx, look: StairLook, numbers = false, below: Placed[] = []): StairDrawing {
+  const pw = (x: number) => x * ctx.pu, { line } = look, cut = breakOf(s, g), h = s.width / 2, fill = tint(s, look.bw, 0.62), at = cut?.run ?? g.flights.length, low: Vec2[][] = [], high: Vec2[][] = [];
+  const nodes: ReactNode[] = lowRuns(s, g, cut).map((p, n) => <path key={`f${n}`} d={D(p, ctx)} fill={fill} stroke="none" />);
   for (const [n, f] of g.flights.entries()) {
-    if (whole(n)) { nodes.push(<path key={`f${n}`} d={D(bandPoly(f, 0, f.k, -h, h), ctx)} fill={fill} stroke="none" />); low.push(...runLines(s, f, null, 'low')); }
-    else if (n === at) {
-      nodes.push(<path key={`f${n}`} d={D([...side(f, -h, 0, cut!.right), ...side(f, h, cut!.left, 0)], ctx)} fill={fill} stroke="none" />);
-      low.push(...runLines(s, f, cut, 'low')); high.push(...runLines(s, f, cut, 'high'));
-    } else high.push(...runLines(s, f, null, 'high'));
+    if (n <= at) low.push(...runLines(s, f, n === at ? cut : null, 'low'));
+    if (n >= at) high.push(...runLines(s, f, n === at ? cut : null, 'high'));
   }
   const landing = g.treads.find((t) => t.landing);
   if (landing) {
     if (at > 0) nodes.push(<path key="ld" d={D(landing.poly, ctx)} fill={fill} stroke={line} strokeWidth={pw(0.15)} />);
     else high.push([...landing.poly, landing.poly[0]]);
   }
-  if (high.length) nodes.push(<path key="hi" d={high.map((l) => D(l, ctx, false)).join('')} fill="none" stroke={line} strokeWidth={pw(0.13)} strokeDasharray={`${pw(1.1)} ${pw(0.7)}`} />);
+  const all = high.flat(), mid = mul(all.reduce(add, v2(0, 0)), 1 / Math.max(1, all.length)), seen = below.some((b) => b.s.cutUpper && pointInPoly(mid, b.g.hole ?? b.g.outline));
+  if (high.length && !seen) nodes.push(<path key="hi" d={high.map((l) => D(l, ctx, false)).join('')} fill="none" stroke={line} strokeWidth={pw(0.13)} strokeDasharray={`${pw(1.1)} ${pw(0.7)}`} />);
   nodes.push(<path key="lo" d={low.map((l) => D(l, ctx, false)).join('')} fill="none" stroke={line} strokeWidth={pw(0.15)} />);
   if (cut) {
     const f = g.flights[at], A = f.at(cut.right, -h), B = f.at(cut.left, h), l = dist(A, B), u = norm(sub(B, A)), p = perpL(u), P = (x: number, y = 0) => add(add(A, mul(u, x)), mul(p, y)), z = Math.min(90, l / 9);
@@ -101,11 +111,11 @@ export function stairUp(s: Stair, g: StairGeom, ctx: ViewCtx, look: StairLook, n
   nodes.push(...arrow(way, ctx, line, 'up'));
   // The dashed part belongs to the stair too: a click on it selects the stair.
   nodes.push(<path key="hit" data-el={s.id} d={D(g.outline, ctx)} fill="none" stroke="none" pointerEvents="all" />);
-  return { nodes, marks: beside(way[0], norm(sub(way[0], way[1])), [['עלייה', 1.8], ...(numbers ? [[`${s.risers} רומים ${cm(g.riser)}/${cm(goingOf(s))}`, 1.5] as [string, number]] : [])], line, ctx) };
+  return { nodes, marks: beside(way[0], norm(sub(way[0], way[1])), [['עלייה', 1.8], ...(numbers ? [[`${s.risers} רומים ${cm(g.riser)}/${cm(goingOf(s))}`, 1.5] as [string, number]] : [])], look, ctx, aside(way, s.width / 4)) };
 }
 
-/** The same stair on the level it leads to, seen from above through its opening. */
-export function stairDown(s: Stair, g: StairGeom, ctx: ViewCtx, look: StairLook): StairDrawing {
+/** The same stair on the level it leads to, seen from above through its opening. above: the stairs that start there. */
+export function stairDown({ s, g }: Placed, ctx: ViewCtx, look: StairLook, above: Placed[] = []): StairDrawing {
   const pw = (x: number) => x * ctx.pu, { line } = look, nodes: ReactNode[] = [], fill = tint(s, look.bw, 0.8), thin = { stroke: line, strokeWidth: pw(0.1) };
   if (s.cutUpper) nodes.push(<path key="op" data-stair-opening={s.id} d={D(g.hole ?? g.outline, ctx)} fill="#ffffff" stroke={line} strokeWidth={pw(0.2)} />);
   // From the lowest step up: what is higher covers what is under it.
@@ -113,11 +123,17 @@ export function stairDown(s: Stair, g: StairGeom, ctx: ViewCtx, look: StairLook)
   if (buildOf(s) === 'sides') for (const [n, f] of g.flights.entries()) for (const v of [-s.width / 2 + BEAM.w, s.width / 2 - BEAM.w]) nodes.push(<path key={`b${n}${v}`} d={D(side(f, v, 0, f.k), ctx, false)} fill="none" {...thin} />);
   if (g.plate) nodes.push(<path key="pl" d={D(g.plate, ctx)} fill={fill} {...thin} />);
   if (g.pole) { const c = ctx.T(g.centre!); nodes.push(<circle key="po" cx={c.x} cy={c.y} r={g.pole * ctx.k} fill="#ffffff" stroke={line} strokeWidth={pw(0.18)} />); }
-  const way = [...g.path].reverse();
+  // The way down, as far as it is seen: a stair that goes on up covers the rest.
+  const over = above.flatMap((a) => lowRuns(a.s, a.g, breakOf(a.s, a.g))), fine = [...g.path].reverse().flatMap((p, i, l) => (i ? steps(l[i - 1], p) : [p])), end = fine.findIndex((p) => over.some((o) => pointInPoly(p, o)));
+  const way = end < 0 ? [...g.path].reverse() : fine.slice(0, Math.max(0, end - 3));
   nodes.push(...arrow(way, ctx, line, 'dn'));
   const on = g.plate ? g.arrive[Math.floor(g.arrive.length / 2)] : way[0];
-  return { nodes, marks: way.length > 1 ? beside(on, norm(g.plate ? sub(on, g.centre!) : sub(way[0], way[1])), [['ירידה', 1.8]], line, ctx) : [] };
+  return { nodes, marks: way.length > 1 ? beside(on, norm(g.plate ? sub(on, g.centre!) : sub(way[0], way[1])), [['ירידה', 1.8]], look, ctx, aside(way, s.width / 4)) : [] };
 }
+/** A place beside the start of a way, on the steps. */
+const aside = (way: Vec2[], by: number) => { const u = norm(sub(way[1], way[0])); return add(add(way[0], mul(u, 420)), mul(perpL(u), by)); };
+/** Points from a (left out) to b, 50 mm apart. */
+const steps = (a: Vec2, b: Vec2) => { const n = Math.max(1, Math.ceil(dist(a, b) / 50)); return Array.from({ length: n }, (_, i) => add(a, mul(sub(b, a), (i + 1) / n))); };
 /** Centimetres, with a decimal only where there is one. */
 const cm = (mm: number) => String(+(mm / 10).toFixed(1));
 

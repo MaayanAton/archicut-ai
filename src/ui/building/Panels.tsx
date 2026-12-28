@@ -17,6 +17,7 @@ import {
   OPENING_SHAPE_LABELS, GLASS_KIND_LABELS, SCREEN_LABELS, type GlassKind, type ScreenKind, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
+import { duplicateLevel, MIN_CEILING, raiseCeiling } from '../../building/levels';
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
@@ -115,21 +116,18 @@ export function LevelsPanel({ project, setData }: { project: BProject; setData: 
     setData((dd) => ({ ...dd, levels: [...dd.levels, lv] }));
     useBldUi.setState({ levelId: id, sel: [] });
   };
+  // 6.1: what stands on this ceiling goes along: the levels above, the roof, and the stairs that lead up.
+  const setCeiling = (v: number) => {
+    const by = v - cur.ceilingHeight, r = raiseCeiling(d, cur.id, by), moved = [r.levels.some((l, i) => l.elevation !== d.levels[i].elevation) ? 'הקומות שמעל' : '', r.roofs.some((q, i) => q.base !== d.roofs[i].base) ? 'הגג' : ''].filter(Boolean);
+    setData((dd) => raiseCeiling(dd, cur.id, by));
+    if (moved.length) toast(`${moved.join(' ו')} ${by > 0 ? 'עלו' : 'ירדו'} ב־${fmtM(Math.abs(by))}.`);
+  };
   const duplicate = () => {
-    const s = sortedLevels(d);
-    const top = s[s.length - 1];
-    const id = uid();
-    const elevation = top.elevation + top.ceilingHeight + cur.slabThickness;
-    const ids = [...d.walls, ...d.rooms, ...d.furniture, ...d.columns, ...d.beams, ...d.slabs].filter((x) => (x as { levelId: string }).levelId === cur.id).map((x) => x.id);
-    setData((dd) => {
-      const r = duplicateIds(dd, ids, v2(0, 0), uid);
-      const newIds = new Set(r.ids);
-      const fix = <T extends { id: string; levelId: string }>(l: T[]) => l.map((x) => (newIds.has(x.id) ? { ...x, levelId: id } : x));
-      const rooms = fix(r.data.rooms).map((x) => (newIds.has(x.id) ? { ...x, name: x.name.replace(/ \(עותק\)$/, '') } : x));
-      return { ...r.data, levels: [...r.data.levels, { ...cur, id, name: `${cur.name} (עותק)`, elevation, background: null }], walls: fix(r.data.walls), rooms, furniture: fix(r.data.furniture), columns: fix(r.data.columns), beams: fix(r.data.beams), slabs: fix(r.data.slabs) };
-    });
+    const id = uid(), r = duplicateLevel(d, cur.id, id, uid);
+    setData(() => r.data);
     useBldUi.setState({ levelId: id, sel: [] });
-    toast('הקומה שוכפלה מעל הקומה העליונה.');
+    const also = [r.roofs ? 'הגג עלה איתה' : '', r.stairs ? 'המדרגות ממשיכות אליה' : ''].filter(Boolean).join(', ו');
+    toast(`הקומה שוכפלה מעל הקומה העליונה${also ? `. ${also}` : ''}.`);
   };
   const remove = async () => {
     if (d.levels.length < 2) { toast('אי אפשר למחוק את הקומה היחידה.'); return; }
@@ -161,7 +159,7 @@ export function LevelsPanel({ project, setData }: { project: BProject; setData: 
         <label className="field"><span>שם הקומה</span><input className="input" value={cur.name} onChange={(e) => setLevel({ name: e.target.value })} aria-label="שם הקומה" /></label>
         <label className="field"><span>סוג</span><select className="input" value={cur.kind} onChange={(e) => setLevel({ kind: e.target.value as LevelKind })} aria-label="סוג הקומה">{Object.entries(LEVEL_KIND_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <MField label="גובה מפלס (±0.00)" value={cur.elevation} allowNegative onChange={(v) => setLevel({ elevation: v })} />
-        <MField label="גובה תקרה (נטו)" value={cur.ceilingHeight} min={500} onChange={(v) => setLevel({ ceilingHeight: v })} />
+        <MField label="גובה תקרה (נטו)" value={cur.ceilingHeight} min={MIN_CEILING} onChange={setCeiling} />
         <MField label="עובי רצפה" value={cur.slabThickness} min={0} onChange={(v) => setLevel({ slabThickness: v })} />
       </div>
       <Check checked={cur.autoFloor} onChange={(v) => setLevel({ autoFloor: v })}>רצפה אוטומטית לפי קו המעטפת</Check>

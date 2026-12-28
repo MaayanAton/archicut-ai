@@ -9,7 +9,7 @@ import { packLamps, rgb9e5 } from '../../tracer/core';
 import { roomsSource } from '../buildingScene';
 import { bakeShape } from './bakeScene';
 import { makeBakeThread, type BakeAnswer, type BakeLight } from './bakeWorker';
-import { Baker, SH, type BakePort, type RoomsLight } from './baker';
+import { Baker, calm, SH, type BakePort, type RoomsLight } from './baker';
 import { findSpaces, spaceAt } from './spaces';
 
 /** A thread that is none. */
@@ -80,4 +80,26 @@ describe('light of the rooms', () => {
     const r = await bake(house(), dark);
     expect(Math.max(...r.l.sh)).toBe(0);
   }, 30000);
+});
+
+describe('the grain in the light of a room', () => {
+  // Points of light in a row of boxes: dark on the left, bright on the right, with a sharp edge between, and chance on top.
+  const nx = 14, ny = 9, nz = 6, n = nx * ny * nz, truth = (i: number, k: number) => ((i % nx) < 7 ? 0.2 : 1) * (k < 6 ? 1 : 0.4) + (Math.floor(i / nx) % ny) * 0.03;
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, chance = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(2 * Math.PI * rnd());
+  /** One pass; the more samples it has, the smaller the chance. */
+  const pass = (s: number) => Float32Array.from({ length: n * SH }, (_, i) => truth(Math.floor(i / SH), i % SH) + s * chance());
+  const off = (v: Float32Array) => Math.sqrt(v.reduce((a, x, i) => a + (x - truth(Math.floor(i / SH), i % SH)) ** 2, 0) / v.length);
+  const step = (v: Float32Array) => { let a = 0; for (let c = 0; c < nz; c++) for (let b = 0; b < ny; b++) { const r = (c * ny + b) * nx; a += v[(r + 7) * SH] - v[(r + 6) * SH]; } return a / (ny * nz); };
+
+  it('is taken out, and edges of light and shadow stay sharp', () => {
+    const before = pass(0.12), now = pass(0.06), out = calm(now, before, 4, nx, ny, nz);
+    expect(off(now)).toBeGreaterThan(0.055);
+    expect(off(out)).toBeLessThan(0.6 * off(now));
+    expect(step(out)).toBeGreaterThan(0.72); // (0.8 in truth.)
+  });
+  it('leaves light without grain as it is', () => {
+    const clean = pass(0), out = calm(clean, clean, 4, nx, ny, nz);
+    expect(Math.max(...out.map((x, i) => Math.abs(x - clean[i])))).toBeLessThan(1e-6);
+  });
 });

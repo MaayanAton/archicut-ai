@@ -13,7 +13,7 @@ import { columnOutline, furnitureOutline, inState, levelOf, shownEl, type Buildi
 import { openingDef } from './openings';
 import { roofFrame, roofGeom } from './roofs';
 import type { BSectionResult, SShape } from './section';
-import { stairGeom } from './stairs';
+import { goingOf, radiusOf, stairGeom } from './stairs';
 import type { Beam, BuildingData, Column, FloorZone, Furniture, Opening, Roof, Slab, Stair } from './types';
 
 const ring = (pts: Vec2[]): [Vec2, Vec2][] => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
@@ -75,8 +75,16 @@ function lookPlan(d: BuildingData, m: BuildingModel, x: Measure): Looked | null 
     case 'stair': {
       const s = f.el as Stair, g = stairGeom(s);
       if (!g.outline.length) return null;
-      const r = (s.rot * Math.PI) / 180, b = boxAlong(g.treads.flatMap((t) => t.poly), v2(Math.cos(r), Math.sin(r)));
-      return { outline: b, sides: sides2(b, 'אורך', 'רוחב'), title: EL_LABELS.stair, facts: [{ label: 'גובה', text: len(s.rise) }, { label: 'מדרגות', text: String(s.risers) }, { label: 'גובה מדרגה', text: len(g.riser) }] };
+      const r = (s.rot * Math.PI) / 180;
+      const facts = [{ label: 'גובה', text: len(s.rise) }, { label: 'מדרגות', text: String(s.risers) }, { label: 'גובה מדרגה', text: len(g.riser) }];
+      if (s.form) facts.push({ label: 'רוחב מהלך', text: len(s.width) }, { label: 'שלח בקו ההליכה', text: len(goingOf(s)) });
+      if (s.form === 'spiral' && g.centre) {
+        // 6.1: a round stair is measured by its diameter.
+        const c = g.centre, R = radiusOf(s) + s.width, u = v2(Math.cos(r) * R, Math.sin(r) * R), n = perpL(u);
+        return { outline: Array.from({ length: 48 }, (_, i) => v2(c.x + R * Math.cos((i * Math.PI) / 24), c.y + R * Math.sin((i * Math.PI) / 24))), sides: [{ a: sub(sub(c, u), n), b: sub(add(c, u), n), label: 'קוטר' }], title: EL_LABELS.stair, facts };
+      }
+      const b = boxAlong(g.treads.flatMap((t) => t.poly), v2(Math.cos(r), Math.sin(r)));
+      return { outline: b, sides: sides2(b, 'אורך', 'רוחב'), title: EL_LABELS.stair, facts };
     }
     case 'column': {
       const c = f.el as Column, b = c.round ? boxAlong([v2(c.p.x - c.w / 2, c.p.y - c.w / 2), v2(c.p.x + c.w / 2, c.p.y + c.w / 2)], v2(1, 0)) : columnOutline(c);

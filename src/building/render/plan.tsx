@@ -20,7 +20,7 @@ import { openAmount, pocketOf } from '../doors61';
 import { wallLength } from '../openings';
 import { stairGeom } from '../stairs';
 import { coveShape } from '../cove61';
-import { railDrawing, stairDown, stairUp, type StairDrawing } from './stairPlan';
+import { railDrawing, stairDown, stairUp, type Placed, type StairDrawing } from './stairPlan';
 
 export const SEL = '#e8590c';
 const RED = '#d02f2f', GREEN = '#2f8f4e';
@@ -238,11 +238,16 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
 
   // Stairs. 6.1: new ones have a break line, their opening above is open, and railings show.
   const put = (key: string, s: StairDrawing) => nodes.push(<g key={key}>{s.nodes}</g>, ...s.marks.map((q, i) => <Txt key={`${key}m${i}`} p={q.p} ctx={ctx} size={q.size} color={q.color}>{q.text}</Txt>));
-  for (const st of dd.stairs.filter((x) => x.levelId === levelId && inState(x.phase, state, ren) && shownEl(dd, x))) {
-    const g = stairGeom(st);
+  const lvls = sortedLevels(dd);
+  const below = lvls[lvls.findIndex((l) => l.id === levelId) - 1];
+  const stairsOf = (L: string | undefined): Placed[] => dd.stairs.filter((x) => x.levelId === L && inState(x.phase, state, ren) && shownEl(dd, x)).map((s) => ({ s, g: stairGeom(s) }));
+  const ups = stairsOf(levelId), downs = stairsOf(below?.id), walls = lm.walls.map((w) => w.outline), cut = (l: Placed[]) => l.filter((x) => x.s.cutLine && x.g.flights.length);
+  // What comes up from the level below is under what starts here.
+  for (const x of cut(downs)) put(`${x.s.id}b`, stairDown(x, ctx, { line: '#6b6b6b', bw, walls }, cut(ups)));
+  for (const { s: st, g } of ups) {
     const isSel = sel.has(st.id);
     const col = isSel ? SEL : phaseStyle(st.phase, state, ren) === 'demolish' ? RED : '#333';
-    if (st.cutLine && g.flights.length) { put(st.id, stairUp(st, g, ctx, { line: col, bw }, !!o.dims)); continue; }
+    if (st.cutLine && g.flights.length) { put(st.id, stairUp({ s: st, g }, ctx, { line: col, bw, walls }, !!o.dims, cut(downs))); continue; }
     for (const [i, t] of g.treads.entries()) nodes.push(<path key={`${st.id}t${i}`} data-el={st.id} d={d(t.poly, ctx)} fill={bw ? '#fff' : tone(st.color, false, 0.55)} stroke={col} strokeWidth={pw(0.15)} />);
     if (g.path.length >= 2) {
       nodes.push(<path key={`${st.id}p`} d={d(g.path, ctx, false)} fill="none" stroke={col} strokeWidth={pw(0.18)} />);
@@ -256,14 +261,10 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     if (!g.treads.length && g.outline.length === 0) nodes.push(<Txt key={`${st.id}e`} p={st.p} ctx={ctx} size={2} color={RED}>{'מדרגות: נתונים לא תקינים'}</Txt>);
   }
 
-  // A stair that rises from the level below into this one, seen from above through its opening: thin lines and "ירידה".
-  const lvls = sortedLevels(dd);
-  const below = lvls[lvls.findIndex((l) => l.id === levelId) - 1];
-  if (below) for (const st of dd.stairs.filter((x) => x.levelId === below.id && inState(x.phase, state, ren) && shownEl(dd, x))) {
-    const g = stairGeom(st);
-    if (!g.treads.length) continue;
+  // A stair of an older version that rises from the level below into this one: thin lines and "ירידה".
+  for (const { s: st, g } of downs) {
+    if (!g.treads.length || st.cutLine) continue;
     const col = '#6b6b6b';
-    if (st.cutLine) { put(`${st.id}b`, stairDown(st, g, ctx, { line: col, bw })); continue; }
     for (const [i, t] of g.treads.entries()) nodes.push(<path key={`${st.id}bt${i}`} d={d(t.poly, ctx)} fill="none" stroke={col} strokeWidth={pw(0.1)} />);
     if (g.path.length >= 2) {
       nodes.push(<path key={`${st.id}bp`} d={d(g.path, ctx, false)} fill="none" stroke={col} strokeWidth={pw(0.13)} strokeDasharray={`${pw(1)} ${pw(0.7)}`} />);
