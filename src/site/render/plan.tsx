@@ -19,6 +19,9 @@ import type { Prim } from '../prims';
 import { isRich } from '../../materials/finish';
 import { floorPattern } from '../../building/render/plan';
 import type { FloorFinish } from '../../building/types';
+import { houseForm } from '../../town/form';
+import type { House } from '../../town/house';
+import { housePlan } from '../../town/parts';
 
 export const SELECT_COLOR = '#e8590c';
 
@@ -66,9 +69,28 @@ function primsTopView(prims: Prim[], ctx: ViewCtx, bw: boolean, key: string): Re
   return prims.map((pr, i) => {
     const stroke = darker(pr.color, bw);
     if (pr.t === 'prism') return <path key={`${key}-${i}`} d={pathD(pr.poly, ctx, true)} fill={tone(pr.color, bw, 0.35)} stroke={stroke} strokeWidth={w} />;
+    if (pr.t === 'sheet') return null;
     const c = ctx.T(pr.c);
     return <circle key={`${key}-${i}`} cx={c.x} cy={c.y} r={pr.r * ctx.k} fill={pr.role === 'void' ? 'none' : tone(pr.color, bw, 0.35)} stroke={stroke} strokeWidth={w} />;
   });
+}
+
+/** From the frame of something that stands in the plan (mm, y up) to the sheet, as the transform of a group. */
+export function placeTransform(p: Vec2, rot: number, ctx: ViewCtx): string {
+  const o = ctx.T(p), a = (rot * Math.PI) / 180, x = ctx.T(v2(p.x + Math.cos(a) * 1000, p.y + Math.sin(a) * 1000)), y = ctx.T(v2(p.x - Math.sin(a) * 1000, p.y + Math.cos(a) * 1000));
+  const f = (v: number) => Number(v.toFixed(9));
+  return `matrix(${f((x.x - o.x) / 1000)} ${f((x.y - o.y) / 1000)} ${f((y.x - o.x) / 1000)} ${f((y.y - o.y) / 1000)} ${f(o.x)} ${f(o.y)})`;
+}
+
+/** 6.1: a neighbour's house from above: the plan of its roof. */
+export function houseSymbol(h: House, p: Vec2, rot: number, ctx: ViewCtx): ReactNode {
+  const shapes = housePlan(houseForm(h.style, h.size), h.colors), small = Math.max(h.size.w, h.size.d) * ctx.k < 14 * ctx.pu;
+  return (
+    <g transform={placeTransform(p, rot, ctx)}>
+      {shapes.map((s, i) => (small && !s.fill && i < shapes.length - 1 ? null
+        : <path key={i} d={s.d} fill={s.fill ? tone(s.fill, ctx.bw) : 'none'} stroke={s.line && !(small && s.fill) ? (ctx.bw ? tone(s.line, true) : s.line) : 'none'} strokeWidth={(s.w * ctx.pu) / ctx.k} strokeLinejoin="round" />))}
+    </g>
+  );
 }
 
 function treeSymbol(e: SiteElement, ctx: ViewCtx, bw: boolean): ReactNode {
@@ -233,6 +255,8 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       if (e.kind === 'fence') {
         node = <path d={pathD(elementPath(e), ctx, false)} fill="none" stroke={stroke} strokeWidth={lw(0.35)} strokeDasharray={`${lw(3)} ${lw(0.8)}`} />;
       } else node = <path d={pathD(outline, ctx, true)} fill={e.kind === 'wall' ? (bw ? '#555' : darker(e.color, false)) : tone(e.color, bw, 0.3)} stroke={e.kind === 'wall' ? '#111' : stroke} strokeWidth={lw(e.kind === 'wall' ? 0.35 : 0.2)} />;
+    } else if (g.type === 'point' && solidsById.get(e.id)?.house) {
+      node = houseSymbol(solidsById.get(e.id)!.house!.house, g.p, g.rot, ctx);
     } else if (g.type === 'point' && L.symbol === 'tree') {
       node = treeSymbol(e, ctx, bw);
     } else if (g.type === 'point' && L.symbol === 'shrub') {

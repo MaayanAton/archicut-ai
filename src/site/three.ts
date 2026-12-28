@@ -9,7 +9,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { SiteData, SiteElement } from './types';
 import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
-import { linAt } from './prims';
+import { linAt, primTop } from './prims';
 import { insetPolygon, triangulate } from './poly';
 import { elementOutline } from './outline';
 import { groundGrid } from './drape';
@@ -23,6 +23,8 @@ import { lawnOf } from '../render6/land/lawn';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
 import type { GroundHole } from '../render6/groundHoles';
+import type { Detail as HouseDetail } from '../town/mesh';
+import { houseGroup } from '../town/three';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -63,6 +65,7 @@ function prismGeometry(pr: Extract<Prim, { t: 'prism' }>): THREE.BufferGeometry 
 
 function primGeometry(pr: Prim): THREE.BufferGeometry | null {
   if (pr.t === 'prism') return prismGeometry(pr);
+  if (pr.t === 'sheet') return null; // only in the drawings
   if (pr.t === 'cyl') {
     const h = pr.z1 - pr.z0;
     if (h <= 0 || pr.r <= 0) return null;
@@ -209,7 +212,7 @@ const groupCache = new WeakMap<ElementSolids, THREE.Group>();
 const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>();
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
-export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean }
+export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean; /** 6.1: how detailed the neighbours' houses are. */ houses?: HouseDetail }
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
@@ -247,7 +250,7 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
   return undefined;
 }
 
-const heightsOf = (s: ElementSolids) => { let z = Infinity; for (const p of s.prims) z = Math.min(z, p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.z0); return z; };
+const heightsOf = (s: ElementSolids) => { let z = Infinity; for (const p of s.prims) z = Math.min(z, p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.t === 'sheet' ? Infinity : p.z0); return z; };
 /** 6.1: a plant made of real leaves and branches, with the crown, height and trunk of the element; null for anything else. */
 function plantOf(id: string, s: ElementSolids, veg: VegDetail): THREE.Mesh[] | null {
   const e = veg.e, d = veg.detail ?? 1;
@@ -268,7 +271,7 @@ const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 
 
 /** One group per element (merged by material), cached per solids object. */
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
-  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}` : '';
+  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house ? veg.houses ?? 1 : ''}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
@@ -282,7 +285,14 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   for (const m of grown ?? []) { m.userData.id = id; g.add(m); }
   const byMat = new Map<string, { color: string; role: string; geos: THREE.BufferGeometry[] }>();
   const byTex = new Map<string, { f: FinishLike; geos: THREE.BufferGeometry[] }>();
-  s.prims.forEach((pr, i) => {
+  // 6.1: a house of the neighbourhood has a shape of its own; only the foundation under it comes from its solids.
+  if (s.house) {
+    const h = houseGroup(s.house.house, veg?.houses ?? 1);
+    h.position.set(s.house.p.x, s.house.p.y, s.house.z); h.rotation.z = (s.house.rot * Math.PI) / 180;
+    for (const m of h.children) m.userData.id = id;
+    g.add(h);
+  }
+  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.prims).forEach((pr, i) => {
     if (pr.role === 'void') return;
     if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
     if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
@@ -405,7 +415,7 @@ export function siteBounds(model: SiteModel, zMin: number) {
   const dom = model.terrain.domain;
   let zMax = zMin + 3000;
   for (const it of model.items) for (const pr of it.s.prims) {
-    const top = pr.t === 'ell' ? pr.zc + pr.rz : pr.t === 'prism' ? Math.max(...pr.poly.map((p) => linAt(pr.z1, p))) : pr.z1;
+    const top = primTop(pr);
     if (Number.isFinite(top)) zMax = Math.max(zMax, top);
   }
   const c = new THREE.Vector3((dom.minX + dom.maxX) / 2, (dom.minY + dom.maxY) / 2, (zMin + zMax) / 2);

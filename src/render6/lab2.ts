@@ -30,6 +30,8 @@ import * as sMigrate from '../site/migrate';
 import * as sTemplates from '../site/templates6';
 import * as sSection from '../site/section';
 import * as sThree from '../site/three';
+import * as sPlan from '../site/render/plan';
+import * as sSecDraw from '../site/render/section';
 import type { BuildingData, VizData } from '../building/types';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
@@ -225,6 +227,20 @@ async function plants(list: { k: string; x: number; y: number; dia?: number; h?:
   return { img, info };
 }
 
+/** Any objects on plain ground (or without it), made while the look of the materials is set. */
+async function show(make: () => THREE.Object3D | Promise<THREE.Object3D>, s: Shot & { ground?: string | null } = {}) {
+  const W = s.w ?? 960, H = s.h ?? 640, e = engine(W, H, s.q ?? 'balanced'), box = new THREE.Box3();
+  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true, true, s.q === 'performance');
+  const root = await make(); root.userData.lab = true; root.updateMatrixWorld(true); box.setFromObject(root);
+  if (s.ground !== null) { const g = new THREE.Mesh(new THREE.PlaneGeometry(400000, 400000), new THREE.MeshStandardMaterial({ color: s.ground ?? '#8f8a78', roughness: 1 })); g.receiveShadow = true; g.userData.lab = true; e.scene.add(g); }
+  e.scene.add(root);
+  e.setCamera(camera(s, box, W / H));
+  e.setBounds(box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).length() / 2, 0, box);
+  e.setEnv(envFor(undefined, 0, { land: 'open', ...s }));
+  holes = [];
+  return finish(e, s, W, H);
+}
+
 /** A plan (kind 'plan'), section or elevation of a building as an image, drawn by the app's own renderers. */
 async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; dims?: boolean; level?: number }) {
   const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[o.level ?? 0].id;
@@ -237,8 +253,24 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
     body = (ctx) => bSecDraw.renderBSection(r, ctx, { mode: o.kind === 'section' ? 'section' : 'elevation', showDims: o.dims ?? true, showLevels: true });
   }
   if (o.box) Object.assign(world, { minX: o.box[0], minY: o.box[1], maxX: o.box[2], maxY: o.box[3] });
+  return picture(body, world, W, H, 3.4);
+}
+
+/** A drawing of a site: its plan, or a section or an elevation along a line. */
+async function drawSite(d: SiteData, o: { kind: 'plan' | 'section' | 'elevation'; a?: [number, number]; b?: [number, number]; side?: 1 | -1; depth?: number; w?: number; h?: number; box?: [number, number, number, number]; pu?: number }): Promise<string> {
+  const W = o.w ?? 960, H = o.h ?? 640, m = sSection.buildSiteModel(d);
+  let world: { minX: number; minY: number; maxX: number; maxY: number }, body: (ctx: ViewCtx) => ReactNode;
+  if (o.kind === 'plan') { world = sPlan.sitePlanBox(d, m); body = (ctx) => sPlan.renderSitePlan(d, m, ctx, {}); } else {
+    const r = sSection.computeSection(m, { id: 'x', label: 'A', mode: o.kind, a: { x: o.a![0], y: o.a![1] }, b: { x: o.b![0], y: o.b![1] }, side: o.side ?? 1, depth: o.depth ?? 60000, showDims: true, showLevels: true } as never)!;
+    world = sSecDraw.sectionBox(r); body = (ctx) => sSecDraw.renderSiteSection(r, ctx, { mode: o.kind as 'section', showDims: true, showLevels: true });
+  }
+  if (o.box) world = { minX: o.box[0], minY: o.box[1], maxX: o.box[2], maxY: o.box[3] };
+  return picture(body, world, W, H, o.pu ?? 3.4);
+}
+/** A drawing as a JPEG. */
+async function picture(body: (ctx: ViewCtx) => ReactNode, world: { minX: number; minY: number; maxX: number; maxY: number }, W: number, H: number, pu: number): Promise<string> {
   const kk = Math.min(W / (world.maxX - world.minX), H / (world.maxY - world.minY));
-  const ctx: ViewCtx = { k: kk, pu: 3.4, bw: false, screen: false, T: (p) => ({ x: (p.x - world.minX) * kk, y: H - (p.y - world.minY) * kk }) };
+  const ctx: ViewCtx = { k: kk, pu, bw: false, screen: false, T: (p) => ({ x: (p.x - world.minX) * kk, y: H - (p.y - world.minY) * kk }) };
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/>${renderToStaticMarkup(body(ctx) as ReactElement)}</svg>`;
   const img = new Image();
   img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
@@ -378,7 +410,7 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky, land,
-  THREE, building, site, plants, draw, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, plants, show, draw, drawSite, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },

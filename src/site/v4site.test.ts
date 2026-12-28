@@ -39,7 +39,7 @@ describe('4.0 site library', () => {
       const s = elementSolids(e, T);
       expect(s.prims.length, L.kind).toBeGreaterThan(0);
       for (const pr of s.prims) {
-        const pts = pr.t === 'prism' ? pr.poly : [pr.c];
+        const pts = pr.t === 'prism' ? pr.poly : pr.t === 'sheet' ? [pr.a, pr.b] : [pr.c];
         for (const q of pts) { expect(Number.isFinite(q.x) && Number.isFinite(q.y), L.kind).toBe(true); expect(Math.hypot(q.x - 10000, q.y - 5000), L.kind).toBeLessThan(30000); }
       }
     }

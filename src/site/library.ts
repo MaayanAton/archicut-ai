@@ -5,6 +5,7 @@
 import type { MaterialId, SiteElement, SiteGeom, SiteLayer } from './types';
 import { LIBRARY4 } from './library4';
 import { URBAN_LIBRARY } from './urbanLib';
+import { TOWN_LIBRARY } from './townLib';
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
 
@@ -18,7 +19,7 @@ export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'play', label: 'משחק וספורט' },
   { id: 'leisure', label: 'מים, הצללה ופנאי' },
   { id: 'built', label: 'מבנים, גדרות ושערים' },
-  { id: 'urban', label: 'תכנון עירוני: רחובות, ייעודים ובינוי (6.0)' },
+  { id: 'urban', label: 'תכנון עירוני: רחובות, בתים, ייעודים ובינוי' },
   { id: 'annot', label: 'מידות וטקסט' },
 ];
 
@@ -168,6 +169,8 @@ export const LIBRARY: LibItem[] = [
   ...LIBRARY4,
   // ----- 6.0 -----
   ...URBAN_LIBRARY,
+  // ----- 6.1 -----
+  ...TOWN_LIBRARY,
 ];
 
 const BY_KIND = new Map(LIBRARY.map((l) => [l.kind, l]));

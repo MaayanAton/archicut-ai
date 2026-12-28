@@ -9,6 +9,9 @@ import { elementOutline, elementPath } from './outline';
 import type { TerrainModel } from './terrain';
 import type { FinishLike } from '../materials/finish';
 import type { SPart, Slot } from './library';
+import { type House, houseOf } from '../town/house';
+import { houseForm } from '../town/form';
+import { houseParts } from '../town/parts';
 
 /** Height as a linear function of plan position: z = c + cx·x + cy·y. */
 export interface Lin { c: number; cx: number; cy: number }
@@ -32,12 +35,21 @@ export type Prim =
   | (PrimBase & { t: 'prism'; poly: Vec2[]; z0: Lin; z1: Lin })
   | (PrimBase & { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number })
   | (PrimBase & { t: 'ell'; c: Vec2; r: number; rz: number; zc: number })
-  | (PrimBase & { t: 'cone'; c: Vec2; r: number; z0: number; z1: number });
+  | (PrimBase & { t: 'cone'; c: Vec2; r: number; z0: number; z1: number })
+  /**
+   * 6.1: a thin upright sheet from a to b (a window on its wall): its outline as (distance from a, level). host: both ends
+   * of the wall it is on, so that it is drawn right after that wall however the drawing looks at it.
+   */
+  | (PrimBase & { t: 'sheet'; a: Vec2; b: Vec2; face: [number, number][]; host: [Vec2, Vec2] | null });
 
 /** A layer draped on the ground: lawn, paving, path. thick = paving depth below the ground line. */
 export interface Surface { id: string; poly: Vec2[]; color: string; material: MaterialId; thick: number; kind: string; tex?: FinishLike }
 
-export interface ElementSolids { prims: Prim[]; surfaces: Surface[] }
+/** 6.1: a house of the neighbourhood in its place: the level of its floor, and how far its foundation goes down. */
+export interface HouseSolid { house: House; p: Vec2; rot: number; z: number; foot: number }
+
+/** house: the 3D views draw it from its shape, not from its `prims` (those are for the drawings). */
+export interface ElementSolids { prims: Prim[]; surfaces: Surface[]; house?: HouseSolid }
 
 const C = (m: MaterialId) => MATERIALS[m].color;
 
@@ -146,6 +158,8 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
 
   if (g.type !== 'point') return out;
   const p = g.p, rot = g.rot;
+  const house = houseOf(e);
+  if (house) { houseSolids(e, house, base, t, out); return out; }
   if (L.parts) { partsSolids(e, L.parts((k) => prm(e, k)), base, out); return out; }
   const box = (cx: number, cy: number, w: number, d: number, z0: number, z1: number, role: Role = 'solid', color = col, material = mat) =>
     P(rectAround(localToWorld(p, rot, v2(cx, cy)), w, d, rot), base + z0, base + z1, role, color, material);
@@ -332,6 +346,27 @@ function partsSolids(e: SiteElement, parts: SPart[], base: number, out: ElementS
   }
 }
 
+/** A height of the house's own frame, in the plan. */
+function linTo(l: Lin, p: Vec2, rot: number, base: number): Lin {
+  const g = rotatePt(v2(l.cx, l.cy), rot);
+  return { c: base + l.c - g.x * p.x - g.y * p.y, cx: g.x, cy: g.y };
+}
+
+/** 6.1: a neighbour's house. On sloping ground its foundation goes down to the lowest corner. */
+function houseSolids(e: SiteElement, house: House, base: number, t: TerrainModel, out: ElementSolids) {
+  if (e.geom.type !== 'point') return;
+  const p = e.geom.p, rot = e.geom.rot, id = e.id, W = (q: Vec2) => localToWorld(p, rot, q), f = houseForm(house.style, house.size);
+  const foot = Math.max(0, ...elementOutline(e).map((q) => base - t.z(q)));
+  if (foot > 60) out.prims.push({ t: 'prism', id, role: 'solid', color: C('stone'), material: 'stone', poly: rectAround(p, f.w - 300, f.d - 300, rot), z0: flat(base - foot - 200), z1: flat(base) });
+  for (const q of houseParts(f, house.colors)) {
+    const b = { id, role: 'solid' as const, color: q.color, material: q.material };
+    if (q.t === 'prism') out.prims.push({ ...b, t: 'prism', poly: q.poly.map(W), z0: linTo(q.z0, p, rot, base), z1: linTo(q.z1, p, rot, base) });
+    else if (q.t === 'cyl') out.prims.push({ ...b, t: 'cyl', c: W(q.c), r: q.r, z0: base + q.z0, z1: base + q.z1 });
+    else out.prims.push({ ...b, t: 'sheet', a: W(q.a), b: W(q.b), face: q.face.map(([u, z]) => [u, base + z]), host: q.host && [W(q.host[0]), W(q.host[1])] });
+  }
+  out.house = { house, p, rot, z: base, foot };
+}
+
 /** Arrow direction (up the stairs or ramp) in plan, for drawing. */
 export const upDirection = (rot: number) => rotatePt(v2(0, 1), rot);
 
@@ -350,6 +385,7 @@ export function visibleElements(d: SiteData) {
 export function primTop(pr: Prim, at?: Vec2): number {
   if (pr.t === 'prism') { const pts = pr.poly; return Math.max(...pts.map((q) => linAt(pr.z1, at ?? q))); }
   if (pr.t === 'ell') return pr.zc + pr.rz;
+  if (pr.t === 'sheet') return Math.max(...pr.face.map((q) => q[1]));
   return pr.z1;
 }
 

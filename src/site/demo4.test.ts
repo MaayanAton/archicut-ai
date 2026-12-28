@@ -69,7 +69,7 @@ describe('4.0 demo park with a monumental gate', () => {
     for (const e of d.elements) {
       const s = elementSolids(e, model.terrain);
       for (const p of s.prims) {
-        const pts = p.t === 'prism' ? p.poly : [p.c];
+        const pts = p.t === 'prism' ? p.poly : p.t === 'sheet' ? [p.a, p.b] : [p.c];
         for (const q of pts) expect(Number.isFinite(q.x) && Number.isFinite(q.y), e.kind).toBe(true);
       }
     }

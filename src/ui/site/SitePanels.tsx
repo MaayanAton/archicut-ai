@@ -23,6 +23,8 @@ import { ZSOURCE_LABELS } from '../../site/terrain';
 import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
 import { UrbanGenerators } from './UrbanPanels';
+import { HousePanel } from './HousePanel';
+import { houseStyle } from '../../town/house';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
 import { provisionalScale } from './PlanEditor';
@@ -233,6 +235,7 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
           ))}
         </div>
       )}
+      {houseStyle(e.kind) && <HousePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
       {canScatterIn(e) && <ScatterPanel d={d} area={e} setData={setData} />}
       <UrbanGenerators d={d} e={e} setData={setData} />
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}
@@ -255,7 +258,8 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
           <span className="small muted">מפלס הבסיס כרגע: <span className="num">{fmtLevel(base)}</span>{e.elevMode === 'ground' ? ' (לפי הקרקע במקום)' : ''}</span>
         </div>
       )}
-      {L.solid && (
+      {houseStyle(e.kind) && L.note && <div className="note-demo">{L.note}</div>}
+      {L.solid && !houseStyle(e.kind) && (
         <>
           <div className="grid2">
             <label className="field"><span>{e.finish ? 'סוג החומר (לחתכים)' : 'חומר'}</span>
