@@ -205,6 +205,8 @@ export class Live {
     if (e.busy) return;
     // Nothing changed for this long. On a slow machine the frame itself does not count.
     const quiet = performance.now() - Math.max(this.changed, this.ended);
+    // The eye still gets used to the light of the room: the movement goes on until it has.
+    if (this.moving && e.settling) this.wanted = true;
     if (this.wanted) {
       // On a slow machine even a single change shows a quick frame first.
       const quick = this.moving || (this.full > 50 && this.drawn > 0);

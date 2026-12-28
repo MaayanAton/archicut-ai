@@ -11,6 +11,8 @@ import { finalPicture, type Surface } from '../surface/store';
 import { LEAF, LEAF_TOP, leavesHere } from '../render6/plants/leaves';
 import { isLampGlow } from '../render6/light/glow';
 import { GLOW } from '../render6/wind';
+import { PAINT, through } from '../materials/average';
+
 import { MAT, octNormal, packInst, packLamps, packMats, packPortals, type TraceInst, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 
 export interface TraceInput {
@@ -34,6 +36,9 @@ export interface ExtractOpts {
   /** Pixels of the picture per mm at the place of a box that is nearest to the camera. */
   near?: (box: THREE.Box3) => number;
 }
+
+/** By day the view still shows a little glow in lamps that are off. In a dim room, seen with a long exposure, they would light it. */
+const OFF = 0.04;
 
 interface Draw { g: THREE.BufferGeometry; m: THREE.Material; start: number; count: number; mw: THREE.Matrix4; obj: number; }
 
@@ -154,7 +159,7 @@ class Textures {
 }
 
 /** Colour let through by one pane surface, mirror reflection straight on and roughness, for each kind of glass. */
-const GLASS: Record<string, { t: [number, number, number]; f0: number; rough: number; tint?: boolean }> = {
+export const GLASS: Record<string, { t: [number, number, number]; f0: number; rough: number; tint?: boolean }> = {
   clear: { t: [0.975, 0.985, 0.98], f0: 0.04, rough: 0 },
   frosted: { t: [0.93, 0.94, 0.94], f0: 0.04, rough: 0.62 },
   textured: { t: [0.95, 0.96, 0.96], f0: 0.045, rough: 0.34 },
@@ -193,7 +198,7 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   }
   if (m.isMeshBasicMaterial) return { base: [0, 0, 0], spec: 0, emis: rgb(col, 0.6), tex: -1 };
   if (!m.isMeshStandardMaterial) return null;
-  const out: TraceMat = { base: rgb(col), rough: m.roughness, metal: m.metalness };
+  const paint = m.metalness > 0.5 ? 1 : PAINT, out: TraceMat = { base: rgb(col, paint), rough: m.roughness, metal: m.metalness };
   let flags = 0;
   if (m.isMeshPhysicalMaterial) {
     out.f0 = Math.min(1, ((m.ior - 1) / (m.ior + 1)) ** 2); out.spec = m.specularIntensity;
@@ -207,12 +212,12 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
       flags |= MAT.SURF;
       out.tex = tex.packed(`${own.map.uuid}|c`, pic.levels, 'col');
       if (pic.levels[0].slope) { out.stex = tex.packed(`${own.map.uuid}|s`, pic.levels, 'slope'); out.bump = pic.gain; }
-    } else { out.rough = own.recipe.a.rough; if (!own.recipe.tint) out.base = rgb(new THREE.Color(own.recipe.a.c1)); }
+    } else { out.rough = own.recipe.a.rough; if (!own.recipe.tint) out.base = rgb(new THREE.Color(own.recipe.a.c1), paint); }
   }
   const dye = u.dye as Dye | undefined, uv1 = u.uv1 as [number, number, number, number] | undefined;
   const relief = own ? (m as unknown as SurfaceMaterial).folds : m.normalMap;
   if (!own) out.tex = tex.add(m.map, 0, { dye });
-  if (dye && out.tex! >= 0) out.base = rgb(col, DYE_TOP);
+  if (dye && out.tex! >= 0) out.base = rgb(col, DYE_TOP * paint);
   out.ntex = tex.add(relief, 2);
   if (out.ntex >= 0) out.nscale = m.normalScale.x;
   // The models of the library keep direction and roughness in one picture.
@@ -223,7 +228,7 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   const src = m.map ?? m.normalMap ?? m.roughnessMap;
   if (src) { if (src.matrixAutoUpdate) src.updateMatrix(); const e = src.matrix.elements; out.uvm = [e[0], e[3], e[6], e[1], e[4], e[7]]; }
   const ei = m.emissiveIntensity * Math.max(m.emissive.r, m.emissive.g, m.emissive.b);
-  if (ei > 0.001) { out.emis = rgb(m.emissive, m.emissiveIntensity); if (isLampGlow(m)) out.emis = out.emis.map((v, i) => v * GLOW.value[i]) as [number, number, number]; if (lampObj && lampK > 0) out.lamp = 1; flags |= MAT.GLOW; if (lampObj) flags |= MAT.NOSHADOW; }
+  if (ei > 0.001) { out.emis = rgb(m.emissive, m.emissiveIntensity); if (isLampGlow(m)) out.emis = out.emis.map((v, i) => v * GLOW.value[i] * (lampK > 0.001 ? 1 : OFF)) as [number, number, number]; if (lampObj && lampK > 0) out.lamp = 1; flags |= MAT.GLOW; if (lampObj) flags |= MAT.NOSHADOW; }
   if (m.vertexColors) flags |= MAT.VCOL;
   if (u.foliage) { flags |= MAT.FOLIAGE; out.trans = 0.25; }
   if (u.leaf) out.trans = 0.35;
@@ -231,8 +236,8 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   if (u.shade) { out.trans = 0.5; }
   if (u.screen) { out.opacity = 0.34; flags |= MAT.ALPHA; }
   else if (m.alphaTest > 0 || u.cutout) { flags |= MAT.CUT; out.atex = tex.add(m.alphaMap, 1); }
-  else if (m.transparent && (m.opacity < 0.995 || m.alphaMap)) { out.opacity = m.opacity; out.atex = tex.add(m.alphaMap, 1); flags |= MAT.ALPHA; if (u.cloth) out.trans = 0.45; }
-  else if (u.cloth) out.trans = 0.3;
+  else if (m.transparent && (m.opacity < 0.995 || m.alphaMap)) { out.opacity = m.opacity; out.atex = tex.add(m.alphaMap, 1); flags |= MAT.ALPHA; if (u.sheet) out.trans = through(m.transparent); }
+  else if (u.sheet) out.trans = through(m.transparent);
   if (m.flatShading) flags |= MAT.FLAT;
   out.flags = flags;
   return out;

@@ -120,7 +120,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     const t0 = performance.now();
     try {
       setBusy({ done: 0, of: 1, what: 'יוצר תמונה…' });
-      await eng.skyReady();
+      await eng.lightReady();
       await withFrame(async () => {
         if (!samples) {
           await new Promise((r) => setTimeout(r, 30));
@@ -146,7 +146,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     setRes(null);
     const t0 = performance.now();
     setBusy({ done: 0, of: 1, what: 'יוצר פנורמה 360°…' });
-    await eng.skyReady();
+    await eng.lightReady();
     await new Promise((r) => setTimeout(r, 30));
     try {
       const face = size >= 3840 ? 2048 : size >= 2560 ? 1280 : 1024;

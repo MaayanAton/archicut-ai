@@ -256,7 +256,8 @@ export class Builder {
       const mesh = new THREE.Mesh(merged, m);
       const clear = (m as THREE.MeshStandardMaterial).transparent;
       mesh.castShadow = !clear || !!m.userData.castShadow;
-      mesh.receiveShadow = !clear;
+      // 6.1: see-through things too: a sheer curtain behind a wall is not lit by the sun.
+      mesh.receiveShadow = true;
       if (clear) mesh.renderOrder = 2;
       mesh.userData.id = id;
       group.add(mesh);

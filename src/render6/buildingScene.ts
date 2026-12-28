@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { BuildingData, Furniture } from '../building/types';
 import type { BSolid, BuildingModel } from '../building/model';
 import { inFinalLook, solidGroup } from '../building/three';
+import { openAmount } from '../building/doors61';
 import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
 import { v2 } from '../geometry/vec';
@@ -14,6 +15,9 @@ import { linenReady } from '../library/cloth';
 import { loadModels, viewLook } from '../library/store';
 import { detailGroup } from './models';
 import type { LampDef, WindowLight } from './engine';
+import type { SpaceLevel } from './light/spaces';
+import type { RoomsSource } from './light/rooms';
+import { holesOf } from './groundHoles';
 
 export interface SceneOpts {
   /** Detailed furniture models (high and professional quality). */
@@ -169,6 +173,31 @@ export function interiorAt(m: BuildingModel, p: THREE.Vector3): number {
   return 0;
 }
 
+/** 6.1: the shown levels as the light in the rooms needs them (render6/light/spaces.ts): walls, rooms and open ways between rooms. */
+export function spaceLevels(m: BuildingModel, levels: Set<string> | null): SpaceLevel[] {
+  return m.levels.filter((lm) => !levels || levels.has(lm.level.id)).map((lm) => ({
+    z: lm.level.elevation, h: lm.level.ceilingHeight,
+    walls: lm.walls.map((wm) => ({ poly: wm.outline, a: wm.w.a, b: wm.w.b })),
+    rooms: lm.rooms.filter((r) => r.net && r.net.length >= 3).map((r) => r.net!),
+    gates: lm.walls.flatMap((wm) => wm.openings.filter((om) => om.o.variant !== 'niche' && (om.o.variant === 'passage' || (om.o.sill < 400 && openAmount(om.o, om.def) > 0.2))).map((om) => {
+      const mid = (om.s0 + om.s1) / 2;
+      return { c: v2(wm.w.a.x + om.u.x * mid, wm.w.a.y + om.u.y * mid), u: om.u, n: om.n, hw: (om.s1 - om.s0) / 2, t: wm.w.thickness / 2 };
+    })),
+  }));
+}
+
+/** 6.1: what the light in the rooms is worked out from: the solids that are shown, and the ground around them. */
+export function roomsSource(d: BuildingData, m: BuildingModel, solids: BSolid[], levels: Set<string> | null): RoomsSource {
+  const cloth = new Set(d.furniture.flatMap((f) => (f.kind.startsWith('curtain') ? [f.id] : []))), list = spaceLevels(m, levels);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const l of list) for (const w of l.walls) for (const p of w.poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  if (!(x1 > x0)) x0 = y0 = x1 = y1 = 0;
+  return {
+    solids, levels: list, lamps: new Set(m.lights.map((l) => l.id)), soft: (id) => cloth.has(id),
+    ground: { z: d.groundLevel, x0, y0, x1, y1, below: list.some((l) => l.z < d.groundLevel - 500), holes: holesOf(d) },
+  };
+}
+
 /** 6.1: the lamps that are off because all lamps inside the rooms, or all those outside, are switched off (fire burns on). */
 export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): Set<string> {
   const off = new Set<string>();
@@ -185,7 +214,7 @@ export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): 
 export function lampDefs(m: BuildingModel, levels: Set<string> | null, dark?: Set<string>): LampDef[] {
   return m.lights
     .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)) && !dark?.has(l.id))
-    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}) }));
+    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}), ...(l.fire ? { fire: true } : {}) }));
 }
 
 /**

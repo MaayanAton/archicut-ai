@@ -33,6 +33,7 @@ uniform float desat;
 uniform vec3 landDir;
 uniform vec3 landSun;
 uniform vec3 landSky;
+uniform float landDim;
 `;
 
 /**
@@ -162,6 +163,8 @@ export function skyUniforms() {
     landDir: { value: new THREE.Vector3(0, -0.5, 0.5) },
     landSun: { value: new THREE.Color(3, 3, 3) },
     landSky: { value: new THREE.Color(1, 1, 1) },
+    /** Below 1 while the camera is in a dim room (the engine sets it for the land near the project). */
+    landDim: { value: 1 },
     /** Less blue in the light captured for the interior (a camera's white balance), 0..1. */
     desat: { value: 0 },
   };

@@ -181,7 +181,7 @@ typedef struct {
   int32_t obj, r0, r1, r2;
 } Inst;                          // 128 bytes
 
-typedef struct { float p[3], r; float I[3], range; float ax[3]; int32_t type; float c0, c1; int32_t obj; float pad; } Lamp; // 64 bytes; type 0 point, 1 spot, 2 strip
+typedef struct { float p[3], r; float I[3], range; float ax[3]; int32_t type; float c0, c1; int32_t obj; float space; } Lamp; // 64 bytes; type 0 point, 1 spot, 2 strip; space: the room it is in (light probes)
 typedef struct { float c[3], hw; float n[3], hh; float a[3], area; float b[3], lum; } Portal; // 64 bytes
 typedef struct { float cx, cy, hw, hh, cs, sn, round, r; } Hole;
 
@@ -314,7 +314,7 @@ static void splitTree(uint32_t rootNode) {
 static uint32_t triFlags(uint32_t t) {
   const Mat *m = &S.mat[S.tmat[t]];
   int f = m->flags & (M_GLASS | M_WATER | M_CUT | M_HOLES | M_NOSHADOW | M_TINT | M_ALPHA);
-  return f || (S.objFlag && S.objFlag[S.tobj[t]]) ? CHECK : 0;
+  return f || (S.objFlag && (S.objFlag[S.tobj[t]] & 1)) ? CHECK : 0;
 }
 
 static int32_t emitLeaf(const BNode *q) {
@@ -1247,17 +1247,20 @@ typedef struct { uint32_t key; float n, c[3]; } Cell;
 #define CELLS (1u << 18)
 static Cell *cells;
 static float cellSize = 160.0f;
-static int cacheOn;
+static float stepK[2049];
+static int cacheOn, evenCells; // evenCells: cells of one size everywhere (light probes), not larger far from the camera
 
 void EXPORT(set_cache)(float size) {
   cacheOn = size > 0.0f; cellSize = size;
   if (cacheOn && !cells) cells = alloc(CELLS * sizeof(Cell));
   if (cells) memset(cells, 0, CELLS * sizeof(Cell)); else cacheOn = 0;
+  for (int i = 1; i <= 2048; i++) stepK[i] = powf_((float)i, -0.7f);
 }
 static Cell *cellAt(Vec p, Vec n, int make) {
-  float d = len(sub(p, C.o)), s = cellSize; int lv = 0;
+  float d = evenCells ? 0.0f : len(sub(p, C.o)), s = cellSize; int lv = 0;
   while (d > 9000.0f && lv < 10) { d *= 0.5f; s *= 2.0f; lv++; }
   float k = 1.0f / s;
+  if (evenCells) p = mad(p, n, 0.11f * s); // floors at 0 and walls on round numbers must not fall between two cells
   int x = (int)ffloor(p.x * k), y = (int)ffloor(p.y * k), z = (int)ffloor(p.z * k);
   int a = (int)ffloor(n.x * 1.3f + 0.5f) + 1, b = (int)ffloor(n.y * 1.3f + 0.5f) + 1, c = (int)ffloor(n.z * 1.3f + 0.5f) + 1;
   uint32_t h = ihash(x, y, z), key = mix32(h ^ (uint32_t)(a + b * 3 + c * 9 + lv * 27) * 2654435761u) | 1u;
@@ -1273,16 +1276,16 @@ static void keepLight(Vec p, Vec n, Vec e) {
   if (!(max3(e) < 1e6f)) return;
   Cell *q = cellAt(p, n, 1);
   if (!q) return;
-  // A running average; the first, dim estimates fade as better ones arrive.
+  // An average in which newer values count more: each value rests on what is known of the light behind it, and that is
+  // too little at first.
   if (q->n < 2048.0f) q->n += 1.0f;
-  float k = 1.0f / q->n;
-  if (q->n < 64.0f) k = 1.0f / (0.75f * q->n + 0.25f);
+  float k = stepK[(int)q->n];
   q->c[0] += (e.x - q->c[0]) * k; q->c[1] += (e.y - q->c[1]) * k; q->c[2] += (e.z - q->c[2]) * k;
 }
 /** Remembered light near a point (moved a little by chance, which blends neighbouring cells). */
 static int recall(Vec p, Vec n, float u, float v, float least, Vec *e) {
   Vec t, b; basis(n, &t, &b);
-  float s = cellSize * fmax2(1.0f, len(sub(p, C.o)) * (1.0f / 9000.0f));
+  float s = cellSize * (evenCells ? 1.0f : fmax2(1.0f, len(sub(p, C.o)) * (1.0f / 9000.0f)));
   p = add(p, add(scl(t, (u - 0.5f) * s), scl(b, (v - 0.5f) * s)));
   const Cell *q = cellAt(p, n, 0);
   if (!q || q->n < least) return 0;
@@ -1477,11 +1480,15 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
   }
 }
 
-/** Follows one path from the camera and leaves the light it finds in the memory. */
-static void learn(Vec o, Vec d, const Samp *sm) {
+/**
+ * Follows one path and leaves the light it finds in the memory. Returns the light that comes from the start of the
+ * path. probe: a light probe is there instead of a camera: the first surface may be taken from the memory, and the sky
+ * and glowing things count when they are seen directly. back is set when the inside of a solid thing was met.
+ */
+static Vec learn(Vec o, Vec d, const Samp *sm, int probe, int *back) {
   struct { Vec p, n, alb, e, tint; } vt[8];
-  int n = 0, passes = 0; uint32_t dim = 8;
-  Vec tint = V(1, 1, 1), end = V(0, 0, 0);
+  int n = 0, passes = 0, cut = 0; uint32_t dim = 8;
+  Vec tint = V(1, 1, 1), end = V(0, 0, 0), seen = V(0, 0, 0);
   float pb = 0.0f; Aim aim; int haveAim = 0;
   for (;;) {
     RayP r; Hit h; h.t = FAR; h.inst = -1; h.tri = 0;
@@ -1489,7 +1496,7 @@ static void learn(Vec o, Vec d, const Samp *sm) {
     prep(&r, o, d);
     closest(&r, S.root[0], &h, -1);
     if (h.t >= FAR) {
-      if (n) { Vec e = envAt(d); float w = 1.0f; if (haveAim) { float pl = skyPdf(&aim, vt[n - 1].p, d); w = pb * pb / (pb * pb + pl * pl); } end = scl(e, w); }
+      if (n || probe) { Vec e = envAt(d); float w = 1.0f; if (haveAim) { float pl = skyPdf(&aim, vt[n - 1].p, d); w = pb * pb / (pb * pb + pl * pl); } end = scl(e, w); }
       break;
     }
     Surf s; surface(&r, &h, &s);
@@ -1507,10 +1514,13 @@ static void learn(Vec o, Vec d, const Samp *sm) {
       continue;
     }
     if ((m->flags & M_ALPHA) && s.alpha < 0.995f) { pair(sm, dim++, &u, &v); if (u >= s.alpha) { o = offset(&s, d); continue; } }
+    if (probe && !n && !s.front && m->trans <= 0.0f && !(m->flags & (M_ALPHA | M_CUT))) { *back = 1; return V(0, 0, 0); }
     if (n && s.emis.x + s.emis.y + s.emis.z > 0.0f && !m->lamp) { end = s.emis; }
+    if (probe && !n && !m->lamp) seen = s.emis;
     pair(sm, dim++, &u, &v);
     Vec known;
-    if (n > 1 && m->trans <= 0.0f && u < 0.75f && recall(s.p, s.ng, v, u / 0.75f, 24.0f, &known)) { end = add(end, mul(s.col, known)); break; }
+    if (probe && !n && m->trans <= 0.0f && recall(s.p, s.ng, u, v, 14.0f, &known)) return mul(tint, add(seen, mul(s.col, known)));
+    if (n > (probe ? 0 : 1) && m->trans <= 0.0f && u < 0.75f && recall(s.p, s.ng, v, u / 0.75f, 24.0f, &known)) { end = add(end, mul(s.col, known)); break; }
     end = V(0, 0, 0);
     // The point answers light like matt white; its own colour is applied when the light is used.
     Bsdf b;
@@ -1524,7 +1534,7 @@ static void learn(Vec o, Vec d, const Samp *sm) {
     e = add(e, sunLight(&s, &b, u, v));
     if (S.nLamp) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); e = add(e, lampLight(&s, &b, u, v, w)); }
     vt[n].e = e;
-    if (++n >= 6) break;
+    if (++n >= 6) { cut = 1; break; }
     pair(sm, dim++, &u, &v);
     float sr = fsqrt(u), z = fsqrt(fmax2(0.0f, 1.0f - u)), si, co; sincos2pi(v, &si, &co);
     d = norm(add(add(scl(b.T, sr * co), scl(b.Bt, sr * si)), scl(b.N, z)));
@@ -1533,14 +1543,22 @@ static void learn(Vec o, Vec d, const Samp *sm) {
     o = offset(&s, d);
   }
   // Back along the path: what each point receives is its direct light and what the next point sends on.
+  // Where the path was cut off, the last point goes by what is known of it; if nothing is, the last points know too
+  // little of the light behind them to be remembered.
+  int sure = n;
+  if (cut) {
+    Vec known;
+    if (recall(vt[n - 1].p, vt[n - 1].n, 0.5f, 0.5f, 4.0f, &known)) { vt[n - 1].e = known; sure = n - 1; } else sure = n - 3;
+  }
   Vec in = mul(end, tint);
   for (int i = n - 1; i >= 0; i--) {
     Vec e = add(vt[i].e, in);
     float m = max3(e);
     if (m > C.clampI * 4.0f) e = scl(e, C.clampI * 4.0f / m);
-    keepLight(vt[i].p, vt[i].n, e);
+    if (i < sure) keepLight(vt[i].p, vt[i].n, e);
     in = mul(mul(vt[i].alb, e), vt[i].tint);
   }
+  return n ? add(in, mul(seen, vt[0].tint)) : in;
 }
 
 // ------------------------------------------------------------------ camera and tiles
@@ -1590,7 +1608,7 @@ void EXPORT(train)(uint32_t first, uint32_t n) {
     Vec o, d;
     sm.seed = mix32(sm.seed + i * 0x9e3779b9u);
     cameraRay(&sm, (int)(a * (float)C.W), (int)(b * (float)C.H), &o, &d);
-    learn(o, d, &sm);
+    int back; learn(o, d, &sm, 0, &back);
   }
 }
 
@@ -1610,6 +1628,91 @@ void EXPORT(render)(int32_t x0, int32_t y0, int32_t w, int32_t h, int32_t s0, in
       Vec ro, rd;
       cameraRay(&sm, px, py, &ro, &rd);
       path(ro, rd, &sm, o);
+    }
+  }
+}
+
+/**
+ * Light probes of the working view: the light that comes to points in space from everywhere, as its mean and its first
+ * moment (three numbers) for red, green and blue. Adds samples s0 … s0 + n − 1 of each of the np points (x, y, z and
+ * the room of the point) to `out`: 16 numbers each: mean r g b, moment r (x y z), g, b, how many samples met the inside
+ * of a solid thing, and the number of samples. Lamps in the room of a point are left out: the view shines them itself.
+ */
+void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32_t seed, float *out) {
+  evenCells = 1;
+  for (uint32_t j = 0; j < np; j++, pts += 4, out += 16) {
+    Vec p = V(pts[0], pts[1], pts[2]);
+    Samp sm; sm.seed = mix32(seed ^ mix32(ihash((int)p.x, (int)p.y, (int)p.z)));
+    Aim aim; aimAt(p, V(0, 0, 1), 1.0f, &aim);
+    float share = aim.share * 0.5f;
+    for (uint32_t i = s0; i < s0 + n; i++) {
+      float u, v, w, q; Vec d;
+      sm.ridx = rev32(i);
+      pair(&sm, 0, &u, &v); pair(&sm, 1, &w, &q);
+      if (w < share) {
+        float t = w / share * aim.sum; uint32_t k = 0;
+        for (; k + 1 < S.nPortal; k++) { if (t < aim.w[k]) break; t -= aim.w[k]; }
+        const Portal *o = &S.portal[k];
+        float x = (2 * u - 1) * o->hw, y = (2 * v - 1) * o->hh;
+        d = norm(V(o->c[0] + o->a[0] * x + o->b[0] * y - p.x, o->c[1] + o->a[1] * x + o->b[1] * y - p.y, o->c[2] + o->a[2] * x + o->b[2] * y - p.z));
+      } else {
+        float z = 1.0f - 2.0f * u, r = fsqrt(fmax2(0.0f, 1.0f - z * z)), si, co;
+        sincos2pi(v, &si, &co);
+        d = V(r * co, r * si, z);
+      }
+      float pdf = (1.0f - share) + (share > 0.0f ? share * portalPdf(&aim, p, d) * (4.0f * PI) : 0.0f);
+      int back = 0;
+      Vec c = learn(p, d, &sm, 1, &back);
+      out[12] += (float)back; out[13] += 1.0f;
+      c = scl(c, 1.0f / pdf);
+      float m = max3(c);
+      if (!(m < 1e6f)) continue;
+      if (m > C.clampI) c = scl(c, C.clampI / m);
+      const float g[3] = { c.x, c.y, c.z }, e[3] = { d.x, d.y, d.z };
+      for (int k = 0; k < 3; k++) { out[k] += g[k]; for (int a = 0; a < 3; a++) out[3 + k * 3 + a] += g[k] * e[a]; }
+    }
+    // Lamps of other rooms, where they can be seen from here (through a door).
+    for (uint32_t i = 0; i < S.nLamp; i++) {
+      const Lamp *l = &S.lamp[i];
+      if (l->space == pts[3]) continue;
+      uint32_t tries = (n + 15) / 16;
+      for (uint32_t t = 0; t < tries; t++) {
+        float u, v; sm.ridx = rev32(s0 / 16 + t);
+        pair(&sm, 60 + i, &u, &v);
+        Vec a = V(l->p[0], l->p[1], l->p[2]);
+        if (l->type == 2) a = mad(a, V(l->ax[0], l->ax[1], l->ax[2]), 2.0f * u - 1.0f);
+        Vec d = sub(a, p), T;
+        float d2 = dot(d, d), dl = fsqrt(d2);
+        if (dl < 1.0f || (l->range > 0.0f && dl > l->range)) break;
+        d = scl(d, 1.0f / dl);
+        float k = l->type == 2 ? 1.0f / fmax2(d2, 1e4f) : lampFall(l, d2, -(d.x * l->ax[0] + d.y * l->ax[1] + d.z * l->ax[2]) * dl);
+        k *= (float)n / (float)tries / (4.0f * PI);
+        if (k * (l->I[0] + l->I[1] + l->I[2]) < 1e-5f * (float)n) break;
+        if (!visible(p, d, dl - 0.5f, l->obj, &T)) continue;
+        const float g[3] = { T.x * l->I[0] * k, T.y * l->I[1] * k, T.z * l->I[2] * k }, e[3] = { d.x, d.y, d.z };
+        for (int c = 0; c < 3; c++) { out[c] += g[c]; for (int b = 0; b < 3; b++) out[3 + c * 3 + b] += g[c] * e[b]; }
+      }
+    }
+  }
+  evenCells = 0;
+}
+
+/**
+ * How far up it is open: the height at which each point (x, y, z) meets something above it that belongs to the building
+ * itself (objects with flag 2; furniture and lamps are passed), or `none` when there is only sky.
+ */
+void EXPORT(above)(const float *pts, uint32_t n, float none, float *out) {
+  for (uint32_t j = 0; j < n; j++, pts += 3) {
+    Vec o = V(pts[0], pts[1], pts[2]), d = V(1e-5f, 1e-5f, 1.0f);
+    out[j] = none;
+    for (int k = 0; k < 48; k++) {
+      RayP r; Hit h; h.t = FAR; h.inst = -1; h.tri = 0;
+      prep(&r, o, d); closest(&r, S.root[0], &h, -1);
+      if (h.t >= FAR) break;
+      o.z += h.t;
+      int32_t ob = h.inst >= 0 ? S.inst[h.inst].obj : S.tobj[h.tri];
+      if (S.objFlag && (S.objFlag[ob] & 2)) { out[j] = o.z; break; }
+      o.z += 0.5f;
     }
   }
 }

@@ -1,6 +1,7 @@
 // 6.1: the last step of a frame in one pass (it used to be two): the filmic curve, the colours of the screen and the
 // project's colour settings. It can also draw from a part of the buffer (while the view moves, the scene is rendered
-// with fewer pixels and enlarged here), and average many frames into one sharp picture while the view rests.
+// with fewer pixels and enlarged here), and average many frames into one sharp picture while the view rests. In a room
+// it evens out bright windows and dim corners (balance.ts) and takes out some of the light's own tint, as a camera does.
 
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -20,6 +21,9 @@ const FRAG = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform vec2 part, texel;
   uniform float brightness, contrast, saturation, warmth, vignette, aspect, grainy;
+  #ifdef ROOM
+    uniform sampler2D around; uniform vec4 aroundAt; uniform float measured, even; uniform vec3 white;
+  #endif
   varying vec2 vUv;
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
@@ -41,6 +45,11 @@ const FRAG = /* glsl */ `
   #endif
   void main() {
     vec3 c = light();
+    #ifdef ROOM
+      vec2 ab = texture2D(around, vUv * aroundAt.zw + aroundAt.xy).rg;
+      float over = ab.x * log2(max(1e-4, dot(c, vec3(0.2126, 0.7152, 0.0722)) * measured)) + ab.y + 2.3219281;
+      c *= white * exp2(-(over > 0.0 ? over * 0.62 : over * 0.28) * even);
+    #endif
     #if TONE == 1
       c = AgXToneMapping(c);
     #elif TONE == 2
@@ -69,6 +78,9 @@ const SHOW = /* glsl */ `
 
 export interface GradeValues { brightness: number; contrast: number; saturation: number; warmth: number; vignette: number }
 
+/** 6.1: how a room is seen: the brightness around each place (balance.ts; where in it the picture is: corner and size), the exposure it was measured with, how much is evened out, and the white balance. */
+export interface RoomLook { around: THREE.Texture; at: THREE.Vector4; measured: number; even: number; white: [number, number, number] }
+
 const FLAT = new THREE.PlaneGeometry(2, 2);
 
 export class FinishPass extends Pass {
@@ -78,6 +90,8 @@ export class FinishPass extends Pass {
   part = 1;
   /** Averaging: the target that collects the frames, the share of the new frame in it, and whether the average is shown (null: draw as usual). */
   into: { target: THREE.WebGLRenderTarget; share: number; show: boolean } | null = null;
+  /** 6.1: the camera is in a room (null: outside). rooms: it could be soon (its programs are asked for ahead). */
+  room: RoomLook | null = null; rooms = false;
   private mat: THREE.RawShaderMaterial;
   private show: THREE.RawShaderMaterial;
   private quad: FullScreenQuad;
@@ -85,7 +99,7 @@ export class FinishPass extends Pass {
   constructor() {
     super();
     const n = () => ({ value: 0 });
-    this.mat = new THREE.RawShaderMaterial({ name: 'Finish', vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, defines: { TONE: 0 }, uniforms: { tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, part: { value: new THREE.Vector2(1, 1) }, texel: { value: new THREE.Vector2() }, brightness: n(), contrast: n(), saturation: n(), warmth: n(), vignette: n(), aspect: { value: 1 }, grainy: { value: 1 } } });
+    this.mat = new THREE.RawShaderMaterial({ name: 'Finish', vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, defines: { TONE: 0 }, uniforms: { tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, part: { value: new THREE.Vector2(1, 1) }, texel: { value: new THREE.Vector2() }, brightness: n(), contrast: n(), saturation: n(), warmth: n(), vignette: n(), aspect: { value: 1 }, grainy: { value: 1 }, around: { value: null }, aroundAt: { value: new THREE.Vector4() }, measured: n(), even: n(), white: { value: new THREE.Vector3() } } });
     this.show = new THREE.RawShaderMaterial({ name: 'FinishShow', vertexShader: VERT, fragmentShader: SHOW, depthTest: false, depthWrite: false, uniforms: { tDiffuse: { value: null } } });
     this.mat.blendEquation = THREE.AddEquation;
     this.mat.blendSrc = THREE.ConstantAlphaFactor; this.mat.blendDst = THREE.OneMinusConstantAlphaFactor;
@@ -102,14 +116,14 @@ export class FinishPass extends Pass {
   }
 
   /** Names what the programs of this pass depend on (besides the tone curve). */
-  get key() { return Object.values(this.grade).some((v) => Math.abs(v) > 1e-4) ? 'grade' : 'plain'; }
+  get key() { return `${Object.values(this.grade).some((v) => Math.abs(v) > 1e-4) ? 'grade' : 'plain'}${this.rooms ? ' rooms' : ''}`; }
 
-  /** 6.1: asks for the programs of the next frames: with and without enlarging. */
+  /** 6.1: asks for the programs of the next frames: with and without enlarging, outside and in a room. */
   ahead(ask: (o: THREE.Object3D, target: THREE.WebGLRenderTarget | null) => void, target: THREE.WebGLRenderTarget | null) {
-    const had = (this.mat.defines as Record<string, unknown>).ENLARGE as '' | undefined, o = new THREE.Mesh(FLAT, this.mat);
-    this.define('GRADE', this.key === 'grade' ? '' : undefined);
-    for (const v of ['', undefined] as const) { this.define('ENLARGE', v); ask(o, target); }
-    this.define('ENLARGE', had);
+    const D = this.mat.defines as Record<string, '' | undefined>, had = [D.ENLARGE, D.ROOM], o = new THREE.Mesh(FLAT, this.mat);
+    this.define('GRADE', this.key.startsWith('grade') ? '' : undefined);
+    for (const r of this.rooms ? ['', undefined] as const : [undefined]) for (const v of ['', undefined] as const) { this.define('ROOM', r); this.define('ENLARGE', v); ask(o, target); }
+    this.define('ENLARGE', had[0]); this.define('ROOM', had[1]);
     ask(new THREE.Mesh(FLAT, this.show), null);
   }
 
@@ -125,6 +139,8 @@ export class FinishPass extends Pass {
     for (const k of ['brightness', 'contrast', 'saturation', 'warmth', 'vignette'] as const) { u[k].value = g[k]; if (Math.abs(g[k]) > 1e-4) any = true; }
     this.define('GRADE', any ? '' : undefined);
     this.define('ENLARGE', this.part < 1 ? '' : undefined);
+    this.define('ROOM', this.room ? '' : undefined);
+    if (this.room) { u.around.value = this.room.around; u.aroundAt.value.copy(this.room.at); u.measured.value = this.room.measured; u.even.value = this.room.even; u.white.value.fromArray(this.room.white); }
     this.define('TONE', renderer.toneMapping === THREE.AgXToneMapping ? 1 : renderer.toneMapping === THREE.NeutralToneMapping ? 2 : 0);
     const { into } = this;
     u.grainy.value = into ? 0 : 1;

@@ -18,6 +18,7 @@ import { mirrorMat } from './mats';
 import { thinGlass } from '../pbr';
 import { withLight } from '../light/attach';
 import { lampGlow } from '../light/glow';
+import { roomKey } from '../light/roomShader';
 
 export interface DesignOpts {
   /** Which pictures of the model. */
@@ -100,7 +101,7 @@ function patch(m: THREE.Material, dye: { k: number; keep: number } | null, relie
           normal = normalize( tbn * mapN );
         #endif`);
   };
-  m.customProgramCacheKey = () => `design-${relief}`;
+  m.customProgramCacheKey = () => `design-${relief}${roomKey()}`;
 }
 
 const cache = new Map<string, THREE.Material>();
@@ -240,7 +241,7 @@ export function designGroup(f: Furniture, x: Design, m: Model, o: DesignOpts, la
     const mesh = new THREE.Mesh(rep ? withRepeat(p.g, rep, f.h > Math.max(f.w, f.d) * 1.1) : p.g, mat);
     // A shade that is lit from inside, and glass, do not hold back the light.
     mesh.castShadow = !clear && !(x.slots[p.slot].family === 'glow' && lampOn);
-    mesh.receiveShadow = !clear;
+    mesh.receiveShadow = true;
     if (clear) mesh.renderOrder = 2;
     mesh.userData.id = f.id;
     mesh.userData.shared = true;

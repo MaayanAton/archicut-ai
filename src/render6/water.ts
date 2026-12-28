@@ -3,6 +3,8 @@
 // quality has wind; side faces of a water volume stay smooth.
 
 import * as THREE from 'three';
+import { withLight } from './light/attach';
+import { roomKey } from './light/roomShader';
 import { WIND_TIME } from './wind';
 
 const cache = new Map<string, THREE.MeshPhysicalMaterial>();
@@ -18,8 +20,9 @@ export function waterMaterial(color: string, opacity: number, moving: boolean): 
   });
   m.userData.water = true;
   m.userData.moving = moving;
-  m.customProgramCacheKey = () => (moving ? 'water6-m' : 'water6');
+  m.customProgramCacheKey = () => (moving ? 'water6-m' : 'water6') + roomKey();
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     sh.uniforms.uWindT = WIND_TIME;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWatW;')

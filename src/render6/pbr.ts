@@ -6,6 +6,8 @@
 
 import * as THREE from 'three';
 import type { MatDef } from '../materials/catalog';
+import { withLight } from './light/attach';
+import { roomKey } from './light/roomShader';
 
 /** Relief strength and kind for a material (by its catalogue category and pattern). */
 export interface Relief { normal: number; sheen?: number; clearcoat?: number; invert?: boolean }
@@ -150,6 +152,7 @@ export function thinGlass(type: GlassType, tint = '#a9cde0'): THREE.Material {
   m.premultipliedAlpha = true;
   m.userData.glass = type;
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     // Keep reflections at full strength: colour × alpha + reflection, blended as premultiplied alpha.
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <opaque_fragment>', `
@@ -158,7 +161,7 @@ export function thinGlass(type: GlassType, tint = '#a9cde0'): THREE.Material {
         gl_FragColor = vec4(totalDiffuse * a + totalSpecular * (0.35 + 0.65 * fres) + totalEmissiveRadiance, a);`)
       .replace('#include <premultiplied_alpha_fragment>', '');
   };
-  m.customProgramCacheKey = () => 'thin-glass-6';
+  m.customProgramCacheKey = () => `thin-glass-6${roomKey()}`;
   glassCache.set(key, m);
   return m;
 }

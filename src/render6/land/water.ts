@@ -145,7 +145,7 @@ void main() {
   vec3 glint = landSun * f * p / (4.0 * max(V.z, 0.03) * pow(H.z, 4.0)) * smoothstep(0.0, 0.03, sun.z) * smoothstep(0.0, 0.12, V.z / (V.z + 0.02) * 0.4 + sun.z);
   vec3 col = mix(body, mirror, F) + min(glint, vec3(40.0)) * (1.0 - foam);
   col = mix(col, light * 0.82, foam);
-  gl_FragColor = vec4(landAir(col, vHaze, far * landFog), 1.0);
+  gl_FragColor = vec4(landDim * landAir(col, vHaze, far * landFog), 1.0);
 }`;
 
 /** The water of a landscape, or null when it has none. */

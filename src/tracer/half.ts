@@ -12,6 +12,9 @@ export function toHalf(x: number): number {
   return h + ((b >>> 12) & 1);
 }
 
+/** The same for any number (directions). */
+export const toHalfSigned = (x: number) => (x < 0 ? toHalf(-x) | 0x8000 : toHalf(x));
+
 let table: Float32Array | null = null;
 /** Values of all half floats (infinite and undefined ones as the largest number), by their bits. */
 export function halfTable(): Float32Array {

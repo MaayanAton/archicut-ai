@@ -11,6 +11,8 @@ import { alsoAwait, packed, surfaceOf } from '../../surface/store';
 import SurfaceWorker from '../../surface/worker?worker&inline';
 import type { Resolved } from '../../materials/finish';
 import { depthOf } from '../batch';
+import { withLight } from '../light/attach';
+import { roomKey } from '../light/roomShader';
 import { WIND_TIME } from '../wind';
 import { BARK_MM } from './grow';
 
@@ -95,8 +97,9 @@ export function leafMaterial(wind: boolean): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ map: LEAF.map, normalMap: LEAF.slope, color: new THREE.Color(LEAF_TOP, LEAF_TOP, LEAF_TOP), roughness: 0.58, metalness: 0, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide });
   m.alphaToCoverage = true;
   m.userData.leaves = true; m.userData.wind = wind;
-  m.customProgramCacheKey = () => (wind ? 'leaves-w' : 'leaves');
+  m.customProgramCacheKey = () => (wind ? 'leaves-w' : 'leaves') + roomKey();
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     windy(sh, wind);
     sh.uniforms.uGain = LEAF.gain;
     sh.fragmentShader = sh.fragmentShader

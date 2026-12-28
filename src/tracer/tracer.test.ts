@@ -1,8 +1,8 @@
 // The light simulation checked against cases with a known answer: brightness of a white room, sun on a floor, a lamp's
 // fall-off with distance, glass, windows, shared objects and the search tree itself.
 import { describe, expect, it } from 'vitest';
-import { CHANNELS, MAT, TraceCore, octNormal, rgb9e5, type TraceCamera, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
-import { box, floor, look, quad, sceneOf, type P3, type Tri } from './testing';
+import { CHANNELS, MAT, PROBE, TraceCore, octNormal, rgb9e5, type TraceCamera, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
+import { block, box, floor, look, quad, sceneOf, type P3, type Tri } from './testing';
 import { Packer } from '../surface/pack';
 
 async function shoot(s: TraceScene, cam: TraceCamera, spp = 64, depth = 8) {
@@ -127,6 +127,62 @@ describe('light simulation', () => {
     flat.l.forEach((v, i) => expect(Math.abs(v / same.l[i] - 1)).toBeLessThan(0.03));
     const dull = await at(-500, { base: A.map(lin) as P3, spec: 0.5, rough: 0.8 });
     expect(Math.abs(dull.l[2] / same.l[2] - 1)).toBeGreaterThan(0.06);
+  });
+
+  describe('light at points in space', () => {
+    /** Mean light and its first moment (per colour x y z) at each point. */
+    const bake = async (s: TraceScene, pts: number[][], n = 256, cell = 200) => {
+      const c = await TraceCore.create(s);
+      c.options(1e6, 8, 1); c.cache(cell);
+      const p = new Float32Array(pts.flatMap((q) => [q[0], q[1], q[2], q[3] ?? 0]));
+      c.bake(p, 0, 32, 5); c.bake(p, 32, 96, 5);
+      const o = c.bake(p, 128, n, 5);
+      return pts.map((_, i) => { const q = [...o.slice(i * PROBE, i * PROBE + PROBE)], k = 1 / q[13]; return { mean: q.slice(0, 3).map((v) => v * k), dir: [0, 1, 2].map((a) => q.slice(3 + a * 3, 6 + a * 3).map((v) => v * k)), back: q[12] * k }; });
+    };
+    /** The same from a picture all around under an even sky, every path followed to its end. */
+    const around = async (s: TraceScene, p: P3) => {
+      const c = await TraceCore.create(s), w = 40, h = 20;
+      c.camera({ type: 2, pos: p, right: [1, 0, 0], up: [0, 0, 1], fwd: [0, 1, 0], ax: 1, bx: 0, ay: 1, by: 0, lens: 0, focus: 1000, w, h }); c.options(1e6, 16, 1);
+      const o = c.tile(0, 0, w, h, 0, 128);
+      let sum = 0, all = 0;
+      for (let j = 0; j < h; j++) { const k = Math.sin(((j + 0.5) / h) * Math.PI); for (let i = 0; i < w; i++) { const at = (j * w + i) * CHANNELS; sum += ((o[at] + o[at + 9]) / 128) * k; all += k; } }
+      return sum / all;
+    };
+
+    it('is the sky itself in the open, and half of it is the ground above a floor', async () => {
+      const free = (await bake(sceneOf(quad([0, 0, -9e5], [1, 0, -9e5], [1, 1, -9e5], [0, 1, -9e5], 0), { env: [1, 0.5, 0.25] }), [[0, 0, 1000]]))[0];
+      [1, 0.5, 0.25].forEach((v, i) => expect(free.mean[i]).toBeCloseTo(v, 2));
+      free.dir[0].forEach((v) => expect(Math.abs(v)).toBeLessThan(0.01));
+      const above = (await bake(sceneOf(floor(), { env: [1, 1, 1], mats: [{ base: [0.5, 0.5, 0.5], spec: 0 }] }), [[0, 0, 1000]]))[0];
+      expect(above.mean[0]).toBeCloseTo(0.75, 1); expect(Math.abs(above.mean[0] - 0.75)).toBeLessThan(0.02);
+      expect(Math.abs(above.dir[0][2] - 0.125)).toBeLessThan(0.01);
+      expect(above.back).toBe(0);
+    });
+
+    it('agrees with a picture all around in a room with a window', async () => {
+      const W = 200, walls = [...block(-W, -W, -W, 5000 + W, 4000 + W, 0, 0), ...block(-W, -W, 2700, 5000 + W, 4000 + W, 2700 + W, 0), ...block(-W, 0, 0, 0, 4000, 2700, 0), ...block(5000, 0, 0, 5000 + W, 4000, 2700, 0), ...block(-W, 4000, 0, 5000 + W, 4000 + W, 2700, 0)];
+      const front = [...block(-W, -W, 0, 5000 + W, 0, 900, 0), ...block(-W, -W, 2100, 5000 + W, 0, 2700, 0), ...block(-W, -W, 900, 1700, 0, 2100, 0), ...block(3300, -W, 900, 5000 + W, 0, 2100, 0)];
+      const s = sceneOf([...walls, ...front], { mats: [{ base: [0.75, 0.75, 0.75], spec: 0 }], env: [1, 1, 1], portals: [{ c: [2500, 0, 1500], n: [0, 1, 0], a: [1, 0, 0], b: [0, 0, 1], hw: 800, hh: 600 }], inside: [0, 0, 0, 5000, 4000, 2700], sun: { dir: [0, -Math.SQRT1_2, Math.SQRT1_2], e: [3, 3, 3] } });
+      const pts: P3[] = [[2500, 900, 1400], [2500, 3300, 1400], [600, 3500, 2300], [600, 500, 400]], more: P3[] = [];
+      for (let x = 400; x < 5000; x += 700) for (let y = 400; y < 4000; y += 640) for (let z = 200; z < 2700; z += 760) more.push([x, y, z]);
+      const got = await bake(s, [...pts, ...more], 384);
+      for (let i = 0; i < pts.length; i++) { const want = await around(s, pts[i]); expect(Math.abs(got[i].mean[0] / want - 1)).toBeLessThan(0.1); }
+      // Near the window most of the light comes from there.
+      expect(got[0].dir[0][1]).toBeLessThan(-0.02);
+      expect(got[0].mean[0]).toBeGreaterThan(got[1].mean[0]);
+      // A point inside a wall notices where it is.
+      expect(got[0].back).toBe(0);
+      expect((await bake(s, [[-100, 2000, 1500]], 64))[0].back).toBeGreaterThan(0.95);
+    });
+
+    it('leaves out the lamps of the same room and lets those of the next room in', async () => {
+      const lamp: TraceLamp = { p: [0, 0, 3000], r: 5, i: [1e6, 1e6, 1e6], type: 'point', obj: 9, space: 2 };
+      const s = sceneOf(floor(), { mats: [{ base: [0, 0, 0], spec: 0 }], lamps: [lamp] });
+      const [same, next] = await bake(s, [[0, 0, 1000, 2], [0, 0, 1000, 1]], 64);
+      expect(same.mean[0]).toBeLessThan(1e-4);
+      expect(next.mean[0]).toBeCloseTo(0.25 / (4 * Math.PI), 4);
+      expect(next.dir[0][2]).toBeCloseTo(0.25 / (4 * Math.PI), 4);
+    });
   });
 
   it('packs normals and colours without visible loss', () => {

@@ -22,8 +22,8 @@ export function toneTint(t: number): [number, number, number] {
   return [r / l, g / l, b / l];
 }
 
-/** Sets how the lit parts of all lamps look now. on: 0 (off, by day) … 1. */
-export function setGlow(on: number, power: number, tint: [number, number, number]) {
-  const k = (OFF + (1 - OFF) * on) * power;
+/** Sets how the lit parts of all lamps look now. on: 0 (off, by day) … 1; eye: how much brighter than outside the camera sees (in a dim room lamps that are off must not look lit). */
+export function setGlow(on: number, power: number, tint: [number, number, number], eye = 1) {
+  const off = OFF / eye, k = (off + (1 - off) * on) * power;
   GLOW.value = [tint[0] * k, tint[1] * k, tint[2] * k];
 }

@@ -6,8 +6,11 @@ import * as THREE from 'three';
 import type { Part } from '../../building/furniture';
 import { type Builder, cyl, rbox } from './kit';
 import type { ItemMats } from './mats';
+import { withLight } from '../light/attach';
+import { roomKey } from '../light/roomShader';
 import { WIND_TIME } from '../wind';
 import { SurfaceMaterial } from '../../surface/material';
+import { through } from '../../materials/average';
 
 /** Softness of the edges by part size: small parts get small rounds. */
 const edge = (a: number, b: number, c: number, soft: boolean) => Math.min(soft ? 22 : 5, Math.min(a, b, c) * (soft ? 0.25 : 0.12));
@@ -71,7 +74,7 @@ export function clothParts(parts: Part[], m: ItemMats, b: Builder, wind: boolean
   for (const s of sheets) {
     const mat = doubleSided(partMat(s[0], m));
     const g = clothSheet(s);
-    if (g) b.add(wind ? clothWind(mat) : mat, g);
+    if (g) b.add(wind ? clothWind(mat) : cloth(mat), g);
   }
   softParts(rest, m, b);
 }
@@ -129,6 +132,11 @@ export function doubleSided(m: THREE.Material): THREE.Material {
   return c;
 }
 
+/** 6.1: a curtain lets light through. */
+const lets = <M extends THREE.Material>(m: M): M => { m.defines = { ...m.defines, THROUGH: through(m.transparent).toFixed(2) }; m.userData = { ...m.userData, sheet: true }; return m; };
+const cloths = new WeakMap<THREE.Material, THREE.Material>();
+function cloth(m: THREE.Material): THREE.Material { let c = cloths.get(m); if (!c) { c = lets(m.clone()); cloths.set(m, c); } return c; }
+
 const windCache = new WeakMap<THREE.Material, THREE.Material>();
 /**
  * 6.0: a curtain material that sways gently: the cloth moves in and out (local y) in slow waves along its width, more
@@ -137,8 +145,8 @@ const windCache = new WeakMap<THREE.Material, THREE.Material>();
 function clothWind(m: THREE.Material): THREE.Material {
   let c = windCache.get(m);
   if (c) return c;
-  const w = m.clone();
-  w.userData = { ...m.userData, cloth: true };
+  const w = lets(m.clone());
+  w.userData.cloth = true;
   const sway = (sh: THREE.WebGLProgramParametersWithUniforms) => {
     sh.uniforms.uWindT = WIND_TIME;
     sh.vertexShader = sh.vertexShader
@@ -149,7 +157,7 @@ function clothWind(m: THREE.Material): THREE.Material {
         transformed.y += (sin(uWindT * 0.9 + position.x * 0.0035) * 0.7 + sin(uWindT * 1.7 + position.x * 0.009 + 1.3) * 0.3) * 22.0 * hang * hang;`);
   };
   if (w instanceof SurfaceMaterial) w.more = { key: 'cloth-wind', patch: sway };
-  else { w.customProgramCacheKey = () => 'cloth-wind'; w.onBeforeCompile = sway; }
+  else { w.customProgramCacheKey = () => `cloth-wind${roomKey()}`; w.onBeforeCompile = (sh) => { withLight(sh); sway(sh); }; }
   windCache.set(m, w);
   return w;
 }

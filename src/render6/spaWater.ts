@@ -3,6 +3,8 @@
 // of loose bubbles moves on the surface. Positions are in the item's own frame, so the water moves with the tub.
 
 import * as THREE from 'three';
+import { withLight } from './light/attach';
+import { roomKey } from './light/roomShader';
 import { NIGHT, WIND_TIME } from './wind';
 
 const NOISE = `
@@ -39,8 +41,9 @@ export function spaWaterMaterial(o: SpaWaterLook): THREE.Material {
   const m = new THREE.MeshPhysicalMaterial({ color: o.color, roughness: 0.04, metalness: 0, transparent: true, opacity: 1, depthWrite: false, clearcoat: 0.6, clearcoatRoughness: 0.03 });
   m.userData = { water: true, moving: o.moving && o.bubbles >= 0, spa: { ...o } };
   const still = { value: 3.7 };
-  m.customProgramCacheKey = () => 'spa-water';
+  m.customProgramCacheKey = () => `spa-water${roomKey()}`;
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     Object.assign(sh.uniforms, { uSpT: o.moving ? WIND_TIME : still, uSpNight: NIGHT, uSpB: { value: o.bubbles }, uSpGlow: { value: new THREE.Color(o.glow).multiplyScalar(o.power) } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float aDepth;\nattribute float aJet;\nvarying vec2 vSp;\nvarying vec2 vSpK;\nuniform float uSpT;\nuniform float uSpB;\n${NOISE}`)
@@ -120,8 +123,9 @@ export function spaBubbles(o: SpaWaterLook, list: { x: number; y: number; r: num
     const pm = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.03, metalness: 0, transparent: true, opacity: 1, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0.02 });
     pm.userData = { moving: o.moving, bubbles: true };
     const still = { value: 3.7 };
-    pm.customProgramCacheKey = () => 'spa-bubbles';
+    pm.customProgramCacheKey = () => `spa-bubbles${roomKey()}`;
     pm.onBeforeCompile = (sh) => {
+      withLight(sh);
       Object.assign(sh.uniforms, { uSpT: o.moving ? WIND_TIME : still, uSpNight: NIGHT, uSpGlow: { value: new THREE.Color(o.glow).multiplyScalar(o.power) } });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>\nattribute vec4 aB;\nattribute vec2 aD;\nuniform float uSpT;\n${NOISE}`)

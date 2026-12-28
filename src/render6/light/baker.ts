@@ -1,0 +1,221 @@
+// 6.1: works out the light in the rooms in the background: first quickly for the whole house, then better, room by
+// room. The daylight that comes through the windows, the sun on the floor, the lamps and everything that surfaces throw
+// back come from the same simulation of light as the professional render (native/tracer.c). A change of the hour or of
+// a lamp keeps the building; a change of the building starts again.
+
+import { packPortals, PROBE, type TracePortal, type TraceScene } from '../../tracer/core';
+import type { BakeShape } from './bakeScene';
+import type { BakeAnswer, BakeLight, BakeOrder } from './bakeWorker';
+import { fillGaps, flatTops, gridsOf, type Grid, type SpaceMap } from './spaces';
+
+export interface BakePort { postMessage(o: BakeOrder, move?: Transferable[]): void; onmessage: ((e: MessageEvent<BakeAnswer>) => void) | null; onerror?: ((e: ErrorEvent) => void) | null; terminate(): void }
+
+/** Numbers per point: mean light and its direction (x, y, z) for red, green and blue. */
+export const SH = 12;
+
+export interface RoomsLight {
+  map: SpaceMap;
+  /** Height at which every cell of the map ends, mm. */
+  tops: Float32Array;
+  grids: Grid[];
+  /** SH numbers for every point of all grids. */
+  sh: Float32Array;
+}
+
+interface Task { grid: number; from: number; count: number; pass: number }
+
+/** Samples per point in each pass. Every pass replaces the one before: what the simulation knows by then is better. */
+export const PASSES = [32, 96, 384];
+/** Points per order: some ten milliseconds. */
+const PART = [96, 48, 20];
+
+export class Baker {
+  private ports: BakePort[] = [];
+  private make: () => BakePort;
+  private most: number;
+  private light: RoomsLight | null = null;
+  private pts: Float32Array = new Float32Array(0);
+  private place: Uint8Array = new Uint8Array(0);
+  /** Sums as they come, for the pass that is running in each grid. */
+  private raw = new Float32Array(0);
+  private queue: Task[] = [];
+  private left: number[] = [];
+  private owner: number[] = [];
+  private jobs = new Map<number, { done: (out: Float32Array) => void; gen: number; port: number }>();
+  private next = 1;
+  /** Counts the changes: answers to older questions are thrown away. */
+  private gen = 0;
+  private waitingLight: BakeLight | null = null;
+  private firstPass = 0;
+  /** Something new to show, and the pass it comes from: 0 = the first quick light, in all rooms at once; then better light in one of them. */
+  onLight: ((l: RoomsLight, pass: number) => void) | null = null;
+  onFail: ((message: string) => void) | null = null;
+  /** Milliseconds from the change to the first light and to the final one (for measuring). */
+  times = { first: 0, all: 0 };
+  private t0 = 0;
+
+  constructor(make: () => BakePort, most: number) { this.make = make; this.most = most; }
+
+  get busy() { return this.queue.length > 0 || this.jobs.size > 0 || !!this.waitingLight; }
+
+  /** A new building (or other things shown of it). near: the space to begin with. */
+  setBuilding(map: SpaceMap | null, shape: BakeShape, portals: TracePortal[], inside: TraceScene['inside'], light: BakeLight, near = 0) {
+    this.gen++; this.queue = []; this.waitingLight = null; this.jobs.clear();
+    if (!map || !map.spaces.length) { this.light = null; this.stop(); return; }
+    this.t0 = performance.now();
+    while (this.ports.length < this.most) this.add();
+    const scene: TraceScene = { ...shape, portals: packPortals(portals), inside, ...light };
+    for (const p of this.ports) p.postMessage({ t: 'scene', scene });
+    // How high every cell is open: asked in rows, by all threads at once.
+    const N = map.w * map.h, tops = flatTops(map), cells: number[] = [];
+    map.id.forEach((id, i) => { if (id && map.from[i] === i % N) cells.push(i); });
+    const part = Math.ceil(cells.length / this.ports.length), gen = this.gen;
+    let open = 0;
+    for (let a = 0; a < cells.length; a += part) {
+      const some = cells.slice(a, a + part), pts = new Float32Array(some.length * 3);
+      some.forEach((i, k) => { const j = i % N, x = j % map.w, l = map.levels[(i - j) / N]; pts[k * 3] = map.x + (x + 0.5) * map.cell; pts[k * 3 + 1] = map.y + ((j - x) / map.w + 0.5) * map.cell; pts[k * 3 + 2] = l.z + 150; });
+      open++;
+      this.ask(open - 1, (id) => ({ t: 'above', id, pts, none: -1e9 }), (out) => {
+        some.forEach((i, k) => { if (out[k] > -1e8) tops[i] = out[k] + 10; });
+        if (--open === 0 && gen === this.gen) this.begin(map, tops, near);
+      });
+    }
+  }
+
+  private begin(map: SpaceMap, tops: Float32Array, near: number) {
+    const N = map.w * map.h;
+    // Cells in walls end where the free cell next to them does.
+    for (let i = 0; i < tops.length; i++) { const j = i % N; if (map.from[i] !== j) tops[i] = tops[i - j + map.from[i]]; }
+    const { grids, pts, ok } = gridsOf(map, tops);
+    this.pts = pts; this.place = ok;
+    this.raw = new Float32Array((pts.length / 4) * PROBE);
+    this.light = { map, tops, grids, sh: new Float32Array((pts.length / 4) * SH) };
+    // Each room always goes to the same thread, which remembers the light of its surfaces.
+    const load = this.ports.map(() => 0), size = (g: Grid) => g.n[0] * g.n[1] * g.n[2];
+    this.owner = grids.map(() => 0);
+    grids.map((g, i) => ({ i, n: size(g) })).sort((a, b) => b.n - a.n).forEach(({ i, n }) => { const k = load.indexOf(Math.min(...load)); this.owner[i] = k; load[k] += n; });
+    this.start(near);
+  }
+
+  /** Other light over the same building. Asked for again and again (a slider is moved), it takes the newest each time a quick pass is done. */
+  setLight(light: BakeLight, near = 0) {
+    this.near = near;
+    if (!this.light || this.firstPass > 0) { this.waitingLight = light; return; }
+    this.relight(light);
+  }
+  private near = 0;
+
+  private relight(light: BakeLight) {
+    this.waitingLight = null;
+    this.t0 = performance.now();
+    this.gen++; this.queue = [];
+    // What the threads are still working on is thrown away when it comes; they go on with the new light after it.
+    this.jobs.clear();
+    for (const p of this.ports) p.postMessage({ t: 'light', light });
+    this.start(this.near);
+  }
+
+  private start(near: number) {
+    const L = this.light!, order = L.grids.map((_, i) => i).sort((a, b) => (L.grids[a].space === near ? -1 : 0) - (L.grids[b].space === near ? -1 : 0));
+    this.raw.fill(0);
+    this.queue = [];
+    this.left = L.grids.map(() => 0);
+    const put = (g: number, pass: number) => { const n = L.grids[g].n[0] * L.grids[g].n[1] * L.grids[g].n[2]; for (let a = 0; a < n; a += PART[pass]) this.queue.push({ grid: g, from: a, count: Math.min(PART[pass], n - a), pass }); };
+    for (const g of order) put(g, 0);
+    this.firstPass = this.queue.length;
+    for (const g of order) for (let p = 1; p < PASSES.length; p++) put(g, p);
+    for (const q of this.queue) if (q.pass === 0) this.left[q.grid]++;
+    this.feed();
+  }
+
+  /** Two orders per thread: one it works on, one that waits there. */
+  private feed() {
+    for (let i = 0; i < this.ports.length; i++) {
+      let mine = 0;
+      for (const j of this.jobs.values()) if (j.port === i) mine++;
+      while (mine < 2) {
+        const at = this.queue.findIndex((q) => this.owner[q.grid] === i);
+        if (at < 0) break;
+        const q = this.queue[at];
+        this.queue.splice(at, 1);
+        const g = this.light!.grids[q.grid], a = (g.at + q.from) * 4, pts = this.pts.slice(a, a + q.count * 4);
+        const s0 = PASSES.slice(0, q.pass).reduce((x, y) => x + y, 0);
+        this.ask(i, (id) => ({ t: 'bake', id, pts, s0, n: PASSES[q.pass] }), (out) => this.take(q, out));
+        mine++;
+      }
+    }
+  }
+
+  private take(q: Task, out: Float32Array) {
+    const L = this.light!, g = L.grids[q.grid], n = g.n[0] * g.n[1] * g.n[2];
+    this.raw.set(out, (g.at + q.from) * PROBE);
+    if (q.pass === 0) this.firstPass--;
+    if (--this.left[q.grid] === 0) {
+      this.finish(q.grid, q.pass);
+      if (q.pass + 1 < PASSES.length) this.left[q.grid] = Math.ceil(n / PART[q.pass + 1]);
+      if (q.pass > 0) this.onLight?.(L, q.pass);
+    }
+    // The first light is shown when every room has it: the house changes at once, not room by room.
+    if (this.firstPass === 0 && q.pass === 0) { this.times.first = performance.now() - this.t0; this.onLight?.(L, 0); }
+    if (this.firstPass === 0 && this.waitingLight) { this.relight(this.waitingLight); return; }
+    this.feed();
+    if (!this.busy) this.times.all = performance.now() - this.t0;
+  }
+
+  /** From sums to light: gaps are filled from their neighbours, and the few samples of the first passes are evened out. */
+  private finish(k: number, pass: number) {
+    const L = this.light!, g = L.grids[k], [nx, ny, nz] = g.n, n = nx * ny * nz, ok = this.place.slice(g.at, g.at + n);
+    const v = new Float32Array(n * SH), one: Grid = { ...g, at: 0 };
+    for (let i = 0; i < n; i++) {
+      const r = (g.at + i) * PROBE, w = this.raw[r + 13];
+      if (!w || this.raw[r + 12] > w * 0.25) { ok[i] = 0; continue; }
+      for (let c = 0; c < 3; c++) { v[i * SH + c * 4] = this.raw[r + c] / w; for (let a = 0; a < 3; a++) v[i * SH + c * 4 + 1 + a] = this.raw[r + 3 + c * 3 + a] / w; }
+    }
+    fillGaps(one, v, SH, ok);
+    if (pass === 0) even(v, nx, ny, nz);
+    L.sh.set(v, g.at * SH);
+  }
+
+  private ask(port: number, order: (id: number) => BakeOrder, done: (out: Float32Array) => void) {
+    const id = this.next++;
+    this.jobs.set(id, { done, gen: this.gen, port });
+    this.ports[port].postMessage(order(id));
+  }
+
+  private add() {
+    const p = this.make();
+    this.ports.push(p);
+    p.onmessage = (e) => {
+      const a = e.data, j = this.jobs.get(a.id);
+      if (a.t === 'failed') { if (a.id < 0 || j) this.fail(a.message); return; }
+      if (!j) return;
+      this.jobs.delete(a.id);
+      if (j.gen === this.gen) j.done(a.out);
+    };
+    p.onerror = (e) => { this.fail(e.message ?? 'worker'); };
+  }
+
+  private fail(message: string) { this.stop(); this.light = null; this.onFail?.(message); }
+
+  /** Sends the threads home (their memory with them). */
+  stop() {
+    this.gen++; this.queue = []; this.jobs.clear(); this.waitingLight = null; this.firstPass = 0;
+    for (const p of this.ports) p.terminate();
+    this.ports = [];
+  }
+}
+
+/** One step of evening out along every axis (1 : 2 : 1). */
+function even(v: Float32Array, nx: number, ny: number, nz: number) {
+  const run = (n: number, m1: number, m2: number, at: (i: number, a: number, b: number) => number) => {
+    const row = new Float32Array(n * SH);
+    if (n < 3) return;
+    for (let b = 0; b < m2; b++) for (let a = 0; a < m1; a++) {
+      for (let i = 0; i < n; i++) { const p = at(i, a, b) * SH; for (let s = 0; s < SH; s++) row[i * SH + s] = v[p + s]; }
+      for (let i = 0; i < n; i++) { const p = at(i, a, b) * SH, l = (i ? i - 1 : 0) * SH, r = (i < n - 1 ? i + 1 : i) * SH; for (let s = 0; s < SH; s++) v[p + s] = row[i * SH + s] * 0.5 + (row[l + s] + row[r + s]) * 0.25; }
+    }
+  };
+  run(nx, ny, nz, (i, a, b) => (b * ny + a) * nx + i);
+  run(ny, nx, nz, (i, a, b) => (b * ny + i) * nx + a);
+  run(nz, nx, ny, (i, a, b) => (i * ny + b) * nx + a);
+}

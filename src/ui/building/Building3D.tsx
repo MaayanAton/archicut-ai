@@ -34,7 +34,7 @@ import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
@@ -495,6 +495,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setBounds(b.c, b.R, d.groundLevel, b.box);
     s.eng.setWindows(windowLights(model, opts.levels));
     s.eng.setLamps(lampDefs(model, opts.levels, dark));
+    s.eng.setRooms(roomsSource(d, model, solids, opts.levels));
     segsRef.current = wallSegments(model, levelId);
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }

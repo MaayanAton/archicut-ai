@@ -49,28 +49,36 @@ export function portalsOf(eng: VizEngine): TracePortal[] {
   });
 }
 
+/** The lamps that shine now, as the simulation takes them. id: the item that holds the lamp. */
+export function lampsOf(eng: VizEngine): TraceInput['lamps'] {
+  return eng.shining.map((l) => {
+    const I = LAMP_I * l.k * KIND_K[l.type];
+    return {
+      id: l.id, p: [l.x, l.y, l.z], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
+      ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: [0, 0, -1] as [number, number, number], c0: Math.cos(Math.PI / 3), c1: Math.cos((Math.PI / 3) * 0.4) }
+        : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half } : { type: 'point' as const, r: 55 }),
+    };
+  });
+}
+
+/** The sun or the moon. */
+export function sunOf(eng: VizEngine): TraceScene['sun'] {
+  const L = eng.lightState, k = L.sun.intensity;
+  return { dir: v3(L.sun.position.clone().sub(L.sun.target.position).normalize()), e: [L.sun.color.r * k, L.sun.color.g * k, L.sun.color.b * k], radius: 0.0078 + 0.03 * Math.max(0, eng.env.clouds - 0.4) };
+}
+
+/** The box that holds the project, a little smaller: the sky behind a window is looked for outside of it. */
+export function insideOf(eng: VizEngine): TraceScene['inside'] {
+  const b = eng.lightState.box;
+  return b ? [b.min.x + 40, b.min.y + 40, b.min.z - 3000, b.max.x - 40, b.max.y - 40, b.max.z - 40] : [0, 0, 0, 0, 0, 0];
+}
+
 export interface InputOpts { roots: THREE.Object3D[]; holes: GroundHole[]; envWidth: number }
 
 export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
-  const L = eng.lightState, box = L.box, k = L.lampK;
-  const portals = portalsOf(eng);
-  const cloud = eng.env.clouds;
   return {
     roots: [...o.roots, ...(eng.landscape ? [eng.landscape.near] : [])],
-    lampK: k,
-    lamps: k <= 0.001 ? [] : L.lamps.map((l) => {
-      const I = LAMP_I * k * KIND_K[l.type];
-      return {
-        id: l.id, p: [l.x, l.y, l.z] as [number, number, number], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
-        ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: [0, 0, -1] as [number, number, number], c0: Math.cos(Math.PI / 3), c1: Math.cos((Math.PI / 3) * 0.4) }
-          : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half } : { type: 'point' as const, r: 55 }),
-      };
-    }),
-    portals,
-    holes: o.holes,
-    inside: box ? [box.min.x + 40, box.min.y + 40, box.min.z - 3000, box.max.x - 40, box.max.y - 40, box.max.z - 40] : [0, 0, 0, 0, 0, 0],
-    env: envPicture(eng, o.envWidth),
-    sun: { dir: v3(L.sunDir.clone().normalize()), e: [L.sun.color.r * L.sun.intensity, L.sun.color.g * L.sun.intensity, L.sun.color.b * L.sun.intensity], radius: 0.0078 + 0.03 * Math.max(0, cloud - 0.4) },
+    lampK: eng.lightState.lampK, lamps: lampsOf(eng), portals: portalsOf(eng), holes: o.holes, inside: insideOf(eng), env: envPicture(eng, o.envWidth), sun: sunOf(eng),
   };
 }
 

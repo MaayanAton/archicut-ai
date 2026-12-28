@@ -24,8 +24,12 @@ import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
 import { setGlow, toneTint } from './light/glow';
 import './light/attach';
+import { rooms as roomSwitch } from './light/roomShader';
+import { Rooms, type RoomsSource } from './light/rooms';
 import { halfTable } from '../tracer/half';
 import { FinishPass } from './finish';
+import { Balance } from './balance';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { Programs } from './programs';
 
 export interface EnvSettings {
@@ -93,12 +97,27 @@ export const KIND_K = { point: 1, spot: 2.5, strip: 0.6 };
 // The air over the land, as in land/view.ts: blue light is scattered most.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
 
+/** 6.1: how bright a room is shown: the average light in it, times the exposure. */
+const IN_ROOM = 0.2 / 0.55;
+/** The eye gets used to a room this many times dimmer than outside. */
+const MOST_SEEN = 32;
+/** How much of that is taken back from what is seen outside (0: nothing, windows burn out; 1: all of it, as if there were no difference). */
+const OUTSIDE = 0.3;
+/** As in the professional render: how much bright and dark places of a room are evened out, and how much of the light's tint is taken out. */
+const EVEN = 0.5, WHITE = 0.4;
+const WHOLE = new THREE.Vector4(0, 0, 1, 1);
+/** For a picture all around: every point is balanced by its own brightness, so that no seams appear between its parts. */
+const ITSELF = new THREE.DataTexture(new Float32Array([1, 0]), 1, 1, THREE.RGFormat, THREE.FloatType);
+ITSELF.needsUpdate = true;
+/** What is left in rooms of the faint light from everywhere at night. */
+const FILL_IN = 0.35;
+
 /** Strength of the light from everywhere at night. */
 const NIGHT_FILL = 0.25;
 /** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean }
 
 /** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
 export type LitLamp = LampDef & { rgb: [number, number, number] };
@@ -125,8 +144,14 @@ export class VizEngine {
   landscape: Landscape | null = null;
   bounds = { c: new THREE.Vector3(), R: 10000, groundZ: 0 };
   private box: THREE.Box3 | null = null;
-  /** Inside a building the sky light is weaker (it only enters through openings). */
+  /** Inside a building the sky light is weaker (it only enters through openings). Used where the light of the rooms is not worked out. */
   interior = 0;
+  /** 6.1: the light in the rooms (null: the view shows no building, or the level has none). */
+  private inRooms: Rooms | null = null;
+  private roomSource: RoomsSource | null = null;
+  /** 6.1: how the camera is used to the room it is in: how much brighter than outside it sees (as a power of e), the tint of the light it takes out, how much it evens out bright and dark places; when that changed last, and whether it still changes. */
+  private seen = { gain: 0, tint: 0, even: 0 }; private seenAt = 0;
+  settling = false;
   private landKey = '';
   /** 6.1: blades of grass around the camera (null: the level has none). */
   private meadow: Meadow | null = null;
@@ -194,7 +219,7 @@ export class VizEngine {
     if (!areaInit) { RectAreaLightUniformsLib.init(); areaInit = true; }
     this.buildPasses();
     this.canvas.addEventListener('webglcontextrestored', this.restored);
-    this.air.onClouds = () => { this.envDirty = true; this.placeSun(); this.onChange?.(); };
+    this.air.onClouds = () => { this.cloudsHere++; this.envDirty = true; this.placeSun(); this.onChange?.(); };
   }
 
   /** 6.1: the graphics card was reset (sleep, a driver update, low memory): everything it held is made again. */
@@ -236,6 +261,7 @@ export class VizEngine {
     if (this.meadow) this.scene.add(this.meadow.group);
     this.buildPasses();
     this.resize(this.size.w, this.size.h);
+    this.openRooms();
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
   }
 
@@ -387,15 +413,97 @@ export class VizEngine {
     this.farHemi.intensity = 1;
     this.farHemi.color.setRGB(...L.sky);
     this.farHemi.groundColor.copy(this.farHemi.color).multiply(this.landscape?.groundColor ?? GROUND);
-    this.renderer.toneMappingExposure = Math.pow(2, e.exposure) * L.exposure;
-    // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
-    if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
+    this.expose();
     const { brightness, contrast, saturation, warmth, vignette } = e;
     Object.assign(this.finish.grade, { brightness, contrast, saturation, warmth, vignette });
     this.touchShadows();
     this.landscape?.setLight(L.night);
     this.updateWindowLights();
     this.updateLamps();
+  }
+
+  /** How long the camera collects light: by the hour, the project's own setting, and the room it is in. */
+  private expose() {
+    this.renderer.toneMappingExposure = Math.pow(2, this.env.exposure) * this.air.light.exposure * Math.exp(this.seen.gain);
+    this.glow();
+    // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
+    if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
+  }
+
+  // ------------------------------------------------------------ 6.1: light in the rooms
+
+  /** The building whose rooms are lit (null: none). Used at the levels that have this light. */
+  setRooms(s: RoomsSource | null) { this.roomSource = s; this.openRooms(); }
+
+  /** Makes, or takes away, the light of the rooms when the level or the building asks for it. */
+  private openRooms() {
+    const on = this.q.rooms && !!this.roomSource && !this.roomsFailed;
+    if (!on) { if (this.inRooms) { this.scene.remove(this.inRooms.shell); this.inRooms.dispose(); this.inRooms = null; this.settling = false; this.otherLight(); } return; }
+    if (!this.inRooms) {
+      this.inRooms = new Rooms(this);
+      this.scene.add(this.inRooms.shell);
+      this.inRooms.onChange = () => this.onChange?.();
+      // The threads do not run here (an old browser): the rooms are lit as they were before.
+      this.inRooms.onFail = () => { this.roomsFailed = true; this.openRooms(); this.onChange?.(); };
+      this.otherLight();
+    }
+    this.inRooms.setSource(this.roomSource);
+  }
+  private roomsFailed = false;
+
+  /** The lights of the scene are others now: all materials need other programs. */
+  private otherLight() {
+    this.updateWindowLights();
+    this.updateLamps();
+    this.asked.lights = '';
+    this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
+  }
+
+  /** The sky can be drawn without a pause (its programs are ready), so the light that comes from it can be read. */
+  get skyThere() { return !this.busy && !!this.landscape && (this.farDrawn === this.landKey || (this.asked.far === `${this.mode}|${this.landKey}` && this.programs.ready)); }
+  private farDrawn = '';
+  /** Counts the pictures of clouds that came (the sky changed with them). */
+  cloudsHere = 0;
+  /** The land around, as light that comes back from it. */
+  get groundColor(): THREE.Color { return this.landscape?.groundColor ?? GROUND; }
+
+  /** Resolves when the clouds are here and the light of the rooms is worked out as well as it gets (for pictures that are made once), or after ms. */
+  async lightReady(ms = 20000) { await this.skyReady(); await this.inRooms?.settled(ms); }
+
+  /**
+   * The eye gets used to the light of the room it is in: gently while the view moves, at once for a single picture.
+   * Returns how much of the light outside is shown, so that windows are not just white.
+   */
+  private look(smooth: boolean): number {
+    const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
+    const l = c ? Math.max(1e-6, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) : 0;
+    const to = c ? { gain: Math.log(Math.max(1, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), tint: WHITE * Math.max(-0.6, Math.min(1, Math.log((c[0] + l * 0.02) / (c[2] + l * 0.02)) / 2)), even: EVEN } : { gain: 0, tint: 0, even: 0 };
+    const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.even - S.even) * 2);
+    this.seenAt = now;
+    this.settling = smooth && dt < 0.6 && way > 0.03;
+    const k = this.settling ? 1 - Math.exp(-dt / 0.3) : 1;
+    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.even += (to.even - S.even) * k;
+    this.expose();
+    const r = Math.exp(-S.tint), b = Math.exp(S.tint), n = 0.2126 * r + 0.7152 + 0.0722 * b;
+    if (S.even < 0.01) this.finish.room = null;
+    else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, 1 / n, b / n] };
+    return Math.exp(-S.gain * OUTSIDE);
+  }
+  private balance: Balance | null = null;
+  /** The balance of a picture that is drawn in parts was measured before, on the whole of it: where this part is. */
+  private balanceAt: { around?: THREE.Texture; at: THREE.Vector4 } | null = null;
+
+  /** Part x, y (from the top) of a picture made of n × n parts, in the picture's own coordinates (from the bottom). */
+  private partOf = (x: number, y: number, n: number) => new THREE.Vector4(x / n, 1 - (y + 1) / n, 1 / n, 1 / n);
+
+  /** Measures the balance of a whole picture in a small version of it, before it is drawn in parts. */
+  private balanceWhole(w: number, h: number) {
+    const k = 640 / Math.max(w, h);
+    this.resize(Math.round(w * k), Math.round(h * k));
+    (this.camera as THREE.PerspectiveCamera).clearViewOffset();
+    (this.camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    this.balanceAt = null;
+    this.render();
   }
 
   /** Builds the landscape again when its kind, direction, the project's size or the quality changed. */
@@ -565,7 +673,7 @@ export class VizEngine {
   setWindows(list: WindowLight[]) { this.windows = list; this.updateWindowLights(); }
 
   private updateWindowLights() {
-    const n = this.q.windowLights;
+    const n = this.inRooms ? 0 : this.q.windowLights;
     const cam = this.camera.position;
     const pick = this.windows.slice().sort((a, b) => a.c.distanceTo(cam) - b.c.distanceTo(cam)).slice(0, n);
     while (this.windowLights.length > pick.length) { const l = this.windowLights.pop()!; this.scene.remove(l); l.dispose(); }
@@ -591,19 +699,25 @@ export class VizEngine {
   private lit: LitLamp[] = [];
   private lightLamps() {
     const t = toneTint(this.lampTone), c = new THREE.Color(), p = this.lampPower;
-    this.lit = this.lampDefs.map((d) => { c.set(d.color); return { ...d, rgb: [c.r * t[0] * d.power * p, c.g * t[1] * d.power * p, c.b * t[2] * d.power * p] }; });
+    this.lit = this.lampDefs.map((d) => { c.set(d.color); const k = d.fire ? [1, 1, 1] : t.map((v) => v * p); return { ...d, rgb: [c.r * k[0] * d.power, c.g * k[1] * d.power, c.b * k[2] * d.power] }; });
     this.updateLamps();
   }
 
   /** How strongly the lamps shine now: 0 by day … 1 when it is dark (or always, when they are lit by day too). */
   private get lampK() { return this.lampsDay ? 1 : Math.max(0, Math.min(1, (this.night - 0.1) / 0.5)); }
 
+  /** 6.1: the lamps that shine now, and how strongly (k): fires always do. */
+  get shining(): (LitLamp & { k: number })[] { const k = this.lampK; return this.lit.flatMap((d) => (d.fire || k > 0.001 ? [{ ...d, k: d.fire ? 1 : k }] : [])); }
+
+  private glow() { setGlow(this.lampK, this.lampPower, toneTint(this.lampTone), Math.exp(this.seen.gain)); }
+
   private updateLamps() {
-    const k = this.lampK;
-    setGlow(k, this.lampPower, toneTint(this.lampTone));
-    const n = k > 0 ? this.q.maxLamps : 0;
+    this.glow();
+    this.inRooms?.relight();
+    const list = this.shining, n = this.inRooms ? 0 : this.q.maxLamps;
     const cam = this.camera.position;
-    const near = this.lit.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
+    this.inRooms?.setLamps(list, cam, this.q.maxLamps);
+    const near = list.sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
     // 6.1: always the same number of each kind, wherever the camera is: another number means new programs for everything.
     const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
     const s = Math.min(spots.length, Math.max(n - others.length, Math.round((n * spots.length) / Math.max(1, near.length))));
@@ -611,14 +725,14 @@ export class VizEngine {
     const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.range ?? ''}`).join(';');
     if (key === this.lampKey) {
       // Same fittings: only colour and strength change (no new lights, no shader rebuild).
-      this.lamps.forEach((l, i) => { const d = pick[i]; l.color.setRGB(...d.rgb); l.intensity = LAMP_I * k * KIND_K[d.type]; });
+      this.lamps.forEach((l, i) => { const d = pick[i]; l.color.setRGB(...d.rgb); l.intensity = LAMP_I * d.k * KIND_K[d.type]; });
       return;
     }
     this.lampKey = key;
     for (const l of this.lamps) { this.scene.remove(l); if ((l as THREE.SpotLight).target) this.scene.remove((l as THREE.SpotLight).target); l.dispose(); }
     this.lamps = [];
     for (const d of pick) {
-      const I = LAMP_I * k * KIND_K[d.type];
+      const I = LAMP_I * d.k * KIND_K[d.type];
       const col = new THREE.Color().setRGB(...d.rgb);
       if (d.type === 'spot') {
         const sp = new THREE.SpotLight(col, I, 0, Math.PI / 3, 0.6, 2);
@@ -657,7 +771,7 @@ export class VizEngine {
       if (this.far.fog) this.far.fog.color.copy(this.hazeColor());
     }
     this.scene.background = this.farOn ? null : (this.plainBackground ?? this.hazeColor());
-    this.scene.environmentIntensity = (1 - this.interior * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
+    this.scene.environmentIntensity = (1 - (this.inRooms ? 0 : this.interior) * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
     this.fill.intensity = this.night * NIGHT_FILL;
   }
 
@@ -665,7 +779,16 @@ export class VizEngine {
    * 6.1: can the next frame (moving, resting, or one of the averaged ones) be drawn without a pause? Asks the graphics
    * card for the programs that are missing; the views keep the last picture until they are ready.
    */
-  ready(kind: 'quick' | 'full' | 'fine'): boolean {
+  ready(kind: 'quick' | 'full' | 'fine'): boolean { return this.lit61(() => this.asks(kind)); }
+
+  /** Runs fn (asking for programs, or drawing) with materials that know the light of the rooms, or not. */
+  private lit61<T>(fn: () => T): T {
+    const old = roomSwitch.on;
+    roomSwitch.on = !!this.inRooms;
+    try { return fn(); } finally { roomSwitch.on = old; }
+  }
+
+  private asks(kind: 'quick' | 'full' | 'fine'): boolean {
     const { programs: p, asked: a, q } = this;
     this.ensureLandscape();
     if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); if (this.meadow) p.ask(flats(this.meadow.ahead), this.scene, this.camera, this.sceneRT); }
@@ -673,13 +796,15 @@ export class VizEngine {
     if (!p.ready) return false;
     this.updateEnvironment(kind === 'quick');
     const spots = this.lamps.filter((l) => (l as THREE.SpotLight).isSpotLight).length;
-    const lights = [this.mode, this.renderer.shadowMap.enabled, spots, this.lamps.length, this.windowLights.length].join();
+    const lights = [this.mode, this.renderer.shadowMap.enabled, spots, this.lamps.length, this.windowLights.length, !!this.inRooms].join();
     if (kind !== 'quick' || a.lights !== lights) p.ask(this.scene, this.scene, this.camera, this.sceneRT, a.lights !== lights);
     a.lights = lights;
+    this.finish.rooms = !!this.inRooms;
     const look = [this.mode, this.toneMap, this.finish.key].join();
     if (a.finish !== look) {
       a.finish = look;
       this.finish.ahead((o, to) => p.ask(o, this.scene, this.camera, to), this.aaPass ? this.sceneRT : null);
+      if (this.inRooms) p.ask(flats([...(this.balance ??= new Balance()).ahead, this.veilMat]), this.scene, this.camera, this.sceneRT);
       if (this.aaPass) { const s = this.aaPass as unknown as Record<string, THREE.Material>; p.ask(flats([s._materialEdges, s._materialWeights]), this.scene, this.camera, this.sceneRT); p.ask(flats([s._materialBlend, s.material]), this.scene, this.camera, null); }
     }
     if (!p.ready) return false;
@@ -733,15 +858,22 @@ export class VizEngine {
   }
 
   /** Effects that draw the scene again with materials of their own: without the blades of grass, which need theirs. */
-  private plainly(fn: () => void) { if (this.meadow) this.meadow.without(fn); else fn(); }
+  private plainly(fn: () => void) {
+    const s = this.inRooms?.shell, on = s?.visible;
+    if (s) s.visible = false;
+    try { if (this.meadow) this.meadow.without(fn); else fn(); } finally { if (s) s.visible = !!on; }
+  }
 
-  private draw(o: Partial<Frame>) {
+  private draw(o: Partial<Frame>) { this.lit61(() => this.drawLit(o)); }
+
+  private drawLit(o: Partial<Frame>) {
     const f: Frame = { scale: 1, ao: this.q.ao, glow: true, dof: true, aa: true, ...o };
     const r = this.renderer, A = this.sceneRT, cam = this.camera;
     r.info.reset();
     this.ensureLandscape();
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
+    const outside = this.look(!o.sum && o.scale !== undefined);
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
     NIGHT.value = this.lampK;
@@ -751,14 +883,16 @@ export class VizEngine {
     A.viewport.set(0, 0, Math.round(A.width * f.scale), Math.round(A.height * f.scale));
     r.setRenderTarget(A);
     r.clear();
-    if (this.farOn) { r.render(this.far, this.farCam); r.setRenderTarget(A); r.clearDepth(); }
+    if (this.farOn) { r.render(this.far, this.farCam); this.farDrawn = this.landKey; r.setRenderTarget(A); if (outside < 0.999) this.dim(outside); r.clearDepth(); }
     if (this.depthFirst) this.depthFirst.visible = true;
-    r.render(this.scene, cam);
+    const main = () => r.render(this.scene, cam);
+    if (this.inRooms) this.landDimmed(outside, () => this.inRooms!.during(main, outside, FILL_IN)); else main();
     if (this.depthFirst) this.depthFirst.visible = false;
     // The effects: each one reads the picture and writes the next.
     let at = A;
     if (f.ao && this.gtao) { const to = this.spare(at); const g = this.gtao; g.camera = cam; this.plainly(() => g.render(r, to, at, 0, false)); at = to; }
     if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); const b = this.bokeh; b.camera = cam; this.plainly(() => b.render(r, to, at, 0, false)); at = to; }
+    if (this.finish.room && !this.balanceAt) this.balance!.measure(r, at, new THREE.Vector2(f.scale, f.scale), this.finish.room.measured);
     if (f.glow && this.bloom) this.bloom.render(r, at, at, 0, false);
     const last = f.aa ? this.aaPass : null;
     this.finish.part = f.scale;
@@ -773,6 +907,20 @@ export class VizEngine {
     r.setRenderTarget(null);
     r.autoClear = auto;
     this.stats = { calls: r.info.render.calls, triangles: r.info.render.triangles };
+  }
+
+  /** Dims what is drawn so far (the sky and the land far away). */
+  private dim(k: number) {
+    this.veilMat.blendAlpha = k;
+    (this.veil ??= new FullScreenQuad(this.veilMat)).render(this.renderer);
+  }
+  private veilMat = new THREE.RawShaderMaterial({ name: 'Dim', depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.ConstantAlphaFactor, vertexShader: 'attribute vec3 position; void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader: 'void main() { gl_FragColor = vec4( 0.0 ); }' });
+  private veil: FullScreenQuad | null = null;
+
+  /** The land near the project has shaders of its own. */
+  private landDimmed(k: number, fn: () => void) {
+    this.sky.landDim.value = k;
+    try { fn(); } finally { this.sky.landDim.value = 1; }
   }
 
   /** Resolves when the graphics card has finished what it was given (so progress is told as it is). */
@@ -823,15 +971,18 @@ export class VizEngine {
     if (tile > 1) grade.vignette = 0;
     this.busy = true;
     try {
-      this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
+      if (tile > 1) this.balanceWhole(w, h);
+      this.resize(tw, th);
       for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) {
+        if (tile > 1) this.balanceAt = { at: this.partOf(tx, ty, tile) };
         if (tile > 1) cam.setViewOffset(w, h, tx * tw, ty * th, tw, th); else cam.clearViewOffset();
         cam.updateProjectionMatrix();
         this.render();
         g.drawImage(this.canvas, 0, 0, tw, th, tx * tw, ty * th, tw, th);
       }
     } finally {
+      this.balanceAt = null;
       cam.clearViewOffset();
       grade.vignette = vig;
       this.renderer.setPixelRatio(oldPR);
@@ -872,9 +1023,11 @@ export class VizEngine {
     const clock = this.clock;
     this.clock ??= performance.now() / 1000;
     try {
-      this.resize(tw, th);
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
+      if (tile > 1) this.balanceWhole(w, h);
+      this.resize(tw, th);
       for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) {
+        if (tile > 1) this.balanceAt = { at: this.partOf(tx, ty, tile) };
         for (let k = 0; k < samples; k++) {
           this.moved(k + 1, w, h, tx * tw, ty * th, tw, th, () => this.draw({ aa: false, sum: { share: 1 / (k + 1), show: k === samples - 1 } }));
           if (k % 2 === 1 || k === samples - 1) await this.drawn();
@@ -884,6 +1037,7 @@ export class VizEngine {
         g.drawImage(this.canvas, 0, 0, tw, th, tx * tw, ty * th, tw, th);
       }
     } finally {
+      this.balanceAt = null;
       this.clock = clock;
       cam.clearViewOffset();
       grade.vignette = vig;
@@ -925,6 +1079,7 @@ export class VizEngine {
     this.busy = true;
     this.renderer.setPixelRatio(1);
     grade.vignette = 0;
+    this.balanceAt = { around: ITSELF, at: WHOLE };
     try {
       this.resize(face, face);
       this.setCamera(cam);
@@ -942,6 +1097,7 @@ export class VizEngine {
         faces.push({ dir, up, x, y, px: tg.getImageData(0, 0, face, face).data });
       }
     } finally {
+      this.balanceAt = null;
       this.setCamera(old);
       grade.vignette = vig;
       this.renderer.setPixelRatio(oldPR);
@@ -975,6 +1131,9 @@ export class VizEngine {
 
   dispose() {
     clearTimeout(this.sunRest);
+    this.inRooms?.dispose();
+    this.veilMat.dispose(); this.veil?.dispose();
+    this.balance?.dispose();
     this.landscape?.dispose();
     this.meadow?.dispose();
     this.envRT?.dispose();

@@ -113,7 +113,7 @@ void main() {
   float up = max(sun.z, 0.0), lit = max(0.0, up + (dot(N, sun) - up) * mix(1.0, 0.7, w.x + w.z));
   vec3 albedo = c.rgb * landHue(f, w) * mix(vec3(1.0), turf, TURF);
   vec3 e = landSun * (lit + up * 0.12 * (1.0 - N.z)) + landSky * (0.55 + 0.45 * N.z) * k.a;
-  gl_FragColor = vec4(landAir(albedo * e * 0.31830989, vAir.rgb, vAir.a * landFog), 1.0);
+  gl_FragColor = vec4(landDim * landAir(albedo * e * 0.31830989, vAir.rgb, vAir.a * landFog), 1.0);
 }`;
 
 let worker: Worker | null = null, jobs = 0;
@@ -305,7 +305,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
         // Open ground is lit by the whole sky, exactly as the far land is.
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n\tiblIrradiance = landSky; irradiance = vec3( 0.0 ); radiance = vec3( 0.0 );')
         // The same air as over the far land.
-        .replace('#include <fog_fragment>', '\tgl_FragColor.rgb = landAir( gl_FragColor.rgb, vLandAir.rgb, vLandAir.a * landFog );');
+        .replace('#include <fog_fragment>', '\tgl_FragColor.rgb = landAir( gl_FragColor.rgb, vLandAir.rgb * landDim, vLandAir.a * landFog );');
     },
   };
   const mesh = new THREE.Mesh(g, withHoles(m));

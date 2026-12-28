@@ -216,10 +216,11 @@ function bladeMaterial(sky: SkyUniforms): THREE.MeshLambertMaterial {
   m.userData.blades = true;
   m.customProgramCacheKey = () => 'blades';
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, m.userData.uniforms, { landSky: sky.landSky, uWindT: WIND_TIME });
+    Object.assign(sh.uniforms, m.userData.uniforms, { landSky: sky.landSky, landDim: sky.landDim, uWindT: WIND_TIME });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3( 0.0, 0.0, 1.0 );').replace('#include <begin_vertex>', GROW);
     sh.fragmentShader = sh.fragmentShader
       .replace('void main() {', `uniform vec3 landSky;
+uniform float landDim;
 // (Blades are thinner than a pixel: read in its middle, beside the blade, these would be far off.)
 centroid varying vec3 vBlade;
 centroid varying vec2 vFace;
@@ -236,7 +237,8 @@ void main() {`)
       .replace('#include <color_fragment>', 'diffuseColor.rgb = clamp( vBlade, 0.0, 1.0 );')
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize( ( viewMatrix * vec4( 0.0, 0.0, 1.0, 0.0 ) ).xyz );\nvec3 nonPerturbedNormal = normal;')
       .replace('#include <lights_fragment_maps>', 'iblIrradiance = landSky; irradiance = vec3( 0.0 );')
-      .replace('#include <envmap_fragment>', '');
+      .replace('#include <envmap_fragment>', '')
+      .replace('#include <opaque_fragment>', 'outgoingLight *= landDim;\n#include <opaque_fragment>');
   };
   return m;
 }

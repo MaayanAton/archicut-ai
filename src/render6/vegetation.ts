@@ -4,6 +4,8 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { withLight } from './light/attach';
+import { roomKey } from './light/roomShader';
 import { rng } from './noise';
 import { WIND_TIME } from './wind';
 
@@ -208,8 +210,9 @@ export function foliageMaterial(color: string, wind: boolean): THREE.MeshStandar
   m = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0, vertexColors: true });
   m.userData.foliage = true;
   m.userData.wind = wind;
-  m.customProgramCacheKey = () => (wind ? 'foliage6-w' : 'foliage6');
+  m.customProgramCacheKey = () => (wind ? 'foliage6-w' : 'foliage6') + roomKey();
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     sh.uniforms.uWindT = WIND_TIME;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float sway;\nuniform float uWindT;\nvarying vec3 vFolW;')

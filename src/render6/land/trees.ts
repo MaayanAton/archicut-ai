@@ -198,7 +198,7 @@ void main() {
   // The crown shades itself on the side away from the sun; a part of the light comes through its leaves.
   vec3 e = landSun * lit * (max(nl * 0.72 - 0.06, 0.0) + vec3(1.25, 1.15, 0.55) * (0.2 * max(0.18 - 0.5 * nl, 0.0) + 0.22 * glow));
   e += landSky * (0.5 + 0.34 * N.z) + landSun * max(sun.z, 0.0) * 0.04 * (1.0 - N.z);
-  gl_FragColor = vec4(landAir(albedo * e * 0.31830989, vAir.rgb, vAir.a * landFog), clamp(cut, 0.0, 1.0));
+  gl_FragColor = vec4(landDim * landAir(albedo * e * 0.31830989, vAir.rgb, vAir.a * landFog), clamp(cut, 0.0, 1.0));
 }`;
 
 const shadeVert = (n: number) => /* glsl */ `

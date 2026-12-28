@@ -9,6 +9,11 @@ export const box = (x0: number, y0: number, z0: number, x1: number, y1: number, 
   ...quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], m, obj), ...quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], m, obj),
   ...quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], m, obj), ...quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], m, obj),
   ...quad([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1], m, obj), ...quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], m, obj)];
+/** A closed block whose faces all look outwards. */
+export const block = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, m: number, obj = 0): Tri[] => [
+  ...quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], m, obj), ...quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], m, obj),
+  ...quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], m, obj), ...quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], m, obj),
+  ...quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], m, obj), ...quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], m, obj)];
 
 export interface Opt { mats?: TraceMat[]; env?: P3 | ((x: number, y: number, z: number) => P3); sun?: { dir: P3; e: P3 }; lamps?: TraceLamp[]; portals?: TracePortal[]; inside?: TraceScene['inside']; shared?: Tri[]; inst?: TraceInst[]; flag?: number[] }
 export function sceneOf(world: Tri[], o: Opt = {}): TraceScene {

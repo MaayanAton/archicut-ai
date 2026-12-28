@@ -13,7 +13,7 @@ export interface TraceScene {
   meshes: Uint32Array;
   /** 128 bytes per instance, 160 per material, 64 per lamp, 64 per window: see the structures in tracer.c. */
   inst: Uint8Array; mats: Uint8Array; lamps: Uint8Array; portals: Uint8Array;
-  /** Objects that hold a lamp: they do not shade their own light. */
+  /** 1 = objects that hold a lamp: they do not shade their own light. 2 = parts of the building itself (see above()). */
   objFlag: Uint8Array;
   /** Offset (a multiple of 16), width, height and kind of each texture, and all their pixels. */
   texInfo: Int32Array; texPx: Uint8Array;
@@ -46,6 +46,8 @@ interface Exports {
   render(x: number, y: number, w: number, h: number, s0: number, n: number, out: number, skip: number): void;
   probe(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, through: number): number;
   set_cache(size: number): void; train(first: number, n: number): void;
+  bake(pts: number, np: number, s0: number, n: number, seed: number, out: number): void;
+  above(pts: number, n: number, none: number, out: number): void;
   rays(): number; stat(k: number): number;
 }
 
@@ -58,6 +60,8 @@ export function tracerModule(): Promise<WebAssembly.Module> {
 
 /** Numbers per pixel that render() adds up: light (3), colour (3), normal (3), share of the background (3). */
 export const CHANNELS = 12;
+/** Numbers per light probe that bake() adds up: mean r g b, first moment of r (x y z), g and b, samples that met the inside of something, samples. */
+export const PROBE = 16;
 
 export class TraceCore {
   private x: Exports;
@@ -65,6 +69,12 @@ export class TraceCore {
   private outN = 0;
   private skipP = 0;
   private camP = 0;
+  private bakeP = 0;
+  private bakeN = 0;
+  private envP = 0;
+  private envN = 0;
+  private lampP = 0;
+  private lampN = 0;
 
   private constructor(x: Exports) { this.x = x; }
 
@@ -96,10 +106,18 @@ export class TraceCore {
     if (!x.build(keep)) throw new Error('memory');
     // The textures take the memory that building the tree has used.
     x.set_textures(this.put(s.texInfo), s.texInfo.length / 4, this.put(s.texPx));
-    x.set_lamps(this.put(s.lamps), s.lamps.byteLength / 64);
     x.set_portals(this.put(s.portals), s.portals.byteLength / 64, ...s.inside);
     x.set_holes(this.put(s.holes), s.holes.length / 8);
-    x.set_env(this.put(s.env.px), s.env.w, s.env.h, s.env.k);
+    this.relight(s);
+  }
+
+  /** Puts another sky, sun and other lamps over the same things. */
+  relight(s: Pick<TraceScene, 'lamps' | 'env' | 'sun'>) {
+    const x = this.x, over = (a: ArrayBufferView, at: number) => new Uint8Array(x.memory.buffer, at, a.byteLength).set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+    if (!this.lampP || s.lamps.byteLength > this.lampN) { this.lampP = this.put(s.lamps); this.lampN = s.lamps.byteLength; } else over(s.lamps, this.lampP);
+    x.set_lamps(this.lampP, s.lamps.byteLength / 64);
+    if (!this.envP || s.env.px.byteLength > this.envN) { this.envP = this.put(s.env.px); this.envN = s.env.px.byteLength; } else over(s.env.px, this.envP);
+    x.set_env(this.envP, s.env.w, s.env.h, s.env.k);
     x.set_sun(...s.sun.dir, ...s.sun.e, s.sun.radius);
   }
 
@@ -125,6 +143,30 @@ export class TraceCore {
     if (skip) new Uint8Array(this.x.memory.buffer, this.skipP, skip.length).set(skip);
     this.x.render(px, py, w, h, s0, n, this.out, skip ? this.skipP : 0);
     return mem.slice();
+  }
+
+  /**
+   * Light at points in space (x, y, z and the number of the room, one after the other): samples s0 … s0 + n − 1 of each,
+   * as sums of PROBE numbers per point. Needs cache() and learns more light for that memory on the way.
+   */
+  bake(pts: Float32Array, s0: number, n: number, seed: number): Float32Array {
+    const np = pts.length / 4;
+    if (np > this.bakeN) { this.bakeP = this.x.alloc(np * (4 + PROBE) * 4); this.bakeN = np; if (!this.bakeP) throw new Error('memory'); }
+    new Float32Array(this.x.memory.buffer, this.bakeP, pts.length).set(pts);
+    const at = this.bakeP + this.bakeN * 16;
+    new Float32Array(this.x.memory.buffer, at, np * PROBE).fill(0);
+    this.x.bake(this.bakeP, np, s0, n, seed, at);
+    return new Float32Array(this.x.memory.buffer, at, np * PROBE).slice();
+  }
+
+  /** Heights at which points (x, y, z each) meet the building above them; `none` where there is only sky. */
+  above(pts: Float32Array, none: number): Float32Array {
+    const n = pts.length / 3, need = Math.ceil((n * 4) / (4 + PROBE)) + 1;
+    if (need > this.bakeN) { this.bakeP = this.x.alloc(need * (4 + PROBE) * 4); this.bakeN = need; if (!this.bakeP) throw new Error('memory'); }
+    new Float32Array(this.x.memory.buffer, this.bakeP, pts.length).set(pts);
+    const at = this.bakeP + pts.length * 4;
+    this.x.above(this.bakeP, n, none, at);
+    return new Float32Array(this.x.memory.buffer, at, n).slice();
   }
 
   /** Distance from a point along a direction to the first thing met (−1 = nothing). */
@@ -177,13 +219,14 @@ export interface TraceLamp {
   p: [number, number, number]; r: number; i: [number, number, number]; range?: number; type: 'point' | 'spot' | 'strip';
   /** Direction of a spot, or half the length vector of a strip. */
   ax?: [number, number, number]; /** Cosines of the outer and inner angle of a spot. */ c0?: number; c1?: number; obj: number;
+  /** The room it is in (for the light probes). */ space?: number;
 }
 export function packLamps(list: TraceLamp[]): Uint8Array {
   const buf = new ArrayBuffer(list.length * 64), f = new Float32Array(buf), i = new Int32Array(buf);
   list.forEach((l, k) => {
     const o = k * 16;
     f.set(l.p, o); f[o + 3] = l.r; f.set(l.i, o + 4); f[o + 7] = l.range ?? 0; f.set(l.ax ?? [0, 0, -1], o + 8);
-    i[o + 11] = l.type === 'spot' ? 1 : l.type === 'strip' ? 2 : 0; f[o + 12] = l.c0 ?? 0; f[o + 13] = l.c1 ?? 0; i[o + 14] = l.obj;
+    i[o + 11] = l.type === 'spot' ? 1 : l.type === 'strip' ? 2 : 0; f[o + 12] = l.c0 ?? 0; f[o + 13] = l.c1 ?? 0; i[o + 14] = l.obj; f[o + 15] = l.space ?? 0;
   });
   return new Uint8Array(buf);
 }

@@ -32,7 +32,7 @@ import * as sThree from '../site/three';
 import type { BuildingData, VizData } from '../building/types';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
-import { darkLamps, finalObjects, lampDefs, modelsIn, solidObject, windowLights } from './buildingScene';
+import { darkLamps, finalObjects, lampDefs, modelsIn, roomsSource, solidObject, windowLights } from './buildingScene';
 import * as designs from '../library/designs';
 import { mat } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
@@ -62,7 +62,7 @@ export interface Shot {
   viz?: VizData;
   pos?: [number, number, number]; target?: [number, number, number]; fov?: number; w?: number; h?: number;
   q?: QualityMode; hour?: number; day?: number; land?: LandscapeId; samples?: number; look?: 'v5' | 'v6'; detail?: boolean;
-  roofs?: boolean; ceilings?: boolean; night?: boolean; interior?: boolean; /** Bring the models of the furniture first (default), and with which pictures. */ models?: boolean; pics?: 'low' | 'view' | 'full'; /** The objects of the final render. */ final?: boolean; levels?: string[]; exposure?: number;
+  roofs?: boolean; ceilings?: boolean; night?: boolean; interior?: boolean; /** 6.1: false: without the real light in the rooms. */ rooms?: boolean; /** Bring the models of the furniture first (default), and with which pictures. */ models?: boolean; pics?: 'low' | 'view' | 'full'; /** The objects of the final render. */ final?: boolean; levels?: string[]; exposure?: number;
 }
 
 const host = document.getElementById('view')!;
@@ -90,7 +90,7 @@ function camera(s: Shot, box: THREE.Box3, aspect: number) {
 async function finish(e: VizEngine, s: Shot, W: number, H: number) {
   e.changed(); e.render(); e.render();
   await drawnFully(() => e.render());
-  await e.skyReady();
+  await e.lightReady(60000);
   const canvas = s.samples ? await e.progressiveStill(W, H, s.samples, () => {}) : e.canvas;
   if (!s.samples) e.render();
   const c2 = document.createElement('canvas');
@@ -171,6 +171,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   e.setWindows(windowLights(m, null));
   e.setLamps(lampDefs(m, null, dark));
   e.setLampsDay(!!s.viz?.lampsDay, s.viz?.lampPower, s.viz?.lampTone);
+  e.setRooms(s.rooms === false ? null : roomsSource(d, m, solids, null));
   return finish(e, s, W, H);
 }
 
@@ -247,6 +248,18 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
   return c.toDataURL('image/jpeg', 0.95);
 }
 
+/** Average light in the cells of a picture (nx × ny, from the top), 3 numbers each: of the live view, and of a professional render. */
+function cells(at: (x: number, y: number, k: number) => number, W: number, H: number, nx = 9, ny = 6): number[][] {
+  return Array.from({ length: nx * ny }, (_, i) => [0, 1, 2].map((k) => { let s = 0, n = 0; for (let y = Math.floor(((Math.floor(i / nx)) * H) / ny); y < ((Math.floor(i / nx) + 1) * H) / ny; y += 2) for (let x = Math.floor(((i % nx) * W) / nx); x < (((i % nx) + 1) * W) / nx; x += 2) { s += at(x, y, k); n++; } return s / n; }));
+}
+function liveCells(nx = 9, ny = 6) {
+  const e = eng!, from = (e as unknown as { sceneRT: THREE.WebGLRenderTarget }).sceneRT;
+  e.render();
+  const W = from.width, H = from.height, px = new Uint16Array(W * H * 4), T = halfTable();
+  e.renderer.readRenderTargetPixels(from, 0, 0, W, H, px);
+  return cells((x, y, k) => T[px[((H - 1 - y) * W + x) * 4 + k]], W, H, nx, ny);
+}
+
 /** The last scene shown by building() or site(), rendered by the light simulation (for looking at results). */
 async function trace(o: { w?: number; h?: number; spp?: number; settle?: number; depth?: number; exposure?: number; balance?: number; glow?: number; lens?: number; focus?: number; envW?: number; threads?: number; clean?: boolean; pano?: boolean; tex?: number; white?: number; level?: FinalLevel; band?: number; name?: string; grass?: boolean } = {}) {
   const lv = o.level ? FINAL[o.level] : null;
@@ -268,7 +281,8 @@ async function trace(o: { w?: number; h?: number; spp?: number; settle?: number;
   develop(job.pic, 0, 0, W, H, d, prepare(job.pic, ex, job.cast), img.data);
   g.putImageData(img, 0, 0);
   if (o.name) pics.set(o.name, { job, d });
-  return { img: c.toDataURL('image/png'), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: +job.cast.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
+  const T = halfTable();
+  return { img: c.toDataURL('image/png'), cells: cells((x, y, k) => T[job.pic.px[(y * W + x) * 3 + k]], W, H), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: +job.cast.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
 }
 
 /**
@@ -346,7 +360,7 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky, land,
-  THREE, building, site, plants, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, plants, draw, trace, liveCells, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },

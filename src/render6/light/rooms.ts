@@ -1,0 +1,281 @@
+// 6.1: the light of the rooms for one 3D view: asks for it when the building, the hour or the lamps change (baker.ts),
+// puts it into pictures for the graphics card (roomShader.ts), and knows how bright the room around the camera is.
+
+import * as THREE from 'three';
+import type { BSolid } from '../../building/model';
+import { packLamps } from '../../tracer/core';
+import { toHalf, toHalfSigned } from '../../tracer/half';
+import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
+import type { LitLamp, VizEngine } from '../engine';
+import { KIND_K, LAMP_I } from '../engine';
+import { bakeShape, type BakeShape, type Ground } from './bakeScene';
+import { Baker, SH, type BakePort, type RoomsLight } from './baker';
+import BakeWorker from './bakeWorker?worker&inline';
+import { EMPTY, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
+import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
+
+/** What the view shows of the building. */
+export interface RoomsSource {
+  solids: BSolid[];
+  levels: SpaceLevel[];
+  ground: Omit<Ground, 'color'>;
+  /** Items that are lamps, lit or not. */
+  lamps: Set<string>;
+  /** Is it a curtain (cloth that lets some light through)? */
+  soft: (id: string) => boolean;
+}
+
+type Shining = LitLamp & { k: number };
+
+const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
+/** Most lamps that light one room; width of the picture of the sky, px; pause after an edit and between two moves of the sun, ms. */
+const MOST = 24, SKY = 128, REST = 350, STEP = 150;
+/** How much smaller the shell is than the walls, mm. */
+const INSET = 30;
+/** Nothing is enclosed: the lamps still shine. */
+const NOWHERE: SpaceMap = { x: 0, y: 0, cell: 1e9, w: 1, h: 1, levels: [], id: new Uint16Array(0), other: new Uint16Array(0), share: new Uint16Array(0), from: new Int32Array(0), spaces: [] };
+const EMPTY_LIGHT: RoomsLight = { map: NOWHERE, tops: new Float32Array(0), grids: [], sh: new Float32Array(0) };
+
+export class Rooms {
+  private eng: VizEngine;
+  private baker: Baker;
+  private source: RoomsSource | null = null;
+  private ids = new Map<string, number>();
+  /** The rooms that are being worked out, and the light that is shown (with its own rooms: the last one stays until the next is here). */
+  private map: SpaceMap | null = null;
+  private light: RoomsLight | null = null;
+  /** Average light (red, green, blue) in each room: of the grid, and of the room's own lamps. */
+  private mean = new Float32Array(3); private direct = new Float32Array(3);
+  private lamps: Shining[] = []; private lampKey = '';
+  private eye = new THREE.Vector3(); private outside = 8;
+  private near = 0;
+  private texMap: THREE.DataArrayTexture | null = null;
+  private texTab: THREE.DataTexture | null = null;
+  private texSH: THREE.Data3DTexture | null = null;
+  private place: { x: number; y: number }[] = [];
+  private deep = 1;
+  private due: 'all' | 'light' | null = null; private timer: ReturnType<typeof setTimeout> | undefined; private lit = 0; private lightKey = '';
+  private told: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Walls, floors and roofs a little smaller than they are, for the shadow of the sun alone (nothing of them is seen).
+   * The shadow picture is not exact to the millimetre: without them a thin line of sun came in where a wall meets the
+   * floor or the ceiling, and in a dim room that is a bright line.
+   */
+  readonly shell = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+  /** New light is here: the view should be drawn again. */
+  onChange: (() => void) | null = null;
+  onFail: ((message: string) => void) | null = null;
+
+  constructor(eng: VizEngine) {
+    this.eng = eng;
+    this.shell.castShadow = true; this.shell.frustumCulled = false; this.shell.visible = false; this.shell.raycast = () => {}; this.shell.name = 'shell';
+    this.baker = new Baker(() => new BakeWorker() as unknown as BakePort, threads());
+    this.baker.onLight = (l, pass) => this.take(l, pass);
+    this.baker.onFail = (m) => { this.drop(); this.onFail?.(m); };
+  }
+
+  /** Is better light still on its way? */
+  get busy() { return this.due !== null || this.baker.busy || this.told !== undefined; }
+  get times() { return this.baker.times; }
+
+  /** Resolves when the light does not get better any more, or after ms. */
+  async settled(ms: number) { for (const end = performance.now() + ms; this.busy && performance.now() < end;) await new Promise((r) => { setTimeout(r, 40); }); }
+
+  // ------------------------------------------------------------ what is asked for, and when
+
+  /** Other things are shown: the light follows a moment after the last change (at once when there is none yet). */
+  setSource(s: RoomsSource | null) {
+    this.source = s;
+    if (!s) { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); return; }
+    this.due = 'all';
+    this.wait(this.light ? REST : 0);
+  }
+
+  /** The sun, the sky or the lamps may have changed. */
+  relight() {
+    if (!this.source || this.due) return;
+    this.due = 'light';
+    this.wait(Math.max(0, STEP - (performance.now() - this.lit)));
+  }
+
+  private wait(ms: number) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      // The light of the sky is read from its picture: not before the graphics card can draw it.
+      if (!this.eng.skyThere) { this.wait(50); return; }
+      const what = this.due;
+      this.due = null;
+      if (what === 'all') this.bake(); else this.again();
+      this.lit = performance.now();
+    }, ms);
+  }
+
+  private bake() {
+    const s = this.source!, map = findSpaces(s.levels.slice(0, LEVELS)), g = this.eng.groundColor;
+    this.map = map?.spaces.length ? map : null;
+    this.lightKey = this.stateKey();
+    if (!this.map) { this.baker.stop(); this.shell.visible = false; this.take(EMPTY_LIGHT, 0); return; }
+    const { shape, ids } = bakeShape(s.solids, { ground: { ...s.ground, color: [g.r, g.g, g.b] }, lamps: s.lamps, soft: s.soft });
+    this.ids = ids;
+    this.closeUp(shape);
+    this.baker.setBuilding(map, shape, portalsOf(this.eng), insideOf(this.eng), this.lightNow(), this.near);
+  }
+
+  private closeUp({ pos, tobj, objFlag }: BakeShape) {
+    const out: number[] = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
+    for (let t = 0; t < tobj.length; t++) if (objFlag[tobj[t]] & 2) {
+      a.fromArray(pos, t * 9); b.fromArray(pos, t * 9 + 3); c.fromArray(pos, t * 9 + 6);
+      n.subVectors(b, a).cross(u.subVectors(c, a)).normalize().multiplyScalar(-INSET);
+      for (const p of [a, b, c]) { p.add(n); out.push(p.x, p.y, p.z); }
+    }
+    this.shell.geometry.dispose();
+    this.shell.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    this.shell.visible = out.length > 0;
+    this.eng.touchShadows();
+  }
+
+  private again() {
+    const key = this.stateKey();
+    if (!this.map || key === this.lightKey) return;
+    this.lightKey = key;
+    this.baker.setLight(this.lightNow(), this.near);
+  }
+
+  /** Everything that the light depends on, besides the building. */
+  private stateKey() {
+    const e = this.eng, { landscape, viewDir, clouds, cloudKind, skyPower } = e.env, s = sunOf(e);
+    return JSON.stringify([landscape, viewDir, clouds, cloudKind, skyPower, e.night, e.cloudsHere, s.dir.map((v) => Math.round(v * 2000)), s.e.map((v) => Math.round(v * 1000)), e.shining.map((l) => [l.id, l.x, l.y, l.z, l.type, l.rgb.map((c) => Math.round(c * l.k * 500))])]);
+  }
+
+  private lightNow() {
+    const m = this.map!, tops = this.light?.map === m ? this.light.tops : flatTops(m);
+    const lamps = packLamps(lampsOf(this.eng).map((l) => ({ ...l, obj: (l.id && this.ids.get(l.id)) || -1, space: spaceAt(m, tops, l.p[0], l.p[1], l.p[2] - 70) })));
+    return { lamps, env: envPicture(this.eng, SKY), sun: sunOf(this.eng) };
+  }
+
+  // ------------------------------------------------------------ where the camera is
+
+  /** Average light in the room of a point, red, green and blue (null: it is outside). The room of the camera is worked out first. */
+  around(p: THREE.Vector3): [number, number, number] | null {
+    const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
+    this.near = id;
+    const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k];
+    return id ? [c(0), c(1), c(2)] : null;
+  }
+
+  // ------------------------------------------------------------ pictures for the graphics card
+
+  private take(l: RoomsLight, pass: number) {
+    const fresh = l !== this.light;
+    this.light = l;
+    this.mean = new Float32Array(l.map.spaces.length * 3 + 3);
+    for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) this.mean[g.space * 3 + k] += l.sh[(g.at + i) * SH + k * 4] / n; }
+    if (fresh) this.arrange(l);
+    this.writeLight(l);
+    // Many small improvements within a moment are shown together.
+    if (pass === 0) { clearTimeout(this.told); this.told = undefined; this.onChange?.(); } else this.told ??= setTimeout(() => { this.told = undefined; this.onChange?.(); }, 250);
+  }
+
+  /** The map of the spaces, and where the points of every space are in the picture of the light. */
+  private arrange(l: RoomsLight) {
+    const { map: m, tops, grids } = l, N = m.w * m.h, L = Math.max(1, m.levels.length), px = new Uint16Array(N * L * 4);
+    for (let i = 0; i < m.id.length; i++) if (m.id[i]) {
+      px[i * 4] = m.id[i]; px[i * 4 + 1] = Math.max(0, Math.min(65535, tops[i] - m.levels[Math.floor(i / N)].z)); px[i * 4 + 2] = m.other[i]; px[i * 4 + 3] = m.share[i];
+    }
+    for (const t of [this.texMap, this.texSH, this.texTab]) t?.dispose();
+    const t = this.texMap = new THREE.DataArrayTexture(px, m.w, m.h, L);
+    t.format = THREE.RGBAIntegerFormat; t.type = THREE.UnsignedShortType; t.internalFormat = 'RGBA16UI';
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.unpackAlignment = 1; t.needsUpdate = true;
+    // Shelves: one row of rooms after the other, all of them on the floor of the picture.
+    const order = grids.map((_, i) => i).sort((a, b) => grids[b].n[1] - grids[a].n[1]);
+    let W = 32; while (W < 512 && W * W < grids.reduce((s, g) => s + g.n[0] * g.n[1], 0) * 1.4) W *= 2;
+    W = Math.max(W, ...grids.map((g) => g.n[0]));
+    let x = 0, y = 0, row = 0;
+    this.place = [];
+    for (const i of order) { const [nx, ny] = grids[i].n; if (x + nx > W) { x = 0; y += row; row = 0; } this.place[i] = { x, y }; x += nx; row = Math.max(row, ny); }
+    this.deep = Math.max(1, ...grids.map((g) => g.n[2]));
+    const H = Math.max(1, y + row), s = this.texSH = new THREE.Data3DTexture(new Uint16Array(W * H * this.deep * 3 * 4), W, H, this.deep * 3);
+    s.format = THREE.RGBAFormat; s.type = THREE.HalfFloatType; s.minFilter = s.magFilter = THREE.LinearFilter; s.unpackAlignment = 1;
+    const w = HEAD + MOST * PER_LAMP, tab = this.texTab = new THREE.DataTexture(new Float32Array(w * (m.spaces.length + 1) * 4), w, m.spaces.length + 1, THREE.RGBAFormat, THREE.FloatType);
+    const d = tab.image.data as unknown as Float32Array;
+    grids.forEach((g, i) => d.set([...g.o, 0, 1 / g.step[0], 1 / g.step[1], 1 / g.step[2], 0, this.place[i].x, this.place[i].y, g.n[0], g.n[1], g.n[2], this.deep, 0, 0], g.space * w * 4));
+    this.lampKey = '';
+    this.writeLamps();
+  }
+
+  private writeLight(l: RoomsLight) {
+    const t = this.texSH!, { width: W, height: H } = t.image, px = t.image.data as unknown as Uint16Array;
+    l.grids.forEach((g, i) => {
+      const [nx, ny, nz] = g.n, { x, y } = this.place[i];
+      for (let c = 0; c < nz; c++) for (let b = 0; b < ny; b++) for (let a = 0; a < nx; a++) {
+        const from = (g.at + (c * ny + b) * nx + a) * SH;
+        for (let k = 0; k < 3; k++) { const to = (((c + k * this.deep) * H + y + b) * W + x + a) * 4, f = from + k * 4; px[to] = toHalf(l.sh[f]); px[to + 1] = toHalfSigned(l.sh[f + 1]); px[to + 2] = toHalfSigned(l.sh[f + 2]); px[to + 3] = toHalfSigned(l.sh[f + 3]); }
+      }
+    });
+    t.needsUpdate = true;
+  }
+
+  /** The lamps as they shine now (each lights its own space). near: of those outside, the nearest to here are used, `outside` of them. */
+  setLamps(list: Shining[], near: THREE.Vector3, outside: number) {
+    this.lamps = list; this.outside = outside;
+    this.eye.copy(near);
+    this.writeLamps();
+  }
+
+  private writeLamps() {
+    const l = this.light, t = this.texTab;
+    if (!l || !t) return;
+    const by = new Map<number, Shining[]>(), top = (q: Shining) => Math.max(...q.rgb) * q.k;
+    for (const q of this.lamps) { const id = spaceAt(l.map, l.tops, q.x, q.y, q.z - 70), have = by.get(id); if (have) have.push(q); else by.set(id, [q]); }
+    const far = (q: Shining) => (q.x - this.eye.x) ** 2 + (q.y - this.eye.y) ** 2 + (q.z - this.eye.z) ** 2;
+    for (const [id, own] of by) by.set(id, id ? own.sort((a, b) => top(b) - top(a)).slice(0, MOST) : own.sort((a, b) => far(a) - far(b)).slice(0, Math.min(MOST, this.outside)));
+    const key = JSON.stringify([...by]);
+    if (key === this.lampKey) return;
+    this.lampKey = key;
+    this.direct = new Float32Array(l.map.spaces.length * 3 + 3);
+    const w = t.image.width, d = t.image.data as unknown as Float32Array;
+    for (let id = 0; id <= l.map.spaces.length; id++) {
+      const own = by.get(id) ?? [], o = id * w * 4, g = l.grids.find((x) => x.space === id);
+      d[o + 7] = own.length;
+      own.forEach((q, i) => {
+        const strip = q.type === 'strip' && q.half, I = LAMP_I * q.k * KIND_K[q.type], rgb = q.rgb.map((c) => c * I);
+        d.set([q.x, q.y, q.z, strip ? 2 : q.type === 'spot' ? 1 : 0, ...rgb, q.range ?? 0, ...(q.half ?? [0, 0, 0]), 0], o + (HEAD + i * PER_LAMP) * 4);
+        if (g) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
+      });
+    }
+    t.needsUpdate = true;
+  }
+
+  private drop() {
+    this.light = null; this.map = null; this.lampKey = '';
+    clearTimeout(this.told); this.told = undefined;
+    for (const t of [this.texMap, this.texTab, this.texSH]) t?.dispose();
+    this.texMap = null; this.texTab = null; this.texSH = null;
+  }
+
+  /** Runs `draw` with this light in the materials. outside: how much of the light outside is shown; fill: how much of the faint light at night reaches the rooms. */
+  during(draw: () => void, outside: number, fill: number) {
+    const l = this.light, U = ROOM;
+    if (!l) { draw(); return; }
+    U.uRoomMap.value = this.texMap!; U.uRoomTab.value = this.texTab!; U.uRoomSH.value = this.texSH!;
+    U.uRoomAt.value.set(l.map.x, l.map.y, 1 / l.map.cell, l.map.levels.length + 1);
+    U.uRoomSize.value.set(l.map.w, l.map.h, outside, fill);
+    l.map.levels.forEach((q, i) => U.uRoomZ.value[i].set(floorOf(l.map, i), q.z));
+    try { draw(); } finally { U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; }
+  }
+
+  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
+}
+
+/** The average light that a lamp of strength 1 gives to its room (as the mean of all directions). */
+function reach(q: Shining, g: RoomsLight['grids'][number]): number {
+  let sum = 0, n = 0;
+  for (let c = 0; c < g.n[2]; c++) for (let b = 0; b < g.n[1]; b++) for (let a = 0; a < g.n[0]; a++) {
+    const x = g.o[0] + a * g.step[0] - q.x, y = g.o[1] + b * g.step[1] - q.y, z = g.o[2] + c * g.step[2] - q.z, d2 = x * x + y * y + z * z;
+    n++;
+    if (q.type === 'spot' && z > -0.5 * Math.sqrt(d2)) continue;
+    // (Right at the lamp it is far brighter; a room is not judged by that.)
+    if (!q.range || d2 < q.range * q.range) sum += 1 / Math.max(d2, 3.6e5);
+  }
+  return sum / Math.max(1, n) / (4 * Math.PI);
+}

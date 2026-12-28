@@ -320,6 +320,23 @@ export function clearGroupCache() { for (const g of groupCache.values()) g.trave
 const primKeys = new WeakMap<BPrim[], string>();
 const keyOf = (p: BPrim[]) => { let k = primKeys.get(p); if (k === undefined) { k = JSON.stringify(p); primKeys.set(p, k); } return k; };
 
+/** The content of a solid as a word: equal for solids that look the same. */
+export const solidKey = (s: BSolid) => s.key ?? keyOf(s.prims);
+
+/** 6.1: the faces of a solid as plain triangles (their corners, one after the other), by colour, finish and role: for the light in the rooms. */
+export function solidFaces(s: BSolid, add: (pos: number[], color: string, role: string, tex?: FinishLike, glass?: string) => void): void {
+  const out: Buckets = { add: (color, role, pos, _uv, floor, tex, gt) => { if (pos.length) add(pos, color, role, tex ?? floor, gt); } };
+  const tch = touching(s.prims);
+  s.prims.forEach((pr, i) => {
+    if (pr.t === 'prism') { prismInto(pr, out, i, tch); return; }
+    if (pr.z1 <= pr.z0 || pr.r <= 0) return;
+    const g = new THREE.CylinderGeometry(pr.r, pr.r, pr.z1 - pr.z0, 10).toNonIndexed();
+    g.rotateX(Math.PI / 2); g.translate(pr.c.x, pr.c.y, (pr.z0 + pr.z1) / 2);
+    out.add(pr.color, pr.role, Array.from(g.getAttribute('position').array), undefined, undefined, pr.tex);
+    g.dispose();
+  });
+}
+
 export function solidGroup(s: BSolid): THREE.Group {
   const key = `${s.id}|${s.type === 'roof' && bV6.on ? tileDetail(false) : ''}|${s.key ?? keyOf(s.prims)}`;
   const hit = bV6.fresh ? undefined : groupCache.get(key);

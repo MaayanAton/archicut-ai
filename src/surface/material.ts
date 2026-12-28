@@ -2,6 +2,8 @@
 // both packed for the graphics card. A copy of the material shows the same surface.
 
 import * as THREE from 'three';
+import { withLight } from '../render6/light/attach';
+import { roomKey } from '../render6/light/roomShader';
 import type { Surface } from './store';
 
 type Shader = THREE.WebGLProgramParametersWithUniforms;
@@ -40,10 +42,11 @@ export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
 
   override onBeforeRender(): void { this.surface?.touch(); }
 
-  override customProgramCacheKey(): string { return `surface|${this.more?.key ?? ''}`; }
+  override customProgramCacheKey(): string { return `surface|${this.more?.key ?? ''}${roomKey()}`; }
 
   override onBeforeCompile(sh: Shader): void {
     const s = this.surface;
+    withLight(sh);
     sh.uniforms.uGain = s?.gain ?? { value: 0 };
     if (this.folds) sh.uniforms.uSlope = { value: s?.slope ?? null };
     sh.fragmentShader = sh.fragmentShader
