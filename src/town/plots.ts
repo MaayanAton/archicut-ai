@@ -19,7 +19,7 @@ interface Over { params?: Record<string, number>; color?: string; color2?: strin
 /** What runs along the edge of a plot. */
 export type Edge = 'stone' | 'wall' | 'bars' | 'hedge' | 'wood' | 'none';
 
-const made = (id: string, color?: string): { finish: FinishLike; color: string } => { const f = richFinish(id, color); return { finish: f, color: f.color }; };
+export const made = (id: string, color?: string): { finish: FinishLike; color: string } => { const f = richFinish(id, color); return { finish: f, color: f.color }; };
 
 /**
  * Adds elements in a frame of its own: x to the right for somebody who stands in the street and looks at the plot, y into
@@ -214,7 +214,7 @@ function fronts(h: Placed, kind: 'door' | 'garage'): { x: number; y: number; w: 
 }
 
 /** A driveway from the street to y1 with its lowered kerb, and perhaps a car on it. */
-function drive(Y: Yard, x0: number, x1: number, y1: number, walk: number, finish: [string, string?], cars: number) {
+export function park(Y: Yard, x0: number, x1: number, y1: number, walk: number, finish: [string, string?], cars: number) {
   Y.rect('plaza', [x0, 0, x1, y1], made(...finish));
   Y.keep([x0, 0, x1, y1]);
   if (walk > 800) Y.point('curb-ramp', (x0 + x1) / 2, -walk + 500, { params: { w: Math.round(Math.min(x1 - x0, 6000)) } });
@@ -250,10 +250,10 @@ export function homePlot(Y: Yard, p: PlotIn, style: HouseStyle, T: Taste, setbac
   // The driveway: to the garage, or beside the house.
   const wide = Y.chance(0.35) && Math.abs(s * (W - 700 - 5500) - door.x) > 1900 && s * (s * (W - 700 - 5500) - door.x) > 0 ? 5500 : 3000, finish = Y.pick(T.drive);
   let gap: [number, number];
-  if (garage) { gap = [garage.x - 1550, garage.x + 1550]; drive(Y, gap[0], gap[1], garage.y, p.walk, finish, T.cars * 0.7); } else {
+  if (garage) { gap = [garage.x - 1550, garage.x + 1550]; park(Y, gap[0], gap[1], garage.y, p.walk, finish, T.cars * 0.7); } else {
     const out = s * (W - 700), inn = out - s * wide, beside = s * (inn - h.x) > h.w / 2 + 200;
     gap = [Math.min(out, inn), Math.max(out, inn)];
-    drive(Y, gap[0], gap[1], beside ? front + 4200 : Math.max(5000, front - 250), p.walk, finish, T.cars);
+    park(Y, gap[0], gap[1], beside ? front + 4200 : Math.max(5000, front - 250), p.walk, finish, T.cars);
   }
   // The way to the door.
   const pw = Y.pick([1200, 1400, 1600]), path = Y.pick(T.path), kind = Y.draw(T.front), fh = Math.round(Y.between(...T.frontH) / 50) * 50, i = kind === 'hedge' ? 350 : 150;
@@ -307,7 +307,7 @@ export function rowPlot(Y: Yard, p: PlotIn, T: Taste) {
   Y.area('lawn', plotOutline(p));
   sides(Y, p, T);
   const h = place(Y, 'row', 0, front, { w, d, floors: Y.chance(0.3) ? 3 : 2 }), doors = fronts(h, 'door'), garages = fronts(h, 'garage'), gaps: [number, number][] = [], path = Y.pick(T.path), finish = Y.pick(T.drive), kind = Y.draw(T.front), fh = Math.round(Y.between(...T.frontH) / 50) * 50, i = kind === 'hedge' ? 350 : 150;
-  for (const g of garages) { gaps.push([g.x - 1500, g.x + 1500]); drive(Y, g.x - 1500, g.x + 1500, g.y, p.walk, finish, T.cars); }
+  for (const g of garages) { gaps.push([g.x - 1500, g.x + 1500]); park(Y, g.x - 1500, g.x + 1500, g.y, p.walk, finish, T.cars); }
   for (const q of doors) {
     Y.line('path', [[q.x, 0], [q.x, q.y + 60]], { params: { width: 1200 }, ...made(...path) });
     Y.keep([q.x - 600, 0, q.x + 600, q.y]); gaps.push([q.x - 600, q.x + 600]);
@@ -317,7 +317,7 @@ export function rowPlot(Y: Yard, p: PlotIn, T: Taste) {
     const x0 = -w / 2 + k * u, own = (x: number) => x > x0 && x < x0 + u, door = doors.find((q) => own(q.x));
     if (!door || garages.some((g) => own(g.x)) || !Y.chance(0.7)) continue;
     const left = door.x - x0 > u / 2, a = left ? x0 + 500 : x0 + u - 3300;
-    gaps.push([a, a + 2800]); drive(Y, a, a + 2800, front - 500 > 4900 ? front - 300 : 4900, p.walk, finish, T.cars);
+    gaps.push([a, a + 2800]); park(Y, a, a + 2800, front - 500 > 4900 ? front - 300 : 4900, p.walk, finish, T.cars);
   }
   for (const run of streetEdge(p, i, gaps)) Y.edge(kind, run, fh, h.wall);
   if (kind !== 'none') for (const q of doors) if (Y.chance(0.6)) Y.point('gate', q.x, i, { params: { w: 1200, d: 50, h: fh } });

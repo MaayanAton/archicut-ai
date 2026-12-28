@@ -9,6 +9,8 @@ const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire
 import { BUILD_LABELS, BUILDING_SCHEMA, RAIL_LABELS, type BuildingData, type Level, type RailDesign, type RailKind, type SheetInfo, type StairRail, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 import { COVE_LIMITS, NEW_COVE } from './cove61';
+import { cleanAround } from './around61';
+import { cleanElements } from '../site/migrate';
 
 export const emptyBInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
 
@@ -286,6 +288,9 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     const v = raw.measureView, on = isObj(v) ? (['hide', 'outer', 'chain', 'rooms'] as const).filter((k) => v[k] === true) : [];
     if (on.length) data.measureView = Object.fromEntries(on.map((k) => [k, true])); else delete data.measureView;
   }
+  // 6.1: the neighbourhood around the house, and what was drawn outside it.
+  if ('around' in raw) { const a = cleanAround(raw.around); if (a) data.around = a; else delete data.around; }
+  if ('yard' in raw) { const y = cleanElements(raw.yard).elements; if (y.length) data.yard = y; else delete data.yard; }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
   repairSinks(data);
   return { data, dropped };

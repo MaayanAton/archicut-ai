@@ -41,20 +41,11 @@ function validGeom(g: unknown): boolean {
 
 export class SiteDataError extends Error {}
 
-/**
- * Accepts site data from storage or from an imported file and returns a complete, current SiteData.
- * Throws SiteDataError when the data is from a newer version. Unreadable elements are dropped and counted.
- */
-export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
-  const base = emptySite();
-  if (!isObj(raw)) return { data: base, dropped: 0 };
-  const schema = isNum(raw.schema) ? raw.schema : 0;
-  if (schema > SITE_SCHEMA) throw new SiteDataError('הפרויקט נוצר בגרסה חדשה יותר של האפליקציה.');
-  let dropped = 0;
-  const layers: SiteLayer[] = Array.isArray(raw.layers) ? (raw.layers as SiteLayer[]).filter((l) => isObj(l) && typeof l.id === 'string') : base.layers;
-  for (const l of DEFAULT_LAYERS) if (!layers.some((x) => x.id === l.id)) layers.push({ ...l });
+/** The elements of a site as they can be drawn; unreadable ones are left out and counted. */
+export function cleanElements(raw: unknown, layers: SiteLayer[] = DEFAULT_LAYERS): { elements: SiteElement[]; dropped: number } {
   const elements: SiteElement[] = [];
-  for (const e of Array.isArray(raw.elements) ? raw.elements : []) {
+  let dropped = 0;
+  for (const e of Array.isArray(raw) ? raw : []) {
     if (!isObj(e) || typeof e.id !== 'string' || typeof e.kind !== 'string' || !validGeom(e.geom)) { dropped++; continue; }
     const L = lib(e.kind);
     const el = e as unknown as SiteElement;
@@ -69,6 +60,23 @@ export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
       material: (typeof el.material === 'string' ? el.material : L.material) as SiteElement['material'],
     });
   }
+  return { elements, dropped };
+}
+
+/**
+ * Accepts site data from storage or from an imported file and returns a complete, current SiteData.
+ * Throws SiteDataError when the data is from a newer version. Unreadable elements are dropped and counted.
+ */
+export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
+  const base = emptySite();
+  if (!isObj(raw)) return { data: base, dropped: 0 };
+  const schema = isNum(raw.schema) ? raw.schema : 0;
+  if (schema > SITE_SCHEMA) throw new SiteDataError('הפרויקט נוצר בגרסה חדשה יותר של האפליקציה.');
+  let dropped = 0;
+  const layers: SiteLayer[] = Array.isArray(raw.layers) ? (raw.layers as SiteLayer[]).filter((l) => isObj(l) && typeof l.id === 'string') : base.layers;
+  for (const l of DEFAULT_LAYERS) if (!layers.some((x) => x.id === l.id)) layers.push({ ...l });
+  const { elements, dropped: lost } = cleanElements(raw.elements, layers);
+  dropped += lost;
   const t = isObj(raw.terrain) ? raw.terrain : {};
   const terrain: TerrainData = {
     ...base.terrain,

@@ -11,6 +11,7 @@ import { type FinishLike, richFinish } from '../materials/finish';
 import { emptySite } from '../site/migrate';
 import type { SiteElement } from '../site/types';
 import { dice, furnishStreet } from '../site/urban';
+import type { OwnPlot, Side } from './own';
 import { flatsPlot, homePlot, plant, type PlotIn, rowPlot, TASTE, type XY, Yard } from './plots';
 
 export type AroundKind = 'villas' | 'stone' | 'rows' | 'flats' | 'village' | 'city';
@@ -37,6 +38,8 @@ export interface Around {
   elements: SiteElement[];
   /** The project's plot: the one that was given, or the one that was laid around its house. */
   lot: Vec2[];
+  /** The same plot for its own garden (own.ts). */
+  plot: OwnPlot;
   /** Everything that was made lies in this circle. */
   center: Vec2; radius: number;
   houses: number;
@@ -90,9 +93,18 @@ function ownPlot(place: AroundPlace, side: number, r: Recipe): { o: Vec2; rot: n
 type Facing = 's' | 'n' | 'e' | 'w';
 const TURN: Record<Facing, number> = { s: 0, n: 180, e: 90, w: -90 };
 
+/** Is a side of a plot (0 right, 90 back, 180 left, -90 front, in its frame) one of those that stay open? */
+const isOpen = (place: AroundPlace, rot: number, local: number) => (place.open ?? []).some((q) => Math.abs((((q - rot - local + 180) % 360) + 360) % 360 - 180) <= 50);
+const SIDES: [Side, number][] = [['front', -90], ['right', 0], ['back', 90], ['left', 180]];
+/** The plot of a project on its own, without a neighbourhood. */
+export function plotAlone(place: AroundPlace, spec: AroundSpec): OwnPlot {
+  const own = ownPlot(place, spec.side, RECIPES[spec.kind] ?? RECIPES.villas);
+  return { ...own, walk: 0, shared: [], open: SIDES.filter(([, a]) => isOpen(place, own.rot, a)).map(([w]) => w) };
+}
+
 export function neighbourhoodAround(place: AroundPlace, spec: AroundSpec, newId: () => string): Around {
   const r = RECIPES[spec.kind] ?? RECIPES.villas, rnd = dice(spec.seed * 977 + 13), own = ownPlot(place, spec.side, r), G = new Yard(own.o, own.rot, rnd, newId), all: Yard[] = [], h = r.road / 2 + r.walk;
-  const open = (local: number) => (place.open ?? []).some((q) => Math.abs((((q - own.rot - local + 180) % 360) + 360) % 360 - 180) <= 50), closed = { front: !open(-90), right: !open(0), back: !open(90), left: !open(180) };
+  const open = (local: number) => isOpen(place, own.rot, local), closed = { front: !open(-90), right: !open(0), back: !open(90), left: !open(180) };
   const each = spec.size === 3 ? 3 : 2, widths = (n: number) => Array.from({ length: n }, () => G.between(...r.w)), wl = widths(closed.left ? each : 0), wr = widths(closed.right ? each : 0), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
   const dOwn = Math.max(r.d[0] * 0.85, Math.min(own.d, r.d[1] * 1.6)), depth = () => Math.round(G.between(...r.d)), corners: Vec2[] = [];
   let houses = 0;
@@ -197,7 +209,8 @@ export function neighbourhoodAround(place: AroundPlace, spec: AroundSpec, newId:
       elements.push(e);
     }
   }
-  return { elements, lot: own.lot, center: c, radius, houses };
+  const mine: OwnPlot = { ...own, walk: r.walk, shared: (['left', 'right'] as const).filter((k) => closed[k]), open: SIDES.map(([k]) => k).filter((k) => !closed[k]) };
+  return { elements, lot: own.lot, plot: mine, center: c, radius, houses };
 }
 
 /** A small public garden outside the bend of a street. (cu, cv): the corner of the block; it lies on the side sx, sv of it. */

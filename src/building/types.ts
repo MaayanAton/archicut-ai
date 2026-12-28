@@ -9,6 +9,8 @@ import type { Vec2 } from '../geometry/vec';
 import type { BackgroundImage } from '../document/types';
 import type { Measure } from '../measure/model';
 import type { Units } from '../site/units';
+import type { SiteElement } from '../site/types';
+import type { AroundKind } from '../town/around';
 
 /** Version of the building data inside a project. Raised when the shape changes; see migrate.ts. */
 export const BUILDING_SCHEMA = 1;
@@ -653,6 +655,26 @@ export interface BuildingData {
   measures?: Measure[];
   /** 6.1: which dimensions are shown. */
   measureView?: MeasureView;
+  /** 6.1: the neighbourhood around the house and an automatic garden, made from these few numbers (outside.ts). */
+  around?: AroundSettings;
+  /** 6.1: what the owner drew outside: paths, lawns, fences, plants, seats... elements of the site module on level ground. */
+  yard?: SiteElement[];
+}
+
+/** 6.1: the surroundings of a house, as they are saved. */
+export interface AroundSettings {
+  /** The neighbours and their streets are shown. */
+  on: boolean;
+  kind: AroundKind;
+  size: 1 | 2 | 3;
+  /** Where the street passes, degrees in the plan (0 to the right, 90 up). */
+  side: number;
+  /** Another number gives other houses and another garden. */
+  seed: number;
+  /** An automatic garden on the project's own plot, as long as nothing was drawn there. */
+  garden: boolean;
+  /** Shown in the plan, and in sections and elevations; missing = yes. */
+  plan?: boolean; views?: boolean;
 }
 
 /** 6.1: display of dimensions: hide = none at all; the others are drawn by the app from the model. */
