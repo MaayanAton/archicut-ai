@@ -148,6 +148,78 @@ export function loft(rings: [number, number, number][][], mapped = false): THREE
   return g;
 }
 
+/** 6.1: a plain box (parts that are hardly seen). */
+export function block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(Math.max(0.2, x1 - x0), Math.max(0.2, y1 - y0), Math.max(0.2, z1 - z0));
+  g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  return g;
+}
+
+/** 6.1: a flat board of any outline, with holes, its edges slightly broken (worktops, decks, shelves). */
+export function slab(pts: [number, number][], z0: number, z1: number, holes: [number, number][][] = [], bevel = 2): THREE.BufferGeometry {
+  const v = (q: [number, number][]) => q.map(([x, y]) => new THREE.Vector2(x, y)), s = new THREE.Shape(v(pts)), b = Math.min(bevel, (z1 - z0) / 2 - 0.1);
+  for (const h of holes) s.holes.push(new THREE.Path(v(h)));
+  const g = new THREE.ExtrudeGeometry(s, { depth: z1 - z0 - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, steps: 1, curveSegments: 4 });
+  g.translate(0, 0, z0 + b);
+  return g;
+}
+
+/** 6.1: a path of straight pieces with round bends (radius per inner corner). */
+export function bendPath(c: THREE.Vector3[], radii: number | number[], n = 8): THREE.Vector3[] {
+  const out = [c[0].clone()];
+  for (let i = 1; i + 1 < c.length; i++) {
+    const p = c[i], a = c[i - 1].clone().sub(p), b = c[i + 1].clone().sub(p), la = a.length(), lb = b.length();
+    a.normalize(); b.normalize();
+    const half = a.angleTo(b) / 2, R0 = typeof radii === 'number' ? radii : radii[i - 1], cut = Math.min(R0 / Math.tan(half), la * 0.5, lb * 0.5), R = cut * Math.tan(half);
+    if (half > 1.55 || R < 0.5) { out.push(p.clone()); continue; }
+    const o = a.clone().add(b).normalize().multiplyScalar(R / Math.sin(half)).add(p), s = p.clone().addScaledVector(a, cut).sub(o), e = p.clone().addScaledVector(b, cut).sub(o), w = s.angleTo(e);
+    for (let k = 0; k <= n; k++) { const t = k / n; out.push(s.clone().multiplyScalar(Math.sin((1 - t) * w) / Math.sin(w)).addScaledVector(e, Math.sin(t * w) / Math.sin(w)).add(o)); }
+  }
+  out.push(c[c.length - 1].clone());
+  return out;
+}
+
+/** 6.1: a round tube along a path of points (one radius, or one per point), with closed ends. */
+export function sweep(path: THREE.Vector3[], r: number | number[], radial = 12): THREE.BufferGeometry {
+  const N = path.length, pos: number[] = [], nor: number[] = [], idx: number[] = [], rad = (i: number) => (typeof r === 'number' ? r : r[i]);
+  const T = path.map((_, i) => path[Math.min(N - 1, i + 1)].clone().sub(path[Math.max(0, i - 1)]).normalize());
+  const u = new THREE.Vector3(Math.abs(T[0].x) < 0.9 ? 1 : 0, Math.abs(T[0].x) < 0.9 ? 0 : 1, 0).cross(T[0]).normalize(), w = new THREE.Vector3(), q = new THREE.Quaternion(), d = new THREE.Vector3();
+  for (let i = 0; i < N; i++) {
+    if (i) { q.setFromUnitVectors(T[i - 1], T[i]); u.applyQuaternion(q); }
+    w.crossVectors(T[i], u).normalize();
+    for (let k = 0; k < radial; k++) {
+      const a = (k / radial) * Math.PI * 2;
+      d.copy(u).multiplyScalar(Math.cos(a)).addScaledVector(w, Math.sin(a));
+      nor.push(d.x, d.y, d.z); d.multiplyScalar(rad(i)).add(path[i]); pos.push(d.x, d.y, d.z);
+      if (i) { const p0 = (i - 1) * radial + k, p1 = (i - 1) * radial + ((k + 1) % radial), q0 = p0 + radial, q1 = p1 + radial; idx.push(p0, p1, q1, p0, q1, q0); }
+    }
+  }
+  for (const [e, s] of [[0, -1], [N - 1, 1]] as const) {
+    const o = pos.length / 3;
+    for (let k = 0; k < radial; k++) { const j = (e * radial + k) * 3; pos.push(pos[j], pos[j + 1], pos[j + 2]); nor.push(T[e].x * s, T[e].y * s, T[e].z * s); }
+    for (let k = 1; k + 1 < radial; k++) if (s > 0) idx.push(o, o + k, o + k + 1); else idx.push(o, o + k + 1, o + k);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+  return g;
+}
+
+/** 6.1: a turned shape whose axis points to -y, standing on the plane y (knobs, dials); profile = [radius, how far out]. */
+export function knob(cx: number, y: number, cz: number, profile: [number, number][], seg = 20): THREE.BufferGeometry {
+  const g = lathe(0, 0, profile, seg);
+  g.rotateX(Math.PI / 2);
+  g.translate(cx, y, cz);
+  return g;
+}
+
+/** 6.1: adds geometries described in a frame of their own (a kitchen run on a side wall) to a builder. */
+export class Placed {
+  readonly b: Builder;
+  readonly at: THREE.Matrix4;
+  constructor(b: Builder, at: THREE.Matrix4) { this.b = b; this.at = at; }
+  add(m: Mat, ...gs: THREE.BufferGeometry[]) { for (const g of gs) g.applyMatrix4(this.at); this.b.add(m, ...gs); return this; }
+}
+
 /** Collects geometries by material and builds one mesh per material. */
 export class Builder {
   private by = new Map<Mat, THREE.BufferGeometry[]>();

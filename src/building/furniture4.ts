@@ -5,8 +5,9 @@
 
 import type { FurnItem, Part, PartColor } from './furniture';
 import { gateParts, type ArchShape } from '../library/arch';
+import { BASE_OPTS, choice, ISLAND_OPTS, kitchenLook, kitchenParts, L_OPTS, STRAIGHT_OPTS, TALL_OPTS, tallParts, U_OPTS, type TallKind } from './kitchen61';
 import { IN_A_POT, potOption } from './plants61';
-import { basinOutline, basinParts, mapParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type SinkSpec, type TapStyle } from './fixtures';
+import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type TapStyle } from './fixtures';
 import { curtainOpts, curtainParts, CURTAIN_DEFAULTS, type CurtainStyle } from './curtains';
 
 /** 5.0: finishes offered for taps (chrome, matte black, gold, copper, brushed nickel...). */
@@ -64,42 +65,6 @@ function bedParts(w: number, d: number, h: number, pillows: number, head = 90, h
   const pw = (w - 60 - (pillows - 1) * 40) / pillows;
   for (let i = 0; i < pillows; i++) { const x0 = -w / 2 + 30 + i * (pw + 40); out.push(box(x0, d / 2 - head - 380, x0 + pw, d / 2 - head - 60, mat, mat + 130, 'light')); }
   return out;
-}
-
-function cabinetBody(w: number, d: number, h: number, plinth = 100, handles = 1): Part[] {
-  const out: Part[] = [box(-w / 2 + 40, -d / 2 + 50, w / 2 - 40, d / 2, 0, plinth, 'dark'), box(-w / 2, -d / 2 + 20, w / 2, d / 2, plinth, h, 1)];
-  const n = Math.max(1, handles);
-  for (let i = 0; i < n; i++) { const x = -w / 2 + (w * (i + 0.5)) / n; out.push(box(x - 8, -d / 2, x + 8, -d / 2 + 20, Math.min(h - 200, plinth + (h - plinth) * 0.55), Math.min(h - 60, plinth + (h - plinth) * 0.55 + 160), 3)); }
-  return out;
-}
-
-/**
- * A run of kitchen base and wall cabinets along x (front at -y), with the worktop as colour 2 and handles (and the
- * tap) as colour 3. 5.0: the sink is set into a real cut-out of the worktop, with a bowl and a tap, so it shows in
- * 3D and in sections with every worktop material.
- */
-function kitchenRun(x0: number, x1: number, yFront: number, d: number, h: number, upper: boolean, sinkAt: number | null, hobAt: number | null, orient: 'x' | 'yl' | 'yr' = 'x'): Part[] {
-  // orient 'x': the run goes along x, back against +y. 'yr': along y, back against +x. 'yl': along y, back against -x.
-  const M = (x: number, y: number): [number, number] => (orient === 'x' ? [x, y] : orient === 'yr' ? [y, x] : [2 * yFront + d - y, x]);
-  const run: Part[] = [];
-  const P = (ax0: number, ay0: number, ax1: number, ay1: number, z0: number, z1: number, c: PartColor) => run.push(box(ax0, ay0, ax1, ay1, z0, z1, c));
-  const sink: SinkSpec | null = sinkAt !== null ? { cx: sinkAt, cy: yFront + d / 2 - 5, w: 800, d: Math.min(500, d - 70), z: h, c: 'steel', inner: 'steel2' } : null;
-  const bowls = sink ? sinkBowls(sink) : [];
-  const rect = (ax0: number, ay0: number, ax1: number, ay1: number): [number, number][] => [[ax0, ay0], [ax1, ay0], [ax1, ay1], [ax0, ay1]];
-  P(x0, yFront + 60, x1, yFront + d, 0, 100, 'dark');
-  if (bowls.length) {
-    run.push({ t: 'poly', pts: rect(x0, yFront + 20, x1, yFront + d), holes: bowls, z0: 100, z1: h - 40, c: 1 });
-    run.push({ t: 'poly', pts: rect(x0, yFront, x1, yFront + d), holes: bowls, z0: h - 40, z1: h, c: 2 });
-  } else {
-    P(x0, yFront + 20, x1, yFront + d, 100, h - 40, 1);
-    P(x0, yFront, x1, yFront + d, h - 40, h, 2);
-  }
-  const n = Math.max(1, Math.round((x1 - x0) / 600));
-  for (let i = 0; i < n; i++) { const x = x0 + ((x1 - x0) * (i + 0.5)) / n; P(x - 120, yFront + 5, x + 120, yFront + 20, h - 140, h - 110, 3); }
-  if (sink) run.push(...sinkParts(sink), ...tapAt('modern', sink.cx, sink.cy + sink.d / 2 - 45, h + 3, 3));
-  if (hobAt !== null) P(hobAt - 300, yFront + 60, hobAt + 300, yFront + d - 60, h, h + 6, 'dark');
-  if (upper) P(x0, yFront + d - 350, x1, yFront + d, 1450, 2150, 1);
-  return mapParts(run, M);
 }
 
 function chairParts(w: number, d: number, h: number, seat = 460): Part[] {
@@ -164,6 +129,8 @@ const I = (kind: string, label: string, cat: FurnItem['cat'], sub: string, keywo
   ({ kind, label, cat, sub, keywords, w, d, h, elev, color, color2, ...(color3 ? { color3 } : {}), material, parts, v4: true, mount: 'floor', ...ex });
 
 const FAB = ['fabric', 'wood', 'wood'];
+/** 6.1: a new kitchen comes with its wall covered between the worktop and the wall units. */
+const KITCHEN_START = { splash: 'full' };
 
 export const FURNITURE4: FurnItem[] = [
   // ---------------------------------------------------------------- living room
@@ -244,20 +211,13 @@ export const FURNITURE4: FurnItem[] = [
   }, { rooms: ['bedroom'], slots: ['מדפים', 'גב', 'מוטות'], mats: ['oak-light', 'mdf-matte', 'chrome'] }),
 
   // ---------------------------------------------------------------- kitchens
-  I('kitchen-straight', 'מטבח ישר', 'kitchen', 'מטבחים שלמים', 'מטבח ישר שורה', [3600, 600, 900], 0, ['#f2f0ec', '#3b3f44', '#9aa1a8'], 'lacquer', (w, d, h) => kitchenRun(-w / 2, w / 2, -d / 2, d, h, true, -w / 4, w / 4), { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['lacquer-gloss', 'quartz', 'chrome'], lines: (w, d) => doorLines(w, d, Math.round(w / 600)) }),
-  I('kitchen-l', 'מטבח בצורת L', 'kitchen', 'מטבחים שלמים', 'מטבח L פינתי', [3200, 2400, 900], 0, ['#5f6a74', '#ece9e4', '#c9a55a'], 'mdf-matte', (w, d, h) => [
-    ...kitchenRun(-w / 2, w / 2, d / 2 - 600, 600, h, true, 0, null),
-    ...kitchenRun(-d / 2, d / 2 - 600, -w / 2, 600, h, false, null, -d / 6, 'yl'),
-  ], { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['mdf-matte', 'marble-white', 'brass'] }),
-  I('kitchen-u', 'מטבח בצורת U', 'kitchen', 'מטבחים שלמים', 'מטבח U', [3000, 2600, 900], 0, ['#e9e2d3', '#3b3f44', '#3a3f45'], 'wood', (w, d, h) => [
-    ...kitchenRun(-w / 2, w / 2, d / 2 - 600, 600, h, true, 0, null),
-    ...kitchenRun(-d / 2, d / 2 - 600, -w / 2, 600, h, false, null, 0, 'yl'),
-    ...kitchenRun(-d / 2, d / 2 - 600, w / 2 - 600, 600, h, false, null, null, 'yr'),
-  ], { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['oak-light', 'granite', 'steel-black'] }),
-  I('kitchen-tall', 'ארון גבוה למטבח', 'kitchen', 'ארונות מטבח', 'ארון גבוה תנור בנוי', [600, 600, 2250], 0, ['#f5f5f2', '#9aa1a8', '#9aa1a8'], 'lacquer', (w, d, h) => [...cabinetBody(w, d, h, 100, 1), box(-w / 2 + 40, -d / 2 + 10, w / 2 - 40, -d / 2 + 20, 850, 1450, 'dark')], { rooms: ['kitchen'], slots: ['חזית', 'ידית'], mats: ['lacquer-gloss', 'chrome'] }),
-  I('kitchen-drawers', 'יחידת מגירות', 'kitchen', 'ארונות מטבח', 'מגירות מגירה', [600, 600, 900], 0, ['#f5f5f2', '#3b3f44', '#9aa1a8'], 'lacquer', (w, d, h) => [box(-w / 2 + 30, -d / 2 + 60, w / 2 - 30, d / 2, 0, 100, 'dark'), box(-w / 2, -d / 2 + 20, w / 2, d / 2, 100, h - 40, 1), box(-w / 2, -d / 2, w / 2, d / 2, h - 40, h, 2), ...[300, 520, 740].map((z) => box(-120, -d / 2 + 5, 120, -d / 2 + 20, z, z + 20, 3))], { rooms: ['kitchen'], slots: ['חזית', 'משטח', 'ידיות'], mats: ['lacquer', 'quartz', 'chrome'], lines: (w, d) => [[-w / 2, -d / 2 + 20, w / 2, -d / 2 + 20]] }),
-  I('pantry', 'ארון מזווה', 'kitchen', 'ארונות מטבח', 'מזווה ארון', [900, 600, 2250], 0, ['#e9e2d3', '#c9a55a', '#c9a55a'], 'wood', (w, d, h) => cabinetBody(w, d, h, 100, 2), { rooms: ['kitchen'], slots: ['חזיתות', 'ידיות'], mats: ['oak-light', 'brass'], lines: (w, d) => doorLines(w, d, 2) }),
-  I('peninsula', 'חצי אי', 'kitchen', 'איים', 'חצי אי בר', [2000, 900, 900], 0, ['#2f3a44', '#ece9e4'], 'mdf-matte', (w, d, h) => [box(-w / 2, -d / 2 + 300, w / 2 - 50, d / 2, 0, 100, 'dark'), box(-w / 2, -d / 2 + 300, w / 2, d / 2, 100, h - 40, 1), box(-w / 2, -d / 2, w / 2 + 20, d / 2, h - 40, h, 2)], { rooms: ['kitchen'], slots: ['חזיתות', 'משטח'], mats: ['mdf-matte', 'quartz'] }),
+  I('kitchen-straight', 'מטבח ישר', 'kitchen', 'מטבחים שלמים', 'מטבח ישר שורה', [3600, 600, 900], 0, ['#f2f0ec', '#3b3f44', '#9aa1a8'], 'lacquer', (w, d, h, o) => kitchenParts('kitchen-straight', w, d, h, o), { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['lacquer-gloss', 'quartz', 'chrome'], cut: true, opts: STRAIGHT_OPTS, start: KITCHEN_START, lines: (w, d) => doorLines(w, d, Math.round(w / 600)) }),
+  I('kitchen-l', 'מטבח בצורת L', 'kitchen', 'מטבחים שלמים', 'מטבח L פינתי', [3200, 2400, 900], 0, ['#5f6a74', '#ece9e4', '#c9a55a'], 'mdf-matte', (w, d, h, o) => kitchenParts('kitchen-l', w, d, h, o), { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['mdf-matte', 'marble-white', 'brass'], cut: true, opts: L_OPTS, start: KITCHEN_START }),
+  I('kitchen-u', 'מטבח בצורת U', 'kitchen', 'מטבחים שלמים', 'מטבח U', [3000, 2600, 900], 0, ['#e9e2d3', '#3b3f44', '#3a3f45'], 'wood', (w, d, h, o) => kitchenParts('kitchen-u', w, d, h, o), { rooms: ['kitchen'], slots: ['חזיתות', 'משטח עבודה', 'ידיות'], mats: ['oak-light', 'granite', 'steel-black'], cut: true, opts: U_OPTS, start: KITCHEN_START }),
+  I('kitchen-tall', 'ארון גבוה למטבח', 'kitchen', 'ארונות מטבח', 'ארון גבוה תנור בנוי מיקרוגל מקרר משולב', [600, 600, 2250], 0, ['#f5f5f2', '#9aa1a8', '#9aa1a8'], 'lacquer', (w, d, h, o) => tallParts(w, d, h, (o?.tall ?? 'oven') as TallKind, kitchenLook(o).handle), { rooms: ['kitchen'], slots: ['חזית', 'ידית'], mats: ['lacquer-gloss', 'chrome'], opts: TALL_OPTS }),
+  I('kitchen-drawers', 'יחידת מגירות', 'kitchen', 'ארונות מטבח', 'מגירות מגירה', [600, 600, 900], 0, ['#f5f5f2', '#3b3f44', '#9aa1a8'], 'lacquer', (w, d, h, o) => kitchenParts('kitchen-drawers', w, d, h, o), { rooms: ['kitchen'], slots: ['חזית', 'משטח', 'ידיות'], mats: ['lacquer', 'quartz', 'chrome'], opts: BASE_OPTS, lines: (w, d) => [[-w / 2, -d / 2 + 20, w / 2, -d / 2 + 20]] }),
+  I('pantry', 'ארון מזווה', 'kitchen', 'ארונות מטבח', 'מזווה ארון', [900, 600, 2250], 0, ['#e9e2d3', '#c9a55a', '#c9a55a'], 'wood', (w, d, h, o) => tallParts(w, d, h, 'pantry', kitchenLook(o).handle), { rooms: ['kitchen'], slots: ['חזיתות', 'ידיות'], mats: ['oak-light', 'brass'], opts: BASE_OPTS, lines: (w, d) => doorLines(w, d, 2) }),
+  I('peninsula', 'חצי אי', 'kitchen', 'איים', 'חצי אי בר', [2000, 900, 900], 0, ['#2f3a44', '#ece9e4'], 'mdf-matte', (w, d, h, o) => kitchenParts('peninsula', w, d, h, o, 'steel'), { rooms: ['kitchen'], slots: ['חזיתות', 'משטח'], mats: ['mdf-matte', 'quartz'], opts: ISLAND_OPTS }),
   I('sink-double', 'כיור כפול', 'kitchen', 'כיורים וברזים', 'כיור כפול מטבח', [1160, 500, 10], 900, ['#c4c8cc', '#8e959c'], 'metal', (w, d) => [...sinkParts({ cx: 0, cy: 0, w, d, z: 0, bowls: 'double', c: 1, inner: 2 }), ...tapAt('arc', 0, d / 2 - 45, 3, 1)], { rooms: ['kitchen'], mount: 'surface', mats: ['chrome', 'metal'], cutout: (w, d) => ({ holes: sinkBowls({ cx: 0, cy: 0, w, d, z: 0, bowls: 'double' }), depth: 200 }) }),
   // 5.0: the 4.0 tap is kept for existing projects; the library offers the styles of the tap family below.
   I('faucet', 'ברז', 'kitchen', 'כיורים וברזים', 'ברז נשלף מטבח רחצה', [70, 240, 290], 900, ['#d9dde1', '#d9dde1'], 'chrome', (w, d, h) => tapParts('modern', 1, { w, d, h }), { rooms: ['kitchen', 'bath'], mount: 'surface', mats: ['chrome'], family: 'tap', finishes: TAP_FINISHES, hidden: true }),
@@ -272,7 +232,7 @@ export const FURNITURE4: FurnItem[] = [
   I('bar-stool', 'כיסא בר', 'kitchen', 'כיסאות', 'כיסא בר שרפרף גבוה', [420, 420, 1000], 0, ['#3a3f45', '#c9a55a'], 'leather', (w, _d, h) => [cyl(0, 0, w * 0.4, 0, 20, 2), cyl(0, 0, 25, 20, 720, 2), cyl(0, 0, w * 0.32, 300, 320, 2), cyl(0, 0, w / 2, 720, 780, 1), box(-w / 2 + 20, w / 2 - 40, w / 2 - 20, w / 2, 780, h, 1)], { rooms: ['kitchen', 'dining'], slots: ['מושב', 'רגל'], mats: ['leather', 'brass'] }),
 
   // ---------------------------------------------------------------- bathrooms and laundry
-  I('bath-free', 'אמבטיה עומדת', 'bath', 'אמבטיות', 'אמבטיה עומדת חופשית', [1700, 800, 600], 0, ['#fafafa', '#e6eef2'], 'ceramic-white', (w, d, h) => [poly(ellipse(w / 2, d / 2, 32), 60, h, 1), poly(ellipse(w / 2 - 70, d / 2 - 70, 32), h - 8, h + 1, 2), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => cyl((sx * w) / 3, (sy * d) / 4, 35, 0, 60, 'gold'))], { rooms: ['bath'], mats: ['ceramic-white', null] }),
+  I('bath-free', 'אמבטיה עומדת', 'bath', 'אמבטיות', 'אמבטיה עומדת חופשית', [1700, 800, 600], 0, ['#fafafa', '#e6eef2'], 'ceramic-white', (w, d, h, o) => [poly(ellipse(w / 2, d / 2, 32), o?.feet === 'floor' ? 0 : 60, h, 1), poly(ellipse(w / 2 - 70, d / 2 - 70, 32), h - 8, h + 1, 2), ...(o?.feet === 'floor' ? [] : [[-1, -1], [1, -1], [-1, 1], [1, 1]]).map(([sx, sy]) => cyl((sx * w) / 3, (sy * d) / 4, 35, 0, 60, 'gold'))], { rooms: ['bath'], mats: ['ceramic-white', null], opts: [choice('feet', 'בסיס', 'feet', [['feet', 'רגליים קלאסיות'], ['floor', 'עומדת על הרצפה']])], start: { feet: 'floor' } }),
   I('bath-corner', 'אמבטיה פינתית', 'bath', 'אמבטיות', 'אמבטיה פינתית', [1400, 1400, 560], 0, ['#fafafa', '#e6eef2'], 'ceramic-white', (w, d, h) => { const q = (r: number): [number, number][] => [[-w / 2, d / 2], ...Array.from({ length: 13 }, (_, i) => { const a = -Math.PI / 2 + (i * Math.PI) / 2 / 12; return [-w / 2 + Math.cos(a) * r * (w / d), d / 2 + Math.sin(a) * r] as [number, number]; })]; return [poly(q(d), 0, h - 5, 1), poly(q(d - 140).map(([x, y]) => [x + 50, y - 50] as [number, number]), h - 5, h, 2)]; }, { rooms: ['bath'] }),
   I('shower-rect', 'מקלחון מלבני', 'bath', 'מקלחונים', 'מקלחון מלבני מקלחת', [1200, 800, 2000], 0, ['#f0f0ee', '#a9cde0', '#c4c8cc'], 'ceramic', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, 40, 1), box(-w / 2, -d / 2, w / 2, -d / 2 + 10, 40, h, 'glass'), box(-w / 2, -d / 2, -w / 2 + 10, d / 2, 40, h, 'glass'), cyl(w / 2 - 150, d / 2 - 60, 110, h - 100, h - 90, 3)], { rooms: ['bath'], slots: ['מגש', 'זכוכית', 'ראש מקלחת'], mats: ['ceramic-white', null, 'chrome'], lines: (w, d) => [[-w / 2, -d / 2, w / 2, d / 2], [-w / 2, d / 2, w / 2, -d / 2]] }),
   I('shower-corner', 'מקלחון פינתי', 'bath', 'מקלחונים', 'מקלחון פינתי עגול', [900, 900, 2000], 0, ['#f0f0ee', '#a9cde0'], 'ceramic', (w, d, h) => {

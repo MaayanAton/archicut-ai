@@ -36,6 +36,13 @@ export const screenMat = () => phys('screen', () => new THREE.MeshPhysicalMateri
 export const mirrorMat = () => phys('mirror', () => new THREE.MeshPhysicalMaterial({ color: '#dfe5e8', roughness: 0.02, metalness: 1 }));
 export const waterMat = () => phys('water', () => new THREE.MeshPhysicalMaterial({ color: '#7fb6d9', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, depthWrite: false }));
 
+/** 6.1: brushed stainless steel, polished steel, black glass of appliances, cast iron, and a dim display. */
+export const steelMat = (color = '#c9cdd1') => fromFinish(richFinish('nickel-brushed', color));
+export const polishedMat = () => metalMat('#dfe3e7', 0.1);
+export const blackGlassMat = () => phys('black-glass', () => new THREE.MeshPhysicalMaterial({ color: '#0a0b0d', roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03 }));
+export const ironMat = () => matteMat('#1d1f21', 0.62);
+export const displayMat = (color = '#bfe3ff') => phys(`display|${color}`, () => new THREE.MeshPhysicalMaterial({ color: '#101418', emissive: new THREE.Color(color), emissiveIntensity: 0.7, roughness: 0.3 }));
+
 /** Repeat size (mm) of a material's texture, for the model's texture coordinates. */
 export const matRepeat = (m: THREE.Material) => repOf.get(m) ?? (m.userData.rep as { w: number; h: number } | undefined) ?? { w: 1000, h: 1000 };
 
@@ -74,6 +81,8 @@ export interface ItemMats {
   isFabric(n: 1 | 2 | 3): boolean;
   /** 6.1: the item's slot is wood (drawn as boards where that is how it is built). */
   isWood(n: 1 | 2 | 3): boolean;
+  /** 6.1: the catalogue material of a slot (null = plain, as in 3.0). */
+  material(n: 1 | 2 | 3): string | null;
 }
 
 export function itemMats(f: Furniture): ItemMats {
@@ -101,6 +110,7 @@ export function itemMats(f: Furniture): ItemMats {
       if (!fin) return item.material === 'fabric' && !(n === 2 && /wood|oak/.test(f.material));
       return /^(cu-|fab|velvet|linen|cotton|wool|boucle|leather|suede|chenille)/.test(fin.material) || /fabric|curtain/.test(fin.material);
     },
+    material: (n) => slotFinish(f, n, color(n))?.material ?? null,
     isWood(n) {
       const fin = slotFinish(f, n, color(n));
       return fin ? /wood/.test(mat(fin.material).cat) : item.material === 'wood';

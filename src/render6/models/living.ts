@@ -8,11 +8,11 @@ import { ball, Builder, cushion, cyl, lathe, leafGeom, rbox, rod, tube } from '.
 import { fabricMat, glowMat, leafMat, matteMat, metalMat, shadeMat, soilMat, type ItemMats } from './mats';
 import { rng } from '../noise';
 
-export interface Ctx { w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean; /** 6.1: the finest shapes (final render). */ fine?: boolean }
+export interface Ctx { /** 6.1: bowls that other items cut out of its worktop, in its own frame. */ cuts?: [number, number][][]; w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean; /** 6.1: the finest shapes (final render). */ fine?: boolean }
 export type Model = (c: Ctx) => void;
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const tone = (hex: string, k: number) => { const c = new THREE.Color(hex); c.offsetHSL(0, 0, k); return `#${c.getHexString()}`; };
+export const tone = (hex: string, k: number) => { const c = new THREE.Color(hex); c.offsetHSL(0, 0, k); return `#${c.getHexString()}`; };
 
 // ---------------------------------------------------------------- shared pieces
 
@@ -216,7 +216,7 @@ const bookcaseModel: Model = (c) => {
 };
 
 const BOOK_COLORS = ['#8b2f2f', '#2f4a6b', '#d9cfb8', '#3f5d45', '#b88a3e', '#5a4a6b', '#e8e2d4', '#272b30', '#9c5b3b', '#6b8f9c'];
-function books(c: Ctx, x0: number, x1: number, y0: number, y1: number, z: number, maxH: number, r: () => number) {
+export function books(c: Ctx, x0: number, x1: number, y0: number, y1: number, z: number, maxH: number, r: () => number) {
   let x = x0;
   while (x < x1 - 30) {
     if (r() < 0.12) { x += 60 + r() * 120; continue; }
@@ -365,7 +365,7 @@ const artModel: Model = (c) => {
 
 const artCache = new Map<string, THREE.Material>();
 /** An abstract painting drawn by code (soft shapes in the item's colour family), unique per item. */
-function artMaterial(seed: number, color: string, w: number, h: number): THREE.Material {
+export function artMaterial(seed: number, color: string, w: number, h: number): THREE.Material {
   const key = `${seed}|${color}|${Math.round(w)}|${Math.round(h)}`;
   const hit = artCache.get(key);
   if (hit) return hit;
@@ -435,6 +435,3 @@ export const LIVING: Record<string, Model> = {
   rug: rugModel('rect'), 'rug-round': rugModel('round'), 'rug-oval': rugModel('oval'),
   tv: tvModel, cushions: cushionsModel, 'wall-art': artModel, poster: artModel, vase: vaseModel, 'sculpture-floor': sculptureModel, 'sculpture-table': sculptureModel,
 };
-
-/** Kinds whose model must not replace parts cut by other items (a worktop with a sink cut into it). */
-export const HOLE_SENSITIVE = new Set(['kitchen-base', 'island', 'counter', 'peninsula']);

@@ -9,6 +9,7 @@ import { designOf, designParts } from '../library/designs';
 import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
 import { FURNITURE61 } from './furniture61';
+import { BASE_OPTS, FRONT_OPT, HANDLE_OPT, HOB_OPT, ISLAND_OPTS, kitchenLook, kitchenParts, UPPER_UNIT_OPT, upperParts } from './kitchen61';
 import { IN_A_POT, PLANT_ITEMS, potOption } from './plants61';
 import { SPA_ITEMS } from './spa';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
@@ -17,8 +18,8 @@ import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixture
 export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil' | 'steel' | 'steel2';
 
 export type Part =
-  | { t: 'box'; x0: number; y0: number; x1: number; y1: number; z0: number; z1: number; c: PartColor }
-  | { t: 'cyl'; cx: number; cy: number; r: number; z0: number; z1: number; c: PartColor }
+  | { t: 'box'; x0: number; y0: number; x1: number; y1: number; z0: number; z1: number; c: PartColor; /** 6.1: as in poly. */ hidePlan?: true }
+  | { t: 'cyl'; cx: number; cy: number; r: number; z0: number; z1: number; c: PartColor; /** 6.1: as in poly. */ hidePlan?: true }
   /** 4.0: a box whose bottom and top change linearly along local x (za at x0 → zb at x1): arches, vaults, slopes. */
   | { t: 'slice'; x0: number; x1: number; y0: number; y1: number; b0: number; b1: number; t0: number; t1: number; c: PartColor }
   /** 4.0: a prism over any polygon (local x, y pairs): wedges of spiral stairs, rounded shapes. */
@@ -95,6 +96,8 @@ export interface FurnItem {
   cutout?: (w: number, d: number) => { holes: [number, number][][]; depth: number };
   /** 5.0: options of the item shown in its properties (curtain folds, sink bowls, tap style...). */
   opts?: FurnOpt[];
+  /** 6.1: options a newly placed item starts with; items of older projects keep the defaults of the options. */
+  start?: FurnOptValues;
   /** Item is new in 5.0. */
   v5?: boolean;
   /** Item is new in 6.0. */
@@ -116,7 +119,7 @@ export interface FurnItem {
 export type FurnOptValues = Record<string, number | string>;
 
 /** 5.0: an option of a library item, stored in Furniture.opt[key]. */
-export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
+export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; /** 6.1: shown only after "more options" is opened. */ more?: true; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0, y0, x1, y1, z0, z1, c });
 const cyl = (cx: number, cy: number, r: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'cyl', cx, cy, r, z0, z1, c });
@@ -204,13 +207,13 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'desk', label: 'שולחן כתיבה', cat: 'bedroom', keywords: 'שולחן כתיבה עבודה desk', w: 1200, d: 600, h: 750, elev: 0, color: '#f5f5f2', color2: '#2f3a44', material: 'wood', parts: (w, d, h) => table(w, d, h, 30) },
   { kind: 'chair', label: 'כיסא', cat: 'bedroom', keywords: 'כיסא chair', w: 450, d: 500, h: 850, elev: 0, color: '#2f3a44', color2: '#2f3a44', material: 'wood', parts: chair },
   // ---- kitchen and dining ----
-  { kind: 'kitchen-base', label: 'ארונות מטבח תחתונים', cat: 'kitchen', keywords: 'מטבח ארון תחתון משטח', w: 2400, d: 600, h: 900, elev: 0, color: '#f5f5f2', color2: '#3b3f44', material: 'lacquer', parts: (w, d, h) => [box(-w / 2, -d / 2 + 60, w / 2, d / 2, 0, 100, 'dark'), box(-w / 2, -d / 2 + 20, w / 2, d / 2, 100, h - 40, 1), box(-w / 2, -d / 2, w / 2, d / 2, h - 40, h, 2)], lines: (w, d) => doorLines(w, d, Math.max(1, Math.round(w / 600))) },
-  { kind: 'kitchen-upper', label: 'ארונות מטבח עליונים', cat: 'kitchen', keywords: 'מטבח ארון עליון', w: 2400, d: 350, h: 700, elev: 1500, color: '#f5f5f2', color2: '#f5f5f2', material: 'lacquer', above: true, parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => [[-w / 2, -d / 2, w / 2, d / 2], [-w / 2, d / 2, w / 2, -d / 2]] },
+  { kind: 'kitchen-base', label: 'ארונות מטבח תחתונים', cat: 'kitchen', keywords: 'מטבח ארון תחתון משטח', w: 2400, d: 600, h: 900, elev: 0, color: '#f5f5f2', color2: '#3b3f44', material: 'lacquer', parts: (w, d, h, o) => kitchenParts('kitchen-base', w, d, h, o, 'steel'), opts: BASE_OPTS, lines: (w, d) => doorLines(w, d, Math.max(1, Math.round(w / 600))) },
+  { kind: 'kitchen-upper', label: 'ארונות מטבח עליונים', cat: 'kitchen', keywords: 'מטבח ארון עליון', w: 2400, d: 350, h: 700, elev: 1500, color: '#f5f5f2', color2: '#f5f5f2', material: 'lacquer', above: true, parts: (w, d, h, o) => upperParts(-w / 2, w / 2, -d / 2, d, 0, h, null, kitchenLook(o), 'steel'), opts: [UPPER_UNIT_OPT, FRONT_OPT, HANDLE_OPT], lines: (w, d) => [[-w / 2, -d / 2, w / 2, d / 2], [-w / 2, d / 2, w / 2, -d / 2]] },
   { kind: 'counter', label: 'משטח עבודה', cat: 'kitchen', keywords: 'משטח עבודה שיש', w: 2000, d: 600, h: 40, elev: 860, color: '#3b3f44', color2: '#3b3f44', material: 'stone', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)] },
-  { kind: 'island', label: 'אי מטבח', cat: 'kitchen', keywords: 'אי מטבח', w: 1800, d: 900, h: 900, elev: 0, color: '#5f6a74', color2: '#ece9e4', material: 'lacquer', parts: (w, d, h) => [box(-w / 2 + 50, -d / 2 + 50, w / 2 - 50, d / 2 - 50, 0, 100, 'dark'), box(-w / 2, -d / 2 + 250, w / 2, d / 2, 100, h - 40, 1), box(-w / 2 - 20, -d / 2, w / 2 + 20, d / 2 + 20, h - 40, h, 2)] },
+  { kind: 'island', label: 'אי מטבח', cat: 'kitchen', keywords: 'אי מטבח', w: 1800, d: 900, h: 900, elev: 0, color: '#5f6a74', color2: '#ece9e4', material: 'lacquer', parts: (w, d, h, o) => kitchenParts('island', w, d, h, o, 'steel'), opts: ISLAND_OPTS },
   { kind: 'fridge', label: 'מקרר', cat: 'kitchen', keywords: 'מקרר', w: 900, d: 700, h: 1850, elev: 0, color: '#c4c8cc', color2: '#8e959c', material: 'metal', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => [[0, -d / 2, 0, -d / 2 + 60], [-w / 2, -d / 2 + 60, w / 2, -d / 2 + 60]] },
   { kind: 'oven', label: 'תנור', cat: 'kitchen', keywords: 'תנור אפייה', w: 600, d: 600, h: 860, elev: 0, color: '#2f3a44', color2: '#8e959c', material: 'metal', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), box(-w / 2 + 60, -d / 2 - 10, w / 2 - 60, -d / 2, 200, h - 200, 'glass')] },
-  { kind: 'cooktop', label: 'כיריים', cat: 'kitchen', keywords: 'כיריים גז אינדוקציה', w: 600, d: 520, h: 10, elev: 900, color: '#1e2227', color2: '#8e959c', material: 'glass', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => cyl((sx * w) / 4, (sy * d) / 4, Math.min(w, d) / 7, h, h + 4, 'metal'))] },
+  { kind: 'cooktop', label: 'כיריים', cat: 'kitchen', keywords: 'כיריים גז אינדוקציה', w: 600, d: 520, h: 10, elev: 900, color: '#1e2227', color2: '#8e959c', material: 'glass', opts: [HOB_OPT], parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => cyl((sx * w) / 4, (sy * d) / 4, Math.min(w, d) / 7, h, h + 4, 'metal'))] },
   // 5.0: a real sink set into the worktop under it (deck on the worktop, bowl going down), so it never disappears
   // into the worktop in 3D. Same size, height and colours as in 3.0.
   { kind: 'kitchen-sink', label: 'כיור מטבח', cat: 'kitchen', keywords: 'כיור מטבח', w: 800, d: 500, h: 10, elev: 900, color: '#c4c8cc', color2: '#8e959c', material: 'metal', parts: (w, d) => [...sinkParts({ cx: 0, cy: 0, w, d, z: 0, c: 1, inner: 2 }), ...tapAt('modern', 0, d / 2 - 45, 3, 'metal')], cutout: (w, d) => ({ holes: sinkBowls({ cx: 0, cy: 0, w, d, z: 0 }), depth: 200 }) },

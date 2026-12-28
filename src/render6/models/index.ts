@@ -9,7 +9,11 @@ import { furn, itemParts, optOf } from '../../building/furniture';
 import { Builder } from './kit';
 import { itemMats, matRepeat } from './mats';
 import { clothParts, softParts } from './generic';
-import { HOLE_SENSITIVE, LIVING, type Model } from './living';
+import { LIVING, type Model } from './living';
+import { APPLIANCES61 } from './appliances61';
+import { BATH61, CUTTABLE_BATH } from './bath61';
+import { HOME61 } from './home61';
+import { CUTTABLE, KITCHEN61 } from './kitchen61';
 import { KITCHEN_BATH } from './kitchenbath';
 import { OUTDOOR } from './outdoor';
 import { SPA } from './spa';
@@ -18,7 +22,7 @@ import { designOf } from '../../library/designs';
 import { modelNow, viewLook } from '../../library/store';
 import { designGroup } from './design';
 
-const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...OUTDOOR, ...SPA, ...GARDEN61 };
+const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61 };
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
@@ -51,6 +55,19 @@ function kept(key: string, g: THREE.Group): THREE.Group {
 /** The shapes of the designs are shared by all items that show them, so they stay. */
 const drop = (g: THREE.Group) => g.traverse((x) => { if (!x.userData.shared) (x as THREE.Mesh).geometry?.dispose(); });
 
+/** The holes that other items cut into an item's parts, in its own frame (its own holes are left out). */
+function cutsOf(f: Furniture, solid: BSolid): [number, number][][] {
+  if (!solid.prims.some((p) => p.t === 'prism' && p.holes?.length)) return [];
+  const mid = (q: [number, number][]) => [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length];
+  const seen = itemParts(f).flatMap((p) => (p.t === 'poly' ? p.holes ?? [] : [])).map(mid), out: [number, number][][] = [], a = (-f.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  for (const p of solid.prims) for (const h of p.t === 'prism' ? p.holes ?? [] : []) {
+    const q = h.map((v): [number, number] => { const x = v.x - f.p.x, y = v.y - f.p.y; return [Math.round((x * c - y * s) * 100) / 100, Math.round((x * s + y * c) * 100) / 100]; }), m = mid(q);
+    if (seen.some((k) => Math.hypot(k[0] - m[0], k[1] - m[1]) < 5)) continue;
+    seen.push(m); out.push(q);
+  }
+  return out;
+}
+
 /** The detailed group of a furniture item, or null when the plain solid must be used (e.g. a worktop with a sink cut). */
 export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: DetailOpts): THREE.Group | null {
   const item = furn(f.kind);
@@ -63,16 +80,16 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: Deta
     return o.fresh ? g : kept(key, g);
   }
   if (o.simple) return null;
-  // Parts cut by another item (a sink in a worktop) exist only in the solid: keep the solid for those.
-  const cut = solid.prims.some((p) => p.t === 'prism' && p.holes?.length) && !itemParts(f).some((p) => p.t === 'poly' && p.holes?.length);
-  if (cut || HOLE_SENSITIVE.has(f.kind) && cut) return null;
-  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}`;
+  // A worktop cut by another item (a sink set into it): models that can be cut are; for others the plain solid stays.
+  const cuts = cutsOf(f, solid);
+  if (cuts.length && !CUTTABLE.has(f.kind) && !CUTTABLE_BATH.includes(f.kind)) return null;
+  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}${cuts.length ? JSON.stringify(cuts) : ''}`;
   const hit = o.fresh ? undefined : cache.get(key);
   if (hit) return hit;
   const m = itemMats(f);
   const b = new Builder(matRepeat);
   const model = design ? undefined : MODELS[f.kind];
-  if (model) model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh });
+  if (model) model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh, ...(cuts.length ? { cuts } : {}) });
   else if (item.family === 'curtain' || f.kind === 'curtain' || f.kind.startsWith('curtain-')) clothParts(itemParts(f), m, b, o.wind);
   else softParts(itemParts(f), m, b);
   const g = place(b.build(f.id), f, levelZ);
