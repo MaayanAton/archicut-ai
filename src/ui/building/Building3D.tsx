@@ -203,6 +203,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       },
       waiting: setWaiting,
     });
+    eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
     const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live };
     st.current = s;

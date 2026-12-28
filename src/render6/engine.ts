@@ -16,8 +16,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { QUALITY, type QualityMode, type QualitySpec } from './quality';
-import { DEFAULT_SUN, daylight, sunAzAlt, sunVector } from './sun';
-import { SkyDome, skyUniforms, type SkyUniforms } from './sky';
+import { DEFAULT_SUN, sunAzAlt, sunVector } from './sun';
+import { MOON, Sky, SkyDome, type SkyUniforms } from './sky';
+import { cloudsReady, type CloudKind } from './clouds';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
 import { NIGHT, WIND_TIME } from './wind';
 import { halfTable } from '../tracer/half';
@@ -34,6 +35,8 @@ export interface EnvSettings {
   /** Plan north, degrees from +Y counter-clockwise (the project's north). */
   north: number;
   clouds: number;
+  /** 6.1: which clouds. */
+  cloudKind?: CloudKind;
   /** Exposure in stops (-2..2), brightness, contrast, saturation (-1..1), warmth (-1..1), vignette (0..1). */
   exposure: number;
   brightness: number;
@@ -80,6 +83,8 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  * night exposure gives a warm, readable room without burning out the surfaces near the fitting.
  */
 export const LAMP_I = 5e6;
+/** Land without a landscape: dry grass. */
+const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
 
@@ -89,7 +94,8 @@ export class VizEngine {
   readonly far = new THREE.Scene();
   readonly farCam = new THREE.PerspectiveCamera(45, 1, 1000, 6e7);
   camera: THREE.Camera;
-  readonly sky: SkyUniforms = skyUniforms();
+  readonly air = new Sky();
+  readonly sky: SkyUniforms = this.air.u;
   readonly dome = new SkyDome(this.sky);
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
   readonly farSun = new THREE.DirectionalLight(0xffffff, 3);
@@ -143,7 +149,7 @@ export class VizEngine {
   private shadowsWanted = true;
   /** Background when the landscape layer is off (orthographic views, white sheets). */
   plainBackground: THREE.Color | null = null;
-  /** Called after the environment changed (the views redraw). */
+  /** Called when a part of the picture came by itself (the clouds): the views take it in when they rest. */
   onChange: (() => void) | null = null;
   /** True while a still or a panorama is being made: the views must not draw in between. */
   busy = false;
@@ -171,6 +177,7 @@ export class VizEngine {
     if (!areaInit) { RectAreaLightUniformsLib.init(); areaInit = true; }
     this.buildPasses();
     this.canvas.addEventListener('webglcontextrestored', this.restored);
+    this.air.onClouds = () => { this.envDirty = true; this.placeSun(); this.onChange?.(); };
   }
 
   /** 6.1: the graphics card was reset (sleep, a driver update, low memory): everything it held is made again. */
@@ -286,11 +293,14 @@ export class VizEngine {
 
   // ------------------------------------------------------------ environment
 
+  /** Resolves when the clouds of the chosen sky are here (for pictures that are made once). */
+  async skyReady() { if (this.env.clouds >= 0.01) await cloudsReady(this.env.cloudKind ?? 'cumulus'); }
+
   setEnv(e: Partial<EnvSettings>) {
     const prev = this.env;
     this.env = { ...this.env, ...e };
     if (prev.landscape !== this.env.landscape || prev.viewDir !== this.env.viewDir) this.landKey = '';
-    if (prev.hour !== this.env.hour || prev.day !== this.env.day || prev.lat !== this.env.lat || prev.north !== this.env.north || prev.clouds !== this.env.clouds || prev.skyPower !== this.env.skyPower) this.envDirty = true;
+    if (prev.hour !== this.env.hour || prev.day !== this.env.day || prev.lat !== this.env.lat || prev.north !== this.env.north || prev.clouds !== this.env.clouds || prev.cloudKind !== this.env.cloudKind || prev.skyPower !== this.env.skyPower) this.envDirty = true;
     this.placeSun();
   }
 
@@ -304,18 +314,21 @@ export class VizEngine {
     const { az, alt } = sunAzAlt({ hour: e.hour, day: e.day, lat: e.lat });
     const v = sunVector(az, alt, e.north);
     this.sunDir.set(v[0], v[1], v[2]).normalize();
-    const L = daylight(alt);
+    this.air.set({ dir: this.sunDir, alt, amount: e.clouds, kind: e.cloudKind ?? 'cumulus', power: e.skyPower, ground: this.landscape?.groundColor ?? GROUND });
+    const L = this.air.light;
     this.night = L.night;
     const { c, R } = this.bounds;
     // The sun: a directional light whose shadow covers the project.
     const dir = this.sunDir.clone();
     if (dir.z < 0.02) dir.z = 0.02;
     const moon = L.night > 0.5;
-    this.sun.position.copy(c).addScaledVector(moon ? new THREE.Vector3(-0.4, 0.5, 0.75).normalize() : dir.normalize(), R * 3);
+    this.sun.position.copy(c).addScaledVector(moon ? MOON : dir.normalize(), R * 3);
     this.sun.target.position.copy(c);
     this.sun.target.updateMatrixWorld();
-    this.sun.color.setRGB(...(moon ? [0.55, 0.65, 1] as [number, number, number] : L.sun));
-    this.sun.intensity = (moon ? 0.12 : L.sunI) * e.sunPower;
+    // The strength is the brightest of the three colours, so the colour stays between 0 and 1.
+    const top = Math.max(1e-4, ...L.sun);
+    this.sun.color.setRGB(...(moon ? [0.55, 0.65, 1] as [number, number, number] : L.sun.map((v) => v / top) as [number, number, number]));
+    this.sun.intensity = (moon ? 0.12 : top * (1 - L.night)) * e.sunPower;
     const sc = this.sun.shadow.camera;
     sc.left = -R * 1.25; sc.right = R * 1.25; sc.top = R * 1.25; sc.bottom = -R * 1.25; sc.near = R * 0.5; sc.far = R * 6;
     sc.updateProjectionMatrix();
@@ -324,12 +337,9 @@ export class VizEngine {
     this.farSun.position.copy(dir).multiplyScalar(1e6);
     this.farSun.color.copy(this.sun.color);
     this.farSun.intensity = this.sun.intensity * 0.9;
-    this.farHemi.intensity = 0.35 + 0.9 * (1 - L.night);
-    this.farHemi.color.setRGB(...L.sky).multiplyScalar(1);
-    this.sky.sunDir.value.copy(this.sunDir);
-    this.sky.night.value = L.night;
-    this.sky.clouds.value = e.clouds;
-    this.sky.skyIntensity.value = e.skyPower;
+    this.farHemi.intensity = 1;
+    this.farHemi.color.setRGB(...L.sky);
+    this.farHemi.groundColor.copy(this.farHemi.color).multiply(this.landscape?.groundColor ?? GROUND);
     this.renderer.toneMappingExposure = Math.pow(2, e.exposure) * L.exposure;
     // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
     if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
@@ -355,20 +365,16 @@ export class VizEngine {
     this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity }, this.sky);
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
-    this.sky.groundColor.value.copy(this.landscape.groundColor);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;
     this.far.fog = new THREE.Fog(0xb9c6d2, fogFar * 0.05, fogFar);
     this.landscape.setLight(this.night);
     this.envDirty = true;
-    this.touchShadows();
+    this.placeSun();
   }
 
-  /** Haze colour: the sky's colour near the horizon, from the sun's height. */
+  /** Haze colour: the sky's colour near the horizon. */
   private hazeColor(): THREE.Color {
-    const alt = Math.asin(this.sunDir.z) * (180 / Math.PI);
-    const day = new THREE.Color(0.62, 0.71, 0.82), gold = new THREE.Color(0.95, 0.66, 0.45), night = new THREE.Color(0.02, 0.026, 0.045);
-    const c = alt > 12 ? day : alt > 0 ? gold.clone().lerp(day, alt / 12) : gold.clone().lerp(night, Math.min(1, -alt / 8));
-    return c.multiplyScalar(this.env.skyPower);
+    return new THREE.Color().setRGB(...this.air.light.haze);
   }
 
   /** The image-based light: the far layer (sky and landscape) captured in a cube map around the project. */
@@ -500,15 +506,15 @@ export class VizEngine {
     const pick = this.windows.slice().sort((a, b) => a.c.distanceTo(cam) - b.c.distanceTo(cam)).slice(0, n);
     while (this.windowLights.length > pick.length) { const l = this.windowLights.pop()!; this.scene.remove(l); l.dispose(); }
     while (this.windowLights.length < pick.length) { const l = new THREE.RectAreaLight(0xffffff, 1, 1, 1); this.windowLights.push(l); this.scene.add(l); }
-    const L = daylight(Math.asin(Math.max(-1, Math.min(1, this.sunDir.z))) * (180 / Math.PI));
+    const L = this.air.light.sky, top = Math.max(1e-4, ...L);
     pick.forEach((wl, i) => {
       const l = this.windowLights[i];
       l.width = wl.w; l.height = wl.h;
       l.position.copy(wl.c);
       l.up.set(0, 0, 1);
       l.lookAt(wl.c.clone().add(wl.n));
-      l.color.setRGB(...L.sky);
-      l.intensity = 2.2 * L.skyI * this.env.skyPower * (1 - this.night * 0.95);
+      l.color.setRGB(L[0] / top, L[1] / top, L[2] / top);
+      l.intensity = 2.2 * top * (1 - this.night * 0.95);
     });
   }
 

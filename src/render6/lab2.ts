@@ -83,11 +83,30 @@ function camera(s: Shot, box: THREE.Box3, aspect: number) {
 async function finish(e: VizEngine, s: Shot, W: number, H: number) {
   e.render(); e.render();
   await drawnFully(() => e.render());
+  await e.skyReady();
   const canvas = s.samples ? await e.progressiveStill(W, H, s.samples, () => {}) : e.canvas;
   if (!s.samples) e.render();
   const c2 = document.createElement('canvas');
   c2.width = W; c2.height = H;
   c2.getContext('2d')!.drawImage(canvas, 0, 0, W, H);
+  return c2.toDataURL('image/jpeg', 0.92);
+}
+
+/** The far layer alone, towards the sun and away from it, for some hours: one picture. */
+async function sky(o: { hours: number[]; land?: string; day?: number; clouds?: number; kind?: string; w?: number; h?: number; fov?: number; turn?: number[]; up?: number; z?: number; q?: QualityMode; exposure?: number }) {
+  const W = o.w ?? 480, H = o.h ?? 270, e = engine(W, H, o.q ?? 'balanced'), turn = o.turn ?? [0, 180];
+  clear(e);
+  e.setBounds(new THREE.Vector3(0, 0, 0), 12000, 0, new THREE.Box3(new THREE.Vector3(-6000, -6000, 0), new THREE.Vector3(6000, 6000, 3000)));
+  const c2 = document.createElement('canvas'); c2.width = W * turn.length; c2.height = H * o.hours.length;
+  const g = c2.getContext('2d')!; g.font = '14px sans-serif'; g.fillStyle = '#f33';
+  for (const [j, hour] of o.hours.entries()) for (const [i, a] of turn.entries()) {
+    e.setEnv({ ...envOf(vizFrom({ landscape: o.land ?? 'open', hour, day: o.day ?? 230, clouds: o.clouds ?? 0.25, exposure: o.exposure ?? 0 }, 'open'), 0, false), ...(o.kind ? { cloudKind: o.kind as never } : {}) });
+    const az = Math.atan2(e.sunDir.y, e.sunDir.x) + (a * Math.PI) / 180, up = ((o.up ?? 12) * Math.PI) / 180, cam = new THREE.PerspectiveCamera(o.fov ?? 60, W / H, 30, 4e6);
+    cam.up.set(0, 0, 1); cam.position.set(0, 0, o.z ?? 1700); cam.lookAt(Math.cos(az) * Math.cos(up) * 1000, Math.sin(az) * Math.cos(up) * 1000, (o.z ?? 1700) + Math.sin(up) * 1000); cam.updateMatrixWorld();
+    e.setCamera(cam);
+    e.render(); await e.skyReady(); e.render();
+    g.drawImage(e.canvas, i * W, j * H, W, H); g.fillText(`${hour}  sun ${(Math.asin(e.sunDir.z) * 57.3).toFixed(1)}°`, i * W + 8, j * H + 18);
+  }
   return c2.toDataURL('image/jpeg', 0.92);
 }
 
@@ -265,7 +284,7 @@ function apart(a: string, ref: string) {
 
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
-(window as unknown as { lab: unknown }).lab = {
+(window as unknown as { lab: unknown }).lab = { sky,
   THREE, building, site, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
