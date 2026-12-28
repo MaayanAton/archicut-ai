@@ -244,7 +244,7 @@ void main() {
 
 // ------------------------------------------------------------------ where they stand
 
-export interface Tree { u: number; v: number; h: number; size: number; kind: number; turn: number; bright: number; warm: number; du: number; dv: number; r: number; /** It stands on the flat ground around the project. */ flat: boolean }
+export interface Tree { u: number; v: number; h: number; size: number; kind: number; turn: number; bright: number; warm: number; du: number; dv: number; r: number; /** It stands on the flat ground around the project. */ flat: boolean; /** The ground under it is painted as the dark floor of a wood. */ inside: boolean }
 
 const choose = <T>(l: [T, number][], x: number): T => { let s = l.reduce((a, b) => a + b[1], 0) * x; for (const [k, w] of l) { s -= w; if (s <= 0) return k; } return l[l.length - 1][0]; };
 
@@ -252,12 +252,12 @@ const choose = <T>(l: [T, number][], x: number): T => { let s = l.reduce((a, b) 
 export function standing(land: Land, far: Pick<FarLand, 'heightAt'>, g: Growth, o: { r0: number; density: number; seed: number; kinds: PlantKind[]; free: (u: number, v: number) => boolean; edge: (a: number) => number }): Tree[] {
   const R = rng(o.seed * 31 + 3), out: Tree[] = [], taken = new Map<string, [number, number, number][]>(), C = 12;
   const clash = (u: number, v: number, gap: number) => { const i = Math.floor(u / C), j = Math.floor(v / C); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [x, y, d] of taken.get(`${i + a},${j + b}`) ?? []) if (Math.hypot(x - u, y - v) < (gap + d) / 2) return true; return false; };
-  const put = (kind: PlantKind | 'piece', u: number, v: number, tight: number, flat: boolean) => {
+  const put = (kind: PlantKind | 'piece', u: number, v: number, tight: number, flat: boolean, inside = false) => {
     const wide = kind === 'piece' ? C * 1000 : GROWN[kind]!.dia, k = 0.72 + 0.5 * R(), gap = Math.min(C, ((wide * k) / 1000) * tight), r = Math.hypot(u, v);
     if (r < 700 && clash(u, v, gap)) return false;
     const key = `${Math.floor(u / C)},${Math.floor(v / C)}`; if (r < 740) { const l = taken.get(key); if (l) l.push([u, v, gap]); else taken.set(key, [[u, v, gap]]); }
     const h = flat ? 0 : far.heightAt(u, v), e = 2.5;
-    out.push({ u, v, h: h - 0.05, size: k, kind: kind === 'piece' ? o.kinds.length : o.kinds.indexOf(kind), turn: R() * Math.PI * 2, bright: 0.82 + 0.36 * R(), warm: (R() - 0.4) * 0.22, du: flat ? 0 : (far.heightAt(u + e, v) - h) / e, dv: flat ? 0 : (far.heightAt(u, v + e) - h) / e, r, flat });
+    out.push({ u, v, h: h - 0.05, size: k, kind: kind === 'piece' ? o.kinds.length : o.kinds.indexOf(kind), turn: R() * Math.PI * 2, bright: 0.82 + 0.36 * R(), warm: (R() - 0.4) * 0.22, du: flat ? 0 : (far.heightAt(u + e, v) - h) / e, dv: flat ? 0 : (far.heightAt(u, v + e) - h) / e, r, flat, inside });
     return true;
   };
   const water = land.water;
@@ -267,7 +267,7 @@ export function standing(land: Land, far: Pick<FarLand, 'heightAt'>, g: Growth, 
     for (let i = 0; i < n; i++) { const a = R() * Math.PI * 2, r0 = o.edge(a) * 1.04, r = r0 * Math.pow(r1 / r0, R() ** 0.9); uv[i * 2] = Math.cos(a) * r; uv[i * 2 + 1] = Math.sin(a) * r; }
     const q = land.places(uv);
     let left = many;
-    for (let i = 0; i < n && left > 0; i++) { const w = q.subarray(i * 5, i * 5 + 5); if (w[1] > 1.1 || w[2] > 0.55 || (water !== null && w[0] < water + 0.7)) continue; const k = take(uv[i * 2], uv[i * 2 + 1], w); if (k && put(k, uv[i * 2], uv[i * 2 + 1], tight, false)) left--; }
+    for (let i = 0; i < n && left > 0; i++) { const w = q.subarray(i * 5, i * 5 + 5); if (w[1] > 1.1 || w[2] > 0.55 || (water !== null && w[0] < water + 0.7)) continue; const k = take(uv[i * 2], uv[i * 2 + 1], w); if (k && put(k, uv[i * 2], uv[i * 2 + 1], tight, false, w[3] > 0.6)) left--; }
   };
   const reach = g.reach ?? 1800;
   // In woods, single trees near the project and at their edges, pieces of wood with several trees farther away.
@@ -343,7 +343,7 @@ export class Trees {
     const rest = list.slice(real), out = rest.filter((t) => !t.flat), home = rest.filter((t) => t.flat);
     if (out.length) add(out, cards(), this.far, 'far-trees', 1);
     if (home.length) add(home, cards(), this.near, 'near-trees', 0);
-    const plants = list.slice(0, real).filter((t) => t.flat), hills = list.filter((t) => !t.flat && t.r < 1000);
+    const plants = list.slice(0, real).filter((t) => t.flat), hills = list.filter((t) => !t.flat && !t.inside && t.r < 1000);
     if (hills.length) add(hills, shade(false), this.far, 'far-shade', 2);
     if (plants.length) add(plants, shade(true), this.near, 'near-shade', -5);
     if (home.length) add(home, shade(false), this.near, 'near-shade', -5);

@@ -52,11 +52,12 @@ function picture(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, w: nu
 /** landFine(): the fine structure of the ground at p (m) in two sizes: its shade, its slopes, and a second shade. w: shares of meadow, rock, tree tops and sand. */
 const FINE_GLSL = /* glsl */ `
 uniform sampler2DArray landGrain;
-#define LAY(W, I, A, B, S, K) if (W > 0.01) { a = textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0); }
+// Two copies of the small picture, turned and shifted, take turns from place to place: its repeats are not seen from above.
+#define LAY(W, I, A, B, S, K) if (W > 0.01) { b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; s = smoothstep(0.85, 1.15, b.a); a = vec4(0.0); if (s < 0.99) a += (1.0 - s) * textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; if (s > 0.01) { c = textureGrad(landGrain, vec3(q / (A * 1.31) + 0.37, I), qx / (A * 1.31), qy / (A * 1.31)) * 2.0; a += s * vec4(c.r, 1.0 + 0.8 * (c.g - 1.0) + 0.6 * (c.b - 1.0), 1.0 + 0.8 * (c.b - 1.0) - 0.6 * (c.g - 1.0), c.a); } f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0); }
 vec4 landFine(vec2 p, vec4 w) {
   vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), px = dFdx(p), py = dFdy(p), qx = dFdx(q), qy = dFdy(q);
-  vec4 f = vec4(0.0), a, b;
-  LAY(w.x, 0.0, 11.0, 83.0, 0.3, 0.8)
+  vec4 f = vec4(0.0), a, b, c; float s;
+  LAY(w.x, 0.0, 11.0, 83.0, 0.22, 0.8)
   LAY(w.y, 1.0, 47.0, 390.0, 0.95, 1.0)
   LAY(w.z, 2.0, 122.0, 870.0, 0.85, 0.8)
   LAY(w.w, 3.0, 13.0, 170.0, 0.3, 0.3)
@@ -226,7 +227,7 @@ function shades(layer: number, cells: number): Float32Array {
 }
 
 /** The flat ground around the project, up to where the far land begins (radius: distance of that edge by direction, m). */
-export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, radius: (a: number) => number): NearLand {
+export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, radius: (a: number) => number): NearLand {
   const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
   const colour = land.near(at), uv = new Float32Array(n * 2), size = TURF[kind].size;
@@ -250,20 +251,22 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   g.userData.traceColor = new THREE.BufferAttribute(trace, 3);
   const mean = SHEETS[kind].mean, s = surfaceOf({ spec: { pattern: 'plain', color: '#808080', color2: '#808080' } } as unknown as Resolved, turf(kind))!;
   const m = new SurfaceMaterial(s, { vertexColors: true, color: new THREE.Color(1 / mean[0], 1 / mean[1], 1 / mean[2]), metalness: 0 });
-  m.specularIntensity = 0;
+  m.specularIntensity = 0; m.fog = false;
   // Far behind what stands on it: lines between the two do not flicker when they are seen from far away.
   m.polygonOffset = true; m.polygonOffsetFactor = 0; m.polygonOffsetUnits = 4;
   const turn = { value: new THREE.Vector2(cu, su) }, share = sand ? 'vec4(0.0, 0.0, 0.0, 1.0)' : 'vec4(1.0, 0.0, 0.0, 0.0)';
   m.more = {
     key: `land-${kind}`, patch: (sh) => {
-      Object.assign(sh.uniforms, { landSky: sky.landSky, landGrain: { value: grains() }, landTurn: turn });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vLandAt;\nuniform vec2 landTurn;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;');
-      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `uniform vec3 landSky;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)
+      Object.assign(sh.uniforms, sky, { landGrain: { value: grains() }, landTurn: turn, landFog: { value: 1.6 / fog } });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\nuniform vec2 landTurn;\n${SKY_UNIFORMS_GLSL}\n${SKY_AIR_GLSL}`)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;\n{ vec3 d = ( modelMatrix * vec4( position, 1.0 ) ).xyz - cameraPosition; float far = length( d ); vLandAir = vec4( skyHaze( d / far ), far ); }');
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${SKY_UNIFORMS_GLSL}\n${LAND_LIGHT_GLSL}\nuniform float landFog;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n\tdiffuseColor.rgb *= landHue( landF, ${share} );`)
         .replace('#include <clearcoat_normal_fragment_begin>', '\tnormal = normalize( normal - ( viewMatrix * vec4( landTurn * landF.y + vec2( - landTurn.y, landTurn.x ) * landF.z, 0.0, 0.0 ) ).xyz * 0.7 );\n#include <clearcoat_normal_fragment_begin>')
         // Open ground is lit by the whole sky, exactly as the far land is.
-        .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n\tiblIrradiance = landSky; irradiance = vec3( 0.0 ); radiance = vec3( 0.0 );');
+        .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n\tiblIrradiance = landSky; irradiance = vec3( 0.0 ); radiance = vec3( 0.0 );')
+        // The same air as over the far land.
+        .replace('#include <fog_fragment>', '\tgl_FragColor.rgb = landAir( gl_FragColor.rgb, vLandAir.rgb, vLandAir.a * landFog );');
     },
   };
   const mesh = new THREE.Mesh(g, withHoles(m));

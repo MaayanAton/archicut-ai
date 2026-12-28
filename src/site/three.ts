@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { finishMaterial, finishRepeat, inFinalMaterials } from '../materials/three';
-import type { FinishLike } from '../materials/finish';
+import { richFinish, type FinishLike } from '../materials/finish';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { type Vec2, v2 } from '../geometry/vec';
 import type { SiteData, SiteElement } from './types';
@@ -18,6 +18,7 @@ import type { TerrainModel } from './terrain';
 import { linear } from '../surface/compose';
 import { hedgeMeshes, paintOf, plantMeshes, SITE_PLANTS, type PlantDetail } from '../render6/plants/plants';
 import { lib, MATERIALS, prm } from './library';
+import { siteLook } from './look';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
 
@@ -163,14 +164,17 @@ const sameCut = (a: SurfaceLayer | undefined, b: SurfaceLayer | undefined) =>
 const samePoly = (p: Vec2[], q: Vec2[]) => p === q || (p.length === q.length && p.every((v, i) => v.x === q[i].x && v.y === q[i].y));
 
 /** Meshes of an element's ground surfaces. */
-function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainModel, step: number, layer: SurfaceLayer | undefined) {
+function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainModel, step: number, layer: SurfaceLayer | undefined, real: boolean) {
   for (const o of g.children.slice()) if (o.userData.surface) { g.remove(o); (o as THREE.Mesh).geometry.dispose(); }
   const grid = groundGrid(t, step);
   for (const sf of s.surfaces) {
     const geo0 = grid.surface(sf.poly, layer?.lift ?? 25, layer?.cut, 110);
     if (!geo0) continue;
-    const m = new THREE.Mesh(sf.tex ? boxUV(geo0, sf.tex) : geo0, sf.tex ? offsetMaterial(finishMaterial(sf.tex)) : groundMaterial(sf.color));
+    const tex = sf.tex ?? (real ? siteLook('ground', sf.kind, sf.material, sf.color) : null);
+    const m = new THREE.Mesh(tex ? boxUV(geo0, tex) : geo0, tex ? offsetMaterial(finishMaterial(tex)) : groundMaterial(sf.color));
     m.receiveShadow = true;
+    // Blades of grass grow here (render6/land/meadow.ts).
+    if (tex?.material === 'grass-natural') m.userData.lawn = tex.color;
     m.userData.id = id;
     m.userData.surface = true;
     g.add(m);
@@ -253,7 +257,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
     // 6.1: a surface is cut again when what lies over it has changed.
-    if (s.surfaces.length && !sameCut(cached.userData.layer, layer)) addSurfaces(cached, id, s, t, step, layer);
+    if (s.surfaces.length && !sameCut(cached.userData.layer, layer)) addSurfaces(cached, id, s, t, step, layer, !!veg);
     return cached;
   }
   const g = new THREE.Group();
@@ -283,10 +287,11 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     }
     const geo = primGeometry(pr);
     if (!geo) return;
-    if (pr.tex) {
-      const k = JSON.stringify(pr.tex);
-      if (!byTex.has(k)) byTex.set(k, { f: pr.tex, geos: [] });
-      byTex.get(k)!.geos.push(boxUV(geo, pr.tex));
+    const tex = pr.tex ?? (veg && pr.role === 'solid' ? siteLook('body', veg.kind, pr.material, pr.color) : null);
+    if (tex) {
+      const k = JSON.stringify(tex);
+      if (!byTex.has(k)) byTex.set(k, { f: tex, geos: [] });
+      byTex.get(k)!.geos.push(boxUV(geo, tex));
       return;
     }
     const role = pr.material === 'glass' ? 'glass' : veg && pr.role === 'water' ? 'water6' : pr.role;
@@ -314,7 +319,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     m.userData.id = id;
     g.add(m);
   }
-  if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer);
+  if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer, !!veg);
   if (veg?.fresh) return g;
   if (veg) groupCache6.set(s, { key: vkey, g });
   else groupCache.set(s, g);
@@ -335,8 +340,10 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
   return out;
 }
 
+/** 6.1: bare earth between the surfaces of a plan. */
+const SOIL = richFinish('soil', '#b49a74');
 /** Terrain as a solid site model: draped top inside the lots (or the site extent) and soil sides. */
-export function terrainGroup(_d: SiteData, model: SiteModel): { group: THREE.Group; zMin: number; step: number } {
+export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { group: THREE.Group; zMin: number; step: number } {
   const t = model.terrain;
   const lots = model.items.filter((it) => it.e.kind === 'lot').map((it) => elementOutline(it.e)).filter((p) => p.length >= 3);
   const dom = t.domain;
@@ -354,7 +361,7 @@ export function terrainGroup(_d: SiteData, model: SiteModel): { group: THREE.Gro
     const pos = top.getAttribute('position');
     for (let i = 0; i < pos.count; i++) zMin = Math.min(zMin, pos.getZ(i));
     // Colour the ground by a soft tone only; surfaces carry their own colours.
-    const mesh = new THREE.Mesh(top, new THREE.MeshStandardMaterial({ color: '#cbb994', roughness: 1 }));
+    const mesh = real ? new THREE.Mesh(boxUV(top, SOIL), finishMaterial(SOIL)) : new THREE.Mesh(top, new THREE.MeshStandardMaterial({ color: '#cbb994', roughness: 1 }));
     mesh.receiveShadow = true;
     mesh.userData.terrain = true;
     group.add(mesh);

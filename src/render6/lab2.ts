@@ -173,13 +173,12 @@ async function site(d: SiteData, s: Shot = {}) {
   setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
-  const tg = sThree.terrainGroup(d, m);
+  const tg = sThree.terrainGroup(d, m, s.q !== 'performance');
   tg.group.userData.lab = true;
   e.scene.add(tg.group);
   const layers = sThree.surfaceLayers(m);
   for (const it of m.items) {
-    const green = s.look !== 'v5' && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
-    const g = sThree.elementGroup(it.e.id, it.s, m.terrain, tg.step, green ? { kind: it.e.kind, wind: false, e: it.e, detail: s.q === 'pro' ? 2 : 1 } : undefined, layers.get(it.s));
+    const g = sThree.elementGroup(it.e.id, it.s, m.terrain, tg.step, s.q !== 'performance' ? { kind: it.e.kind, wind: false, e: it.e, detail: s.q === 'pro' ? 2 : 1 } : undefined, layers.get(it.s));
     g.userData.lab = true;
     e.scene.add(g);
   }

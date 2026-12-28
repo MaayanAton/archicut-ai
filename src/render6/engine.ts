@@ -84,6 +84,9 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  */
 export const LAMP_I = 5e6;
 /** Land without a landscape: dry grass. */
+// The air over the land, as in land/view.ts: blue light is scattered most.
+THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
+
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
@@ -372,7 +375,9 @@ export class VizEngine {
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;
-    this.far.fog = new THREE.Fog(0xb9c6d2, fogFar * 0.05, fogFar);
+    this.far.fog = new THREE.FogExp2(0xb9c6d2, 1.6 / fogFar);
+    // Over a whole neighbourhood there is air enough to be seen.
+    this.scene.fog = R > 90000 ? this.far.fog : null;
     this.landscape.setLight(this.night);
     this.envDirty = true;
     this.placeSun();
@@ -395,7 +400,7 @@ export class VizEngine {
     const { c, R, groundZ } = this.bounds;
     cubeCam.position.set(c.x, c.y, groundZ + 1600 + R * 0.02);
     this.dome.position.copy(cubeCam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
-    if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    if (this.far.fog) this.far.fog.color.copy(this.hazeColor());
     // White balance of the captured light: a clear sky lights rooms blue; a camera (and the eye) corrects most of it.
     this.sky.desat.value = 0.45;
     cubeCam.update(this.renderer, this.far);
@@ -425,7 +430,7 @@ export class VizEngine {
     const { c, R, groundZ } = this.bounds;
     cam.position.set(c.x, c.y, groundZ + 1600 + R * 0.02);
     this.dome.position.copy(cam.position); this.dome.scale.setScalar(4e7); this.dome.updateMatrixWorld();
-    if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+    if (this.far.fog) this.far.fog.color.copy(this.hazeColor());
     const disc = this.sky.sunDisc.value;
     this.sky.desat.value = o.desat;
     if (o.disc !== undefined) this.sky.sunDisc.value = o.disc;
@@ -587,7 +592,7 @@ export class VizEngine {
       this.farCam.updateProjectionMatrix();
       this.farCam.updateMatrixWorld();
       this.dome.follow(this.farCam, 4e7);
-      if (this.far.fog) (this.far.fog as THREE.Fog).color.copy(this.hazeColor());
+      if (this.far.fog) this.far.fog.color.copy(this.hazeColor());
     }
     this.scene.background = this.farOn ? null : (this.plainBackground ?? this.hazeColor());
     this.scene.environmentIntensity = (1 - this.interior * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;

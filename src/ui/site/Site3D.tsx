@@ -353,10 +353,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s || !qKey) return;
     let tg: ReturnType<typeof terrainGroup> | null = null;
-    if (lastTerrain.current !== model.terrain || !s.terrain) {
+    // 6.0 look: leafy plants (the same sizes as in the plan and the sections), swaying when the quality has wind.
+    const q6 = QUALITY[q.mode], leafy = q.mode !== 'performance';
+    if (lastTerrain.current !== model.terrain || !s.terrain || s.terrain.userData.real !== leafy) {
       if (s.terrain) { s.eng.scene.remove(s.terrain); s.terrain.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-      tg = terrainGroup(d, model);
+      tg = terrainGroup(d, model, leafy);
       s.terrain = tg.group;
+      s.terrain.userData.real = leafy;
       s.terrain.userData.step = tg.step;
       s.terrain.userData.zMin = tg.zMin;
       s.eng.scene.add(s.terrain);
@@ -364,9 +367,6 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     }
     const step = s.terrain.userData.step as number;
     const keep = new Set<THREE.Object3D>();
-    // 6.0 look: leafy plants (the same sizes as in the plan and the sections), swaying when the quality has wind.
-    const q6 = QUALITY[q.mode];
-    const leafy = q.mode !== 'performance';
     let windy = false;
     const layers = surfaceLayers(model);
     // Fewer leaves on each plant when there are very many of them.
@@ -374,7 +374,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     for (const it of model.items) {
       const green = leafy && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
       if (green && q6.wind) windy = true;
-      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind, e: it.e, detail } : undefined, layers.get(it.s));
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, leafy ? { kind: it.e.kind, wind: green && q6.wind, e: it.e, detail: green ? detail : 1 } : undefined, layers.get(it.s));
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }
