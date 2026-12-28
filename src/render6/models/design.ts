@@ -5,13 +5,15 @@
 
 import * as THREE from 'three';
 import type { Furniture } from '../../building/types';
-import { partColor } from '../../building/furniture';
+import { optOf, partColor } from '../../building/furniture';
+import { MATTRESS } from '../../building/beds61';
 import { itemLightColor, slotFinish } from '../../building/model';
 import { richFinish } from '../../materials/finish';
 import { fitDesign, type Design, type DesignSlot } from '../../library/designs';
 import { forgetLooks, forgetModels, viewLook, type Look, type Model } from '../../library/store';
 import { finishMaterial, finishRepeat, v6 } from '../../materials/three';
 import { SurfaceMaterial } from '../../surface/material';
+import { bedMeshes } from './bedding';
 import { mirrorMat } from './mats';
 import { thinGlass } from '../pbr';
 
@@ -20,6 +22,8 @@ export interface DesignOpts {
   look: Look;
   /** The shape with fewer triangles (lowest quality). */
   far: boolean;
+  /** For the final render: the finest cloth. */
+  fine?: boolean;
 }
 
 // ---------------------------------------------------------------- pictures
@@ -239,7 +243,16 @@ export function designGroup(f: Furniture, x: Design, m: Model, o: DesignOpts, la
     mesh.userData.shared = true;
     g.add(mesh);
   }
+  if (MATTRESS[x.id]) for (const q of dress(f, x, o) ?? []) g.add(q);
   return g;
+}
+
+/** A bed design is a frame with a mattress: it gets its linen. */
+function dress(f: Furniture, x: Design, o: DesignOpts): THREE.Mesh[] | null {
+  const fit = fitDesign(x, f.w, f.d, f.h, f.flip), opt = optOf(f), i = x.slots.findIndex((s) => s.family === 'bedding'), c = x.slots.findIndex((s) => s.family === 'fabric' || s.family === 'leather');
+  const colorOf = (k: number) => (k < 3 ? partColor((k + 1) as 1 | 2 | 3, f.color, f.color2, f.color3) : x.slots[k].color), color = colorOf(i);
+  const beds = MATTRESS[x.id].map((m) => { const a = fit.x(m.x0), b = fit.x(m.x1), top = fit.z(m.top); return { ...m, x0: Math.min(a, b), x1: Math.max(a, b), y0: fit.y(m.y0), y1: fit.y(m.y1), top, side: top - fit.z(m.top - m.side), foot: top - fit.z(m.top - m.foot) }; });
+  return bedMeshes(beds, { linen: String(opt.linen ?? 'made'), accent: String(opt.accent ?? 'auto'), sheet: slotFinish(f, (i + 1) as 1 | 2 | 3, color) ?? richFinish('cu-cotton', color), cover: c < 0 ? null : colorOf(c), seed: [...x.id].reduce((a, q) => a + q.charCodeAt(0), 0), fine: !!o.fine, simple: o.far }, f.id);
 }
 
 const freeMaps = (x: Maps) => { x.map?.dispose(); x.relief?.dispose(); x.relief1?.dispose(); };

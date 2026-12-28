@@ -96,7 +96,7 @@ const bathCorner: Model = (c) => {
   const { w, d, h, m, b } = c, cer = ceramicMat(m.color(1)), N = 40, k = w / d, floor = 96;
   const O: P2[] = [[-w / 2, d / 2], ...Array.from({ length: N + 1 }, (_, i): P2 => { const a = -Math.PI / 2 + (i * Math.PI) / 2 / N; return [-w / 2 + Math.cos(a) * d * k, d / 2 + Math.sin(a) * d]; })];
   // The bowl is an oval across the corner.
-  const turn = (q: P3[]): P3[] => q.map(([x, y, z]) => { const s = Math.SQRT1_2; return [-w / 2 + (0.415 * d + (x - y) * s) * k, d / 2 - 0.415 * d + (x + y) * s, z]; }), a = d * 0.5, bb = d * 0.325, I = turn(ring(a, bb, 0, 2.5)).map(([x, y]) => [x, y] as P2);
+  const turn = (q: P3[]): P3[] => q.map(([x, y, z]) => { const s = Math.SQRT1_2; return [-w / 2 + (0.43 * d + (x - y) * s) * k, d / 2 - 0.43 * d + (x + y) * s, z]; }), a = d * 0.45, bb = d * 0.29, I = turn(ring(a, bb, 0, 2.5)).map(([x, y]) => [x, y] as P2);
   b.add(cer, slab(O.map(([x, y]): P2 => [-w / 2 + (x + w / 2) * 0.99, d / 2 + (y - d / 2) * 0.99]), 0, h - 28, [I], 0.5), slab(O, h - 32, h, [I], 9), loft(tubInside(a + 7, bb + 7, h - 2, floor, 2.5).map(turn)));
   const [dx, dy] = turn([[a - 190, 0, 0]])[0]; drain(b, dx, dy, floor - 1, 34);
 };
@@ -129,10 +129,10 @@ const showerRound: Model = (c) => {
   const { w, d, h, m, b } = c, N = 40, met = polishedMat(), A = w / 2, B = d / 2, P = (a: number, r = 1): P2 => [A + Math.cos(a) * w * r, B + Math.sin(a) * d * r], O: P2[] = [[A, B], ...Array.from({ length: N + 1 }, (_, i) => P(Math.PI + (i * Math.PI) / 2 / N))];
   b.add(ceramicMat(m.color(1)), slab(O, 0, 40, [], 6));
   const sheet = (a0: number, a1: number, r: number, z0: number, z1: number) => { const n = 20, g = new THREE.PlaneGeometry(1, 1, n, 1), q = g.getAttribute('position') as THREE.BufferAttribute; for (let i = 0; i < q.count; i++) { const [x, y] = P(a0 + (a1 - a0) * (q.getX(i) + 0.5), r); q.setXYZ(i, x, y, z0 + (z1 - z0) * (q.getY(i) + 0.5)); } g.computeVertexNormals(); return g; };
-  const q = Math.PI / 2, at = (t: number) => Math.PI + q * t, arc = (z: number, r: number, rad: number) => sweep(Array.from({ length: 29 }, (_, i) => { const [x, y] = P(at(i / 28), r); return V(x, y, z); }), rad, 8);
+  const q = Math.PI / 2, at = (t: number) => Math.PI + q * t, arc = (z: number, r: number, rad: number) => sweep(Array.from({ length: 29 }, (_, i) => { const [x, y] = P(at(0.014 + (0.972 * i) / 28), r); return V(x, y, z); }), rad, 8);
   b.add(thinGlass('clear'), sheet(at(0), at(0.24), 0.99, 46, h - 14), sheet(at(0.76), at(1), 0.99, 46, h - 14), sheet(at(0.2), at(0.5), 0.965, 48, h - 14), sheet(at(0.5), at(0.8), 0.965, 48, h - 14));
   b.add(met, arc(44, 0.98, 9), arc(h - 10, 0.98, 10));
-  for (const t of [0, 0.24, 0.76, 1]) { const [x, y] = P(at(t), 0.99); b.add(met, cyl(x, y, 8, 40, h - 8, 12)); }
+  for (const t of [0.013, 0.24, 0.76, 0.987]) { const [x, y] = P(at(t), 0.985); b.add(met, cyl(x, y, 8, 40, h - 8, 12)); }
   for (const t of [0.485, 0.515]) { const [x, y] = P(at(t), 0.985), [ix, iy] = P(at(t), 0.965); b.add(met, cyl(x, y, 9, 900, 1200, 14), rod(V(x, y, 940), V(ix, iy, 940), 6, 10), rod(V(x, y, 1160), V(ix, iy, 1160), 6, 10)); }
   showerSet(b, met, A - Math.min(300, w * 0.34), B, h, d * 0.42);
 };
@@ -171,6 +171,16 @@ const basinInset: Model = (c) => {
   b.add(cer, loft([up(rimO, 0), up(rimO, 6), up(k(0.99), 9), up(k(0.965), 10), up(o, 8)])); chinaBowl(b, cer, o, 8, 158); tapOn(b, m.slot(2), 'basin', 0, d / 2 - 30, 1);
 };
 
+/** A mirror in a thin frame. */
+const mirror: Model = (c) => {
+  const { w, d, h, m, b } = c, t = 14, f = m.slot(2), y = -d / 2;
+  b.add(mirrorMat(), block(-w / 2 + t - 2, y + 4, t - 2, w / 2 - t + 2, y + 8, h - t + 2)); b.add(matteMat('#6d7277', 0.8), block(-w / 2 + t - 2, y + 8, t - 2, w / 2 - t + 2, d / 2, h - t + 2));
+  b.add(f, rbox(-w / 2, y, 0, w / 2, d / 2, t, 2, 1), rbox(-w / 2, y, h - t, w / 2, d / 2, h, 2, 1), rbox(-w / 2, y, 0, -w / 2 + t, d / 2, h, 2, 1), rbox(w / 2 - t, y, 0, w / 2, d / 2, h, 2, 1));
+};
+const mirrorRound: Model = (c) => {
+  const { w, d, h, m, b } = c, r = Math.min(w, h) / 2, y = d / 2, at = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2).translate(0, y, h / 2);
+  b.add(m.slot(2), at(lathe(0, 0, [[r - 16, 8], [r, 8], [r, d - 2], [r - 2, d], [r - 11, d], [r - 13, d - 2], [r - 13, d - 8]], 72))); b.add(mirrorMat(), at(lathe(0, 0, [[r - 12, d - 7], [0.1, d - 7]], 72)));
+};
 /** A mirror with a band of light around it. */
 const mirrorLit: Model = (c) => {
   const { w, d, h, m, b } = c, s = 32;
@@ -216,6 +226,6 @@ const shelves: Model = (c) => {
 
 export const BATH61: Record<string, Model> = {
   toilet, 'toilet-wall': toiletWall, basin, bathtub, 'bath-free': bathFree, 'bath-corner': bathCorner, shower, 'shower-rect': shower, 'shower-corner': showerRound,
-  'basin-double': basinDouble, 'vanity-cabinet': vanityCabinet, 'basin-inset': basinInset, 'mirror-lit': mirrorLit, 'towel-rail': rail, 'bath-shelves': shelves,
+  'basin-double': basinDouble, 'vanity-cabinet': vanityCabinet, 'basin-inset': basinInset, mirror, 'mirror-round': mirrorRound, 'mirror-lit': mirrorLit, 'towel-rail': rail, 'bath-shelves': shelves,
 };
 export const CUTTABLE_BATH = ['vanity-cabinet', 'basin-double'];

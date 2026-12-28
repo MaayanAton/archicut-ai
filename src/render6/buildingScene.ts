@@ -10,6 +10,7 @@ import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
 import { v2 } from '../geometry/vec';
 import { designOf } from '../library/designs';
+import { linenReady } from '../library/cloth';
 import { loadModels, viewLook } from '../library/store';
 import { detailGroup } from './models';
 import type { LampDef, WindowLight } from './engine';
@@ -34,7 +35,7 @@ export interface SceneOpts {
 export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: number): Promise<THREE.Object3D[]> {
   const out: THREE.Object3D[] = [];
   // The models of the furniture with their finest pictures. What cannot come (no network) is drawn from its blocks.
-  await loadModels(modelsIn(d, solids), 'full');
+  await Promise.all([loadModels(modelsIn(d, solids), 'full'), hasBed(d) ? linenReady() : null]);
   let mark = performance.now();
   for (const s of solids) {
     out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true, cutZ })));
@@ -42,6 +43,8 @@ export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: num
   }
   return out;
 }
+
+const hasBed = (d: BuildingData) => d.furniture.some((f) => f.kind.startsWith('bed-'));
 
 /** The designs of the furniture among these solids. */
 export function modelsIn(d: BuildingData, solids: BSolid[]): Set<string> {
@@ -53,7 +56,7 @@ export function modelsIn(d: BuildingData, solids: BSolid[]): Set<string> {
 /** Before a picture is taken: brings the detailed models of the furniture, for a few seconds at most (what does not come is drawn from its blocks). */
 export async function modelsReady(d: BuildingData, ms = 10_000): Promise<void> {
   const ids = new Set(d.furniture.flatMap((f) => designOf(f)?.id ?? []));
-  if (ids.size) await Promise.race([loadModels(ids, viewLook()), new Promise((r) => { setTimeout(r, ms); })]);
+  if (ids.size) await Promise.race([Promise.all([loadModels(ids, viewLook()), hasBed(d) ? linenReady() : null]), new Promise((r) => { setTimeout(r, ms); })]);
 }
 
 /** How the pictures of sheets and previews draw items that have a design (null: the item is drawn as it always was). */

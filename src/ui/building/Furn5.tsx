@@ -85,8 +85,8 @@ const clearOf = (f: Furniture, slot: number) => { const m = f.mats?.[slot - 1] ?
 
 export function FurnOptions({ f, project, setData }: { f: Furniture; project: BProject; setData: SetB }) {
   const it = furn(f.kind);
-  // 6.1: a design has its own shape, so these options do not reach it.
-  const opts = designOf(f) ? [] : it.opts ?? [];
+  // 6.1: a design has its own shape, so only some options reach it (the linen of a bed).
+  const opts = designOf(f) ? (it.opts ?? []).filter((o) => o.design) : it.opts ?? [];
   if (!opts.length) return null;
   const vals = optOf(f);
   const chk = () => useStore.getState().checkpoint(project.id);
@@ -95,27 +95,31 @@ export function FurnOptions({ f, project, setData }: { f: Furniture; project: BP
     const ch = o.choices?.find((c) => c.v === v)?.size;
     return { ...ff, ...size, ...(ch ? { w: ch[0], d: ch[1], h: ch[2] } : {}), opt: { ...(ff.opt ?? {}), [o.key]: v } };
   }, record);
+  const field = (o: FurnOpt) => {
+    if (o.kind === 'choice') {
+      return (
+        <label key={o.key} className="field"><span>{o.label}</span>
+          <select className="input" value={String(vals[o.key])} onChange={(e) => set(o, e.target.value, true)} aria-label={o.label}>
+            {o.choices?.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}
+          </select>
+        </label>
+      );
+    }
+    const v = o.key === 'clear' && typeof f.opt?.clear !== 'number' ? clearOf(f, it.sheerSlot ?? 1) : (vals[o.key] as number);
+    return (
+      <label key={o.key} className="field opt-range"><span>{o.label}: <b>{Number.isInteger(v) ? v : v.toFixed(1)} {o.unit ?? ''}</b></span>
+        <input type="range" min={o.min} max={o.max} step={o.step ?? 1} value={v} data-opt={o.key} aria-label={o.label}
+          onPointerDown={chk} onKeyDown={chk} onChange={(e) => set(o, Number(e.target.value), false)} />
+      </label>
+    );
+  };
+  // 6.1: the few options that matter most are always there; the rest wait behind one line.
+  const shown = opts.filter((o) => !o.when || o.when(vals)), more = shown.filter((o) => o.more);
   return (
     <div className="fam-box" data-testid="furn-options">
       <h3 style={{ marginTop: 6 }}>{it.family === 'curtain' ? 'הבד והקפלים' : 'אפשרויות'}</h3>
-      {opts.filter((o) => !o.when || o.when(vals)).map((o) => {
-        if (o.kind === 'choice') {
-          return (
-            <label key={o.key} className="field"><span>{o.label}</span>
-              <select className="input" value={String(vals[o.key])} onChange={(e) => set(o, e.target.value, true)} aria-label={o.label}>
-                {o.choices?.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}
-              </select>
-            </label>
-          );
-        }
-        const v = o.key === 'clear' && typeof f.opt?.clear !== 'number' ? clearOf(f, it.sheerSlot ?? 1) : (vals[o.key] as number);
-        return (
-          <label key={o.key} className="field opt-range"><span>{o.label}: <b>{Number.isInteger(v) ? v : v.toFixed(1)} {o.unit ?? ''}</b></span>
-            <input type="range" min={o.min} max={o.max} step={o.step ?? 1} value={v} data-opt={o.key} aria-label={o.label}
-              onPointerDown={chk} onKeyDown={chk} onChange={(e) => set(o, Number(e.target.value), false)} />
-          </label>
-        );
-      })}
+      {shown.filter((o) => !o.more).map(field)}
+      {more.length > 0 && <details className="adv-box" data-testid="furn-more"><summary>עוד אפשרויות</summary>{more.map(field)}</details>}
       {it.family === 'curtain' && <span className="small muted">הקפלים מעמיקים כשהווילון נפתח (אותו בד ברוחב קטן יותר). השקיפות נראית בתלת־ממד; רוחב ואורך הווילון נקבעים בשדות המידות למעלה.</span>}
     </div>
   );

@@ -6,6 +6,7 @@
 import type { FurnItem, Part, PartColor } from './furniture';
 import { gateParts, type ArchShape } from '../library/arch';
 import { BASE_OPTS, choice, ISLAND_OPTS, kitchenLook, kitchenParts, L_OPTS, STRAIGHT_OPTS, TALL_OPTS, tallParts, U_OPTS, type TallKind } from './kitchen61';
+import { BED_OPTS, BED_START } from './beds61';
 import { IN_A_POT, potOption } from './plants61';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt, tapParts, TAP_SIZE, TAP_STYLES, type TapStyle } from './fixtures';
 import { curtainOpts, curtainParts, CURTAIN_DEFAULTS, type CurtainStyle } from './curtains';
@@ -181,16 +182,16 @@ export const FURNITURE4: FurnItem[] = [
   }, { rooms: ['living', 'dining'], slots: ['מסגרת', 'גב'], mats: ['steel-black', 'wood'] }),
 
   // ---------------------------------------------------------------- bedrooms
-  I('bed-queen', 'מיטת קווין', 'bedroom', 'מיטות', 'מיטה קווין זוגית', [1520, 2030, 1100], 0, ['#d8cfc2', '#8a7a68', '#3a3f45'], 'fabric', (w, d, h) => bedParts(w, d, h, 2, 100, 1200), { rooms: ['bedroom'], slots: ['מצעים', 'מסגרת וראש', 'רגליים'], mats: ['linen', 'velvet', 'wood'], lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]] }),
-  I('bed-king', 'מיטת קינג', 'bedroom', 'מיטות', 'מיטה קינג זוגית גדולה', [1930, 2030, 1100], 0, ['#e6e0d6', '#6b4a33', '#3a3f45'], 'fabric', (w, d, h) => [...bedParts(w - 200, d, h, 2, 100, 1100), box(-w / 2, -d / 2, w / 2, d / 2 - 100, 0, 60, 2)], { rooms: ['bedroom'], slots: ['מצעים', 'בסיס וראש', 'רגליים'], mats: ['linen', 'walnut', 'wood'], lines: (w, d) => [[-w / 2 + 100, d / 2 - 900, w / 2 - 100, d / 2 - 1150]] }),
+  I('bed-queen', 'מיטת קווין', 'bedroom', 'מיטות', 'מיטה קווין זוגית', [1520, 2030, 1100], 0, ['#d8cfc2', '#8a7a68', '#3a3f45'], 'fabric', (w, d, h) => bedParts(w, d, h, 2, 100, 1200), { rooms: ['bedroom'], slots: ['מצעים', 'מסגרת וראש', 'רגליים'], mats: ['linen', 'velvet', 'wood'], lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]], opts: BED_OPTS, start: BED_START }),
+  I('bed-king', 'מיטת קינג', 'bedroom', 'מיטות', 'מיטה קינג זוגית גדולה', [1930, 2030, 1100], 0, ['#e6e0d6', '#6b4a33', '#3a3f45'], 'fabric', (w, d, h) => [...bedParts(w - 200, d, h, 2, 100, 1100), box(-w / 2, -d / 2, w / 2, d / 2 - 100, 0, 60, 2)], { rooms: ['bedroom'], slots: ['מצעים', 'בסיס וראש', 'רגליים'], mats: ['linen', 'walnut', 'wood'], lines: (w, d) => [[-w / 2 + 100, d / 2 - 900, w / 2 - 100, d / 2 - 1150]], opts: BED_OPTS, start: BED_START }),
   I('bed-bunk', 'מיטת קומתיים', 'bedroom', 'מיטות', 'מיטת קומתיים ילדים', [1000, 2000, 1650], 0, ['#f2efe9', '#ffffff', '#5b8fb9'], 'wood', (w, d, h) => [
     ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => bc((sx * (w - 60)) / 2, (sy * (d - 60)) / 2, 60, 60, 0, h, 1)),
     box(-w / 2, -d / 2, w / 2, d / 2, 200, 300, 1), box(-w / 2 + 30, -d / 2 + 30, w / 2 - 30, d / 2 - 30, 300, 450, 2),
     box(-w / 2, -d / 2, w / 2, d / 2, 1150, 1250, 1), box(-w / 2 + 30, -d / 2 + 30, w / 2 - 30, d / 2 - 30, 1250, 1400, 2),
     box(-w / 2, -d / 2, -w / 2 + 30, d / 2 - 700, 1400, h, 3), box(w / 2 - 30, -d / 2, w / 2, d / 2, 1400, h, 3),
     ...[400, 650, 900].map((z) => box(-w / 2, d / 2 - 650, -w / 2 + 50, d / 2 - 60, z, z + 30, 1)),
-  ], { rooms: ['kids'], slots: ['מסגרת', 'מזרנים', 'מעקה'], mats: ['oak-white', null, 'lacquer'] }),
-  I('bed-kids', 'מיטת ילדים', 'bedroom', 'מיטות', 'מיטת ילדים נוער', [900, 1900, 750], 0, ['#ffffff', '#f2a33a', '#7fb6d9'], 'wood', (w, d, h) => [...bedParts(w, d, h, 1, 60, 750), box(-w / 2, -d / 2, -w / 2 + 25, d / 2 - 700, 520, 700, 3)], { rooms: ['kids'], slots: ['מצעים', 'מסגרת', 'מעקה'], mats: ['linen', 'lacquer', 'lacquer'] }),
+  ], { rooms: ['kids'], slots: ['מסגרת', 'מזרנים', 'מעקה'], mats: ['oak-white', null, 'lacquer'], opts: BED_OPTS }),
+  I('bed-kids', 'מיטת ילדים', 'bedroom', 'מיטות', 'מיטת ילדים נוער', [900, 1900, 750], 0, ['#ffffff', '#f2a33a', '#7fb6d9'], 'wood', (w, d, h) => [...bedParts(w, d, h, 1, 60, 750), box(-w / 2, -d / 2, -w / 2 + 25, d / 2 - 700, 520, 700, 3)], { rooms: ['kids'], slots: ['מצעים', 'מסגרת', 'מעקה'], mats: ['linen', 'lacquer', 'lacquer'], opts: BED_OPTS, start: BED_START }),
   I('crib', 'עריסה / מיטת תינוק', 'bedroom', 'מיטות', 'עריסה מיטת תינוק לול', [700, 1300, 950], 0, ['#f5f5f2', '#ffffff'], 'wood', (w, d, h) => {
     const out: Part[] = [box(-w / 2, -d / 2, w / 2, d / 2, 250, 300, 1), box(-w / 2 + 25, -d / 2 + 25, w / 2 - 25, d / 2 - 25, 300, 420, 2), ...legs(w, d, 250, 0, 40, 1), box(-w / 2, -d / 2, w / 2, -d / 2 + 30, h - 40, h, 1), box(-w / 2, d / 2 - 30, w / 2, d / 2, h - 40, h, 1)];
     for (let i = 0; i <= 12; i++) { const y = -d / 2 + (d * i) / 12; out.push(bc(-w / 2 + 12, y, 20, 20, 300, h, 1), bc(w / 2 - 12, y, 20, 20, 300, h, 1)); }

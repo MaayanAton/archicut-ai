@@ -26,15 +26,15 @@ const sofaU: Model = (c) => {
   // Low backs behind, loose cushions leaning on them.
   const H = h * 0.84;
   b.add(base, cushion(-w / 2, d / 2 - B, top - 135, w / 2, d / 2, H, 0.06, 55), cushion(-w / 2, -d / 2, top - 135, -w / 2 + B, d / 2 - B + 20, H, 0.06, 55), cushion(w / 2 - B, -d / 2, top - 135, w / 2, d / 2 - B + 20, H, 0.06, 55));
-  const run = w - 2 * D, n = Math.max(1, Math.round(run / 850)), side = d - D - 24, k = Math.max(1, Math.round(side / 850)), t = 230, hc = Math.min(430, h - top + 20);
-  const back = (cx: number, cy: number, len: number, ang: number) => { const g = cushion(-len / 2 + 4, -t / 2, -hc / 2, len / 2 - 4, t / 2, hc / 2, 0.26, 78); g.rotateX(-0.2); g.rotateZ(ang); g.translate(cx, cy, top + hc / 2 - 12); b.add(fab, g); };
+  const run = w - 2 * D, n = Math.max(1, Math.round(run / 850)), side = d - D - 24, k = Math.max(1, Math.round(side / 850)), t = 230, hc = Math.min(430, h - top - 58);
+  const back = (cx: number, cy: number, len: number, ang: number) => { const g = cushion(-len / 2 + 4, -t / 2, -hc / 2, len / 2 - 4, t / 2, hc / 2, 0.26, 78); g.rotateX(-0.2); g.rotateZ(ang); g.translate(cx, cy, top + hc / 2 - 16); b.add(fab, g); };
   for (let i = 0; i < n; i++) { const L = run / n, x = -run / 2 + L * i; b.add(fab, cushion(x + 3, d / 2 - D + 16, top - 130, x + L - 3, d / 2 - B + 12, top, 0.2, 52)); back(x + L / 2, d / 2 - B - 88, L, 0); }
   for (const s of [-1, 1]) {
     const x0 = s < 0 ? -w / 2 + B - 12 : w / 2 - D + 16, x1 = s < 0 ? -w / 2 + D - 16 : w / 2 - B + 12;
     b.add(fab, cushion(x0, d / 2 - D + 16, top - 130, x1, d / 2 - B + 12, top, 0.2, 52));
     for (let i = 0; i < k; i++) { const L = side / k, y = -d / 2 + 20 + L * i; b.add(fab, cushion(x0, y + 3, top - 130, x1, y + L - 3, top, 0.2, 52)); back(s * (w / 2 - B - 88), y + L / 2, L, s * Math.PI / 2 * -1); }
     back(s * (w / 2 - B - 330), d / 2 - B - 88, 560, 0);
-    const p = cushion(-215, -58, -215, 215, 58, 215, 0.46, 92); p.rotateX(-0.42); p.rotateZ(s * -1.1); p.translate(s * (w / 2 - B - 270), d / 2 - B - 330, top + 196); b.add(fabricMat(tone(m.color(1), s < 0 ? 0.16 : -0.14)), p);
+    const q = Math.min(215, (h - top) * 0.51), p = cushion(-q, -58, -q, q, 58, q, 0.46, q * 0.43); p.rotateX(-0.42); p.rotateZ(s * -1.1); p.translate(s * (w / 2 - B - 270), d / 2 - B - 330, top + q * 0.91); b.add(fabricMat(tone(m.color(1), s < 0 ? 0.16 : -0.14)), p);
   }
 };
 
@@ -133,7 +133,7 @@ const wardrobeCorner: Model = (c) => {
 const CLOTHES = ['#26303c', '#e9e5dc', '#8c2f39', '#c9b28e', '#4e6b5d', '#1d1f22', '#7b8ea6', '#d8d2c6', '#5b3f33', '#b7a6b8'];
 /** A garment on a hanger; the rail runs along x at (y, z), the garment hangs across it. */
 function garment(b: Adds, x: number, y: number, z: number, len: number, wide: number, color: string, r: () => number) {
-  const H = 26, T = 11 + r() * 8, rows = 9, n = 28, rings: P3[][] = [], ph = r() * 6.28, tilt = (r() - 0.5) * 0.12;
+  const H = 26, T = 11 + r() * 8, rows = 7, n = 20, rings: P3[][] = [], ph = r() * 6.28, tilt = (r() - 0.5) * 0.12;
   for (let k = 0; k <= rows; k++) {
     const t = k / rows, zz = z - 62 - len * (1 - t), sh = t > 0.9 ? 1 - (t - 0.9) * 6.4 : 1, half = (wide / 2) * (0.9 + 0.13 * (1 - t)) * sh, th = T * (1 + 0.7 * (1 - t));
     rings.push(Array.from({ length: n }, (_, i): P3 => { const a = (i / n) * Math.PI * 2, cy = Math.cos(a), sx = Math.sin(a), yy = half * Math.sign(cy) * Math.pow(Math.abs(cy), 0.7), wav = (1 - t) * 6 * Math.sin((yy / wide) * 21 + ph); return [x + sx * th * Math.pow(1 - Math.pow(Math.abs(yy) / half, 4) * 0.6, 1) + wav + yy * tilt, y + yy, zz]; }));
@@ -143,7 +143,7 @@ function garment(b: Adds, x: number, y: number, z: number, len: number, wide: nu
   b.add(polishedMat(), sweep([V(x, y, z - 56), V(x, y, z - 26), V(x, y + 9, z - 10), V(x, y + 6, z + H * 0.4), V(x, y - 8, z + H * 0.45), V(x, y - 12, z + 2)], 1.9, 6));
 }
 /** Folded clothes in a pile. */
-function pile(b: Adds, x: number, y: number, z: number, wd: number, dp: number, n: number, r: () => number) { let q = z; for (let i = 0; i < n; i++) { const t = 24 + r() * 14; b.add(fabricMat(CLOTHES[Math.floor(r() * CLOTHES.length)], 0.93), cushion(x - wd / 2 + r() * 8, y - dp / 2 + r() * 8, q, x + wd / 2 - r() * 8, y + dp / 2, q + t, 0.16, 11)); q += t + 0.5; } }
+function pile(b: Adds, x: number, y: number, z: number, wd: number, dp: number, n: number, r: () => number) { let q = z; for (let i = 0; i < n; i++) { const t = 24 + r() * 14; b.add(fabricMat(CLOTHES[Math.floor(r() * CLOTHES.length)], 0.93), rbox(x - wd / 2 + r() * 8, y - dp / 2 + r() * 8, q, x + wd / 2 - r() * 8, y + dp / 2, q + t, 11, 2)); q += t + 0.5; } }
 const shoe = (b: Adds, x: number, y: number, z: number, m: Mat) => { const P = (k: number): P3[] => Array.from({ length: 24 }, (_, i) => { const a = (i / 24) * Math.PI * 2, s = Math.sin(a), c0 = Math.cos(a), t = (1 - s) / 2, half = (28 + 11 * Math.sin(Math.PI * Math.min(1, t * 1.15))) * (1 - k * 0.24); return [x + c0 * half, y + s * 132 * (1 - k * 0.05) + k * 6, z + k * (34 + 34 * (1 - t))]; }); b.add(m, loft([P(0), P(0.35), P(0.8), P(1), P(1).map(([a, e, f]): P3 => [x + (a - x) * 0.5, y + 44 + (e - y) * 0.42, f - 8])])); };
 
 const walkin: Model = (c) => {
@@ -157,7 +157,7 @@ const walkin: Model = (c) => {
     for (let i = 0; i < n; i++) {
       const p = usable0 + W * i + BT, q = usable0 + W * (i + 1) - BT, k = (i + Math.floor(r() * 2)) % 2;
       // Shoes and boxes below, clothes on a rail above, piles and bags on top.
-      if (k) { for (let x = p + 62; x < q - 60; x += 205) { const sm = matteMat(['#2a2623', '#8b5a3c', '#e6e1d7', '#3b4a5c'][Math.floor(r() * 4)], 0.5); shoe(a, x, 170, 105, sm); shoe(a, x + 86, 170, 105, sm); } }
+      if (k) { for (let x = p + 62; x < q - 130; x += 205) { const sm = matteMat(['#2a2623', '#8b5a3c', '#e6e1d7', '#3b4a5c'][Math.floor(r() * 4)], 0.5); shoe(a, x, 170, 105, sm); shoe(a, x + 86, 170, 105, sm); } }
       a.add(hm, rod(V(p - 6, t * 0.5, k ? 1560 : 850), V(q + 6, t * 0.5, k ? 1560 : 850), 12, 16));
       const top = k ? 1560 : 850, len = k ? 560 : 610; for (let x = p + 46; x < q - 30; x += 44 + r() * 34) garment(a, x, t * 0.5, top, len * (0.8 + r() * 0.2), 390 + r() * 40, CLOTHES[Math.floor(r() * CLOTHES.length)], r);
       if (k) for (let x = p + 150; x < q - 120; x += 330) pile(a, x, t * 0.46, 925, 270, 330, 1, r); else for (let x = p + 160; x < q - 120; x += 330) pile(a, x, t * 0.46, 925, 280, 330, 5 + Math.floor(r() * 5), r);
@@ -167,7 +167,7 @@ const walkin: Model = (c) => {
   const frame = (mm: THREE.Matrix4): Adds => ({ add: (q: Mat, ...g: THREE.BufferGeometry[]) => { for (const e of g) e.applyMatrix4(mm); return b.add(q, ...g); } });
   side(frame(new THREE.Matrix4().makeTranslation(0, d / 2 - t, 0)), -w / 2, w / 2, [true, true]);
   side(frame(new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(-w / 2 + t, 0, 0)), -d / 2, d / 2 - t, [false, false]);
-  side(frame(new THREE.Matrix4().makeRotationZ(-Math.PI / 2).setPosition(w / 2 - t, 0, 0)), -d / 2 + t - (d / 2 - (d / 2 - t)) + 0, d / 2, [false, false]);
+  side(frame(new THREE.Matrix4().makeRotationZ(-Math.PI / 2).setPosition(w / 2 - t, 0, 0)), -d / 2 + t, d / 2, [false, false]);
 };
 
 /** A light blanket lying over the seat or bed, hanging down on the left, with a fringe. */
@@ -255,7 +255,7 @@ const frameTable: Model = (c) => {
 const lampArc: Model = (c) => {
   const { w, h, m, b } = c, f = m.slot(1), xb = -w / 2 + 200, xs = w / 2 - 250, zt = h - 110;
   b.add(f, lathe(xb, 0, [[0.1, 0], [168, 0], [174, 5], [174, 34], [168, 40], [30, 41], [22, 60], [15, 62]], 48));
-  const path = new THREE.CatmullRomCurve3([V(xb, 0, 40), V(xb - 4, 0, h * 0.42), V(xb + 46, 0, h * 0.78), V(xb + (xs - xb) * 0.42, 0, h - 12), V(xb + (xs - xb) * 0.8, 0, h - 34), V(xs, 0, zt - 4)], false, 'centripetal').getPoints(60);
+  const path = new THREE.CatmullRomCurve3([V(xb, 0, 40), V(xb - 4, 0, h * 0.42), V(xb + 46, 0, h * 0.78), V(xb + (xs - xb) * 0.42, 0, h - 34), V(xb + (xs - xb) * 0.8, 0, h - 48), V(xs, 0, zt - 4)], false, 'centripetal').getPoints(60);
   b.add(f, sweep(path, path.map((_, i) => 13 - (4 * i) / 60), 14), cyl(xs, 0, 5, zt - 40, zt, 10));
   // A dome, white inside, with a glowing bulb.
   const z0 = h - 450, H = zt - 40 - z0, R = 200, P = (k: number): [number, number][] => Array.from({ length: 13 }, (_, i) => { const a = (i / 12) * Math.PI * 0.5; return [Math.max(0.1, (R - k) * Math.cos(a)), z0 + (H - k) * Math.sin(a)]; });

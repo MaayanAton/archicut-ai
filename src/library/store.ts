@@ -27,6 +27,9 @@ const listeners = new Set<(id: string) => void>();
 /** Called with the id of every model that has arrived for the view, or could not come. */
 export function onModel(fn: (id: string) => void): () => void { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
+/** Something that models are drawn with has arrived (the linen of the beds). */
+export function announce(id: string) { for (const fn of listeners) fn(id); }
+
 // ---------------------------------------------------------------- unpacking, in a worker
 
 let worker: Worker | null | undefined;

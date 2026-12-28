@@ -85,7 +85,7 @@ function frontRow(p: Adds, c: Ctx, fs: Front[], y: number, k: KitchenLook, place
     else frontBoard(p, m, f, y, k.front);
     for (const g of gripsOf(f, k.handle, place)) grip(p, hm, g, y, place);
     // The groove for the fingers: a profile in the colour of the handles behind the edge of the front.
-    if (k.handle === 'groove' && f.kind !== 'panel') {
+    if (k.handle === 'groove' && f.kind !== 'panel' && place !== 'tall') {
       if (place === 'upper') p.add(hm, block(f.x0, y + BOARD - 2, f.z0 - 2.4, f.x1, y + 60, f.z0 - 0.4));
       else p.add(hm, block(f.x0, y + BOARD + 14, f.z1 - 10, f.x1, y + BOARD + 16, f.z1 + 27), block(f.x0, y + BOARD - 1, f.z1 - 11, f.x1, y + BOARD + 16, f.z1 - 9));
     }
@@ -226,7 +226,7 @@ export function wallUnits(p: Adds, c: Ctx, x0: number, x1: number, y: number, d:
     if (open) for (let i = 0; i < n; i++) { const z = z0 + step * i; p.add(m, rbox(u.x0, yb, z, u.x1, back, z + 30, 1.6, 1)); if (i + 1 < n) dishes(p, u.x0 + 10, u.x1 - 10, (yb + back) / 2, z + 30, step - 30, r); }
     else {
       const s = Math.max(1, Math.round((z1 - z0) / 340)), h = (z1 - z0 - 18) / s;
-      p.add(m, block(u.x0, back - 8, z0, u.x1, back, z1), block(u.x0 - 9, yb + 4, z0, u.x0 + 9, back, z1));
+      p.add(m, block(u.x0, back - 8, z0, u.x1, back, z1), block(Math.max(x0, u.x0 - 9), yb + 4, z0, u.x0 + 9, back, z1));
       for (let i = 0; i < s; i++) { const z = z0 + (i ? i * h : 18); if (i) p.add(thinGlass('clear'), block(u.x0 + 10, yb + 24, z - 8, u.x1 - 10, back - 8, z)); dishes(p, u.x0 + 22, u.x1 - 22, (yb + back) / 2 + 10, z, h - 30, r); }
     }
   }

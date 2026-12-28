@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { ball, Builder, cushion, cyl, lathe, leafGeom, rbox, rod, tube } from './kit';
+import { bedMeshes } from './bedding';
 import { fabricMat, glowMat, leafMat, matteMat, metalMat, shadeMat, soilMat, type ItemMats } from './mats';
 import { rng } from '../noise';
 
@@ -114,6 +115,11 @@ function bedModel(pillows: number): Model {
     b.add(m.isFabric(2) ? frame : fabricMat(tone(m.color(2), 0.05)), cushion(-w / 2, d / 2 - head, 80, w / 2, d / 2, Math.max(h, matTop + 380), 0.08, 30));
     // Mattress, then the duvet hanging over the sides and folded back at the top.
     b.add(fabricMat('#f4f2ee', 0.95), cushion(-w / 2 + 12, -d / 2 + 12, frameTop - 5, w / 2 - 12, d / 2 - head - 8, matTop - 30, 0.12, 50));
+    // The linen: a duvet and pillows of real cloth; while they are on their way, soft blocks.
+    const cotton = m.finish(1) ?? { material: 'cu-cotton', color: m.color(1) };
+    const box = { x0: -w / 2 + 12, x1: w / 2 - 12, y0: -d / 2 + 12, y1: d / 2 - head - 8, top: matTop - 30, side: Math.max(60, matTop - 36 - frameTop), foot: Math.max(60, matTop - 36 - frameTop) };
+    const made = bedMeshes([box], { linen: String(c.opt.linen ?? 'made'), accent: String(c.opt.accent ?? 'auto'), sheet: cotton, cover: m.color(2), seed: c.seed, fine: !!c.fine }, '');
+    if (made) { for (const q of made) b.addMesh(q); return; }
     const duv = m.isFabric(1) ? m.slot(1) : fabricMat(m.color(1), 0.95);
     const dl = d - head - 420;
     b.add(duv, cushion(-w / 2 - 6, -d / 2 + 4, frameTop + 60, w / 2 + 6, -d / 2 + 4 + dl, matTop + 10, 0.2, 60));
@@ -131,6 +137,20 @@ function bedModel(pillows: number): Model {
     }
   };
 }
+
+/** 6.1: two beds, one over the other, with guard rails and a ladder. */
+const bunk: Model = (c) => {
+  const { w, d, h, m, b } = c, f = m.slot(1), sheet = m.finish(2) ?? { material: 'cu-cotton', color: m.color(2) }, white = fabricMat('#f4f2ee', 0.95);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) b.add(f, rbox(sx * (w / 2 - 30) - 30, sy * (d / 2 - 30) - 30, 0, sx * (w / 2 - 30) + 30, sy * (d / 2 - 30) + 30, h, 6, 2));
+  const beds = [200, 1150].map((z) => {
+    b.add(f, ...[-1, 1].flatMap((s) => [rbox(s * (w / 2 - 16) - 12, -d / 2 + 50, z, s * (w / 2 - 16) + 12, d / 2 - 50, z + 130, 4, 2), rbox(-w / 2 + 50, s * (d / 2 - 16) - 12, z, w / 2 - 50, s * (d / 2 - 16) + 12, z + 130, 4, 2)]), ...Array.from({ length: 12 }, (_, i) => rbox(-w / 2 + 28, -d / 2 + 60 + (i * (d - 200)) / 11, z + 60, w / 2 - 28, -d / 2 + 140 + (i * (d - 200)) / 11, z + 78, 2, 1)));
+    b.add(white, cushion(-w / 2 + 32, -d / 2 + 32, z + 80, w / 2 - 32, d / 2 - 32, z + 250, 0.06, 40));
+    return { x0: -w / 2 + 36, x1: w / 2 - 36, y0: -d / 2 + 40, y1: d / 2 - 40, top: z + 250, side: 90, foot: 90, rails: true };
+  });
+  const guard = m.slot(3); for (const z of [1470, 1560]) if (z + 60 < h + 40) b.add(guard, rbox(w / 2 - 24, -d / 2 + 50, z, w / 2 - 4, d / 2 - 50, Math.min(h, z + 60), 4, 2), rbox(-w / 2 + 4, -d / 2 + 50, z, -w / 2 + 24, d / 2 - 700, Math.min(h, z + 60), 4, 2));
+  b.add(f, rbox(-w / 2, d / 2 - 700, 1150, -w / 2 + 40, d / 2 - 660, h, 4, 2), rbox(-w / 2, d / 2 - 700, 0, -w / 2 + 40, d / 2 - 660, 1160, 4, 2), ...[400, 650, 900].map((z) => rbox(-w / 2 + 2, d / 2 - 665, z, -w / 2 + 38, d / 2 - 55, z + 30, 6, 2)));
+  for (const q of bedMeshes(beds, { linen: String(c.opt.linen ?? 'made') === 'throw' ? 'made' : String(c.opt.linen ?? 'made'), accent: String(c.opt.accent ?? 'auto'), sheet, cover: m.color(3), seed: c.seed, fine: !!c.fine }, '') ?? []) b.addMesh(q);
+};
 
 // ---------------------------------------------------------------- chairs and tables
 
@@ -186,19 +206,17 @@ function tableModel(round = false, top = 38): Model {
 
 // ---------------------------------------------------------------- storage
 
-function cabinetModel(kind: 'tv' | 'dresser' | 'night' | 'wardrobe' | 'side' | 'kbase' | 'kupper' | 'bath'): Model {
+function cabinetModel(kind: 'tv' | 'dresser' | 'night' | 'wardrobe' | 'side' | 'bath'): Model {
   return (c) => {
     const { w, d, h, m, b } = c;
-    const body = m.slot(kind === 'kbase' ? 1 : 1), handle = metalMat('#b9bec3', 0.25);
-    const plinth = kind === 'kupper' || kind === 'bath' ? 0 : kind === 'kbase' ? 100 : kind === 'wardrobe' ? 80 : 60;
-    const top = kind === 'kbase' ? h - 40 : h;
+    const body = m.slot(1), handle = metalMat('#b9bec3', 0.25);
+    const plinth = kind === 'bath' ? 0 : kind === 'wardrobe' ? 80 : 60;
+    const top = h;
     if (plinth) b.add(matteMat('#2a2c2f', 0.6), rbox(-w / 2 + 40, -d / 2 + 60, 0, w / 2 - 40, d / 2 - 10, plinth, 2, 1));
     b.add(body, rbox(-w / 2, -d / 2 + 22, plinth, w / 2, d / 2, top, 3, 2));
-    const n = kind === 'night' ? 1 : kind === 'wardrobe' ? Math.max(2, Math.round(w / 500)) : kind === 'kbase' || kind === 'kupper' ? Math.max(1, Math.round(w / 600)) : kind === 'tv' ? Math.max(2, Math.round(w / 500)) : Math.max(1, Math.round(w / 450));
+    const n = kind === 'night' ? 1 : kind === 'wardrobe' ? Math.max(2, Math.round(w / 500)) : kind === 'tv' ? Math.max(2, Math.round(w / 500)) : Math.max(1, Math.round(w / 450));
     const rows = kind === 'dresser' ? 3 : kind === 'night' ? 2 : 1;
     fronts(c, -w / 2, w / 2, -d / 2 + 22, plinth, top, n, body, handle, kind === 'dresser' || kind === 'night' || kind === 'tv', rows);
-    if (kind === 'kbase') b.add(m.slot(2), rbox(-w / 2, -d / 2, h - 40, w / 2, d / 2, h, 4, 2));
-    if (kind === 'kupper') b.add(glowMat('#fff2d8', 0.25), rbox(-w / 2 + 30, -d / 2 + 60, -6, w / 2 - 30, -d / 2 + 80, 0, 2, 1));
   };
 }
 
@@ -423,12 +441,12 @@ const sculptureModel: Model = (c) => {
 export const LIVING: Record<string, Model> = {
   'sofa-3': sofaModel(3), 'sofa-2': sofaModel(2), armchair: sofaModel(1), 'armchair-modern': sofaModel(1), 'armchair-classic': sofaModel(1, 'classic'), 'sofa-modular': sofaModel(3),
   'sofa-corner': cornerSofa, ottoman,
-  'bed-single': bedModel(1), 'bed-double': bedModel(2), 'bed-queen': bedModel(2), 'bed-king': bedModel(2), 'bed-kids': bedModel(1),
+  'bed-single': bedModel(1), 'bed-double': bedModel(2), 'bed-queen': bedModel(2), 'bed-king': bedModel(2), 'bed-kids': bedModel(1), 'bed-bunk': bunk,
   chair: chairModel(false), 'dining-chair': chairModel(false), 'dining-chair-uph': chairModel(true), 'office-chair': officeChair,
   'dining-table': tableModel(false, 40), 'coffee-table': tableModel(false, 40), 'coffee-square': tableModel(false, 40), desk: tableModel(false, 30), 'work-desk': tableModel(false, 30), 'side-table': tableModel(true, 30),
   'coffee-round': tableModel(true, 40), 'dining-round': tableModel(true, 40),
   'tv-unit': cabinetModel('tv'), dresser: cabinetModel('dresser'), nightstand: cabinetModel('night'), wardrobe: cabinetModel('wardrobe'), sideboard: cabinetModel('side'),
-  'kitchen-upper': cabinetModel('kupper'), 'bath-cabinet': cabinetModel('bath'),
+  'bath-cabinet': cabinetModel('bath'),
   bookcase: bookcaseModel,
   'floor-lamp': floorLamp, 'ceiling-lamp': pendantLamp, pendant: pendantLamp, 'lamp-table': tableLamp, chandelier, sconce,
   plant: plantModel('bush'), 'plant-large': plantModel('ficus'), 'plant-small': plantModel('small'), 'plant-snake': plantModel('snake'), 'flowers-vase': plantModel('flowers'),

@@ -10,6 +10,7 @@ import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
 import { FURNITURE61 } from './furniture61';
 import { BASE_OPTS, FRONT_OPT, HANDLE_OPT, HOB_OPT, ISLAND_OPTS, kitchenLook, kitchenParts, UPPER_UNIT_OPT, upperParts } from './kitchen61';
+import { BED_OPTS, BED_START } from './beds61';
 import { IN_A_POT, PLANT_ITEMS, potOption } from './plants61';
 import { SPA_ITEMS } from './spa';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
@@ -119,7 +120,7 @@ export interface FurnItem {
 export type FurnOptValues = Record<string, number | string>;
 
 /** 5.0: an option of a library item, stored in Furniture.opt[key]. */
-export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; /** 6.1: shown only after "more options" is opened. */ more?: true; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
+export interface FurnOpt { key: string; label: string; kind: 'range' | 'choice'; /** 6.1: shown only after "more options" is opened. */ more?: true; /** 6.1: also for an item that shows a design. */ design?: true; min?: number; max?: number; step?: number; unit?: string; choices?: { v: string; label: string; /** Size the item takes when this choice is made (w, d, h). */ size?: [number, number, number] }[]; def: number | string; /** Shown only when this returns true (options of one style). */ when?: (o: FurnOptValues) => boolean; /** Size changes that go with a new value (the folds' depth sets the item's depth). */ onSet?: (v: number | string, s: { w: number; d: number; h: number }) => Partial<{ w: number; d: number; h: number }> }
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0, y0, x1, y1, z0, z1, c });
 const cyl = (cx: number, cy: number, r: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'cyl', cx, cy, r, z0, z1, c });
@@ -199,8 +200,8 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'rug', label: 'שטיח', cat: 'living', keywords: 'שטיח', w: 2400, d: 1700, h: 10, elev: 0, color: '#d8c6a5', color2: '#b49a72', material: 'fabric', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => [[-w / 2 + 100, -d / 2 + 100, w / 2 - 100, -d / 2 + 100], [w / 2 - 100, -d / 2 + 100, w / 2 - 100, d / 2 - 100], [w / 2 - 100, d / 2 - 100, -w / 2 + 100, d / 2 - 100], [-w / 2 + 100, d / 2 - 100, -w / 2 + 100, -d / 2 + 100]] },
   { kind: 'bookcase', label: 'ספרייה', cat: 'living', keywords: 'ספרייה מדפים ספרים', w: 1200, d: 350, h: 2000, elev: 0, color: '#a9784a', color2: '#f5f5f2', material: 'wood', parts: (w, d, h) => { const out: Part[] = [box(-w / 2, d / 2 - 20, w / 2, d / 2, 0, h, 1), box(-w / 2, -d / 2, -w / 2 + 25, d / 2, 0, h, 1), box(w / 2 - 25, -d / 2, w / 2, d / 2, 0, h, 1)]; const n = Math.max(2, Math.round(h / 380)); for (let i = 0; i <= n; i++) { const z = (h - 25) * (i / n); out.push(box(-w / 2, -d / 2, w / 2, d / 2, z, z + 25, 1)); } return out; } },
   // ---- bedrooms ----
-  { kind: 'bed-single', label: 'מיטת יחיד', cat: 'bedroom', keywords: 'מיטה יחיד', w: 900, d: 2000, h: 900, elev: 0, color: '#d9d4ca', color2: '#a9784a', material: 'fabric', parts: (w, d, h) => bed(w, d, h, 1), lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]] },
-  { kind: 'bed-double', label: 'מיטה זוגית', cat: 'bedroom', keywords: 'מיטה זוגית כפולה', w: 1600, d: 2000, h: 1000, elev: 0, color: '#d9d4ca', color2: '#a9784a', material: 'fabric', parts: (w, d, h) => bed(w, d, h, 2), lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]] },
+  { kind: 'bed-single', label: 'מיטת יחיד', cat: 'bedroom', keywords: 'מיטה יחיד', w: 900, d: 2000, h: 900, elev: 0, color: '#d9d4ca', color2: '#a9784a', material: 'fabric', parts: (w, d, h) => bed(w, d, h, 1), lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]], opts: BED_OPTS, start: BED_START },
+  { kind: 'bed-double', label: 'מיטה זוגית', cat: 'bedroom', keywords: 'מיטה זוגית כפולה', w: 1600, d: 2000, h: 1000, elev: 0, color: '#d9d4ca', color2: '#a9784a', material: 'fabric', parts: (w, d, h) => bed(w, d, h, 2), lines: (w, d) => [[-w / 2, d / 2 - 900, w / 2, d / 2 - 1150]], opts: BED_OPTS, start: BED_START },
   { kind: 'wardrobe', label: 'ארון בגדים', cat: 'bedroom', keywords: 'ארון בגדים', w: 1800, d: 600, h: 2400, elev: 0, color: '#f5f5f2', color2: '#c9c4b8', material: 'lacquer', parts: (w, d, h) => cabinet(w, d, h, 80), lines: (w, d) => [...doorLines(w, d, Math.max(2, Math.round(w / 500))), [-w / 2, -d / 2, w / 2, d / 2]] },
   { kind: 'dresser', label: 'שידה', cat: 'bedroom', keywords: 'שידה מגירות', w: 1200, d: 450, h: 800, elev: 0, color: '#a9784a', color2: '#f5f5f2', material: 'wood', parts: (w, d, h) => cabinet(w, d, h, 80), lines: (w, d) => doorLines(w, d, 3) },
   { kind: 'nightstand', label: 'שידת לילה', cat: 'bedroom', keywords: 'שידת לילה צד', w: 450, d: 400, h: 500, elev: 0, color: '#a9784a', color2: '#f5f5f2', material: 'wood', parts: (w, d, h) => cabinet(w, d, h, 60) },

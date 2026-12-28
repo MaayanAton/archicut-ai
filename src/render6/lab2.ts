@@ -36,6 +36,7 @@ import { finalObjects, modelsIn, solidObject, windowLights } from './buildingSce
 import * as designs from '../library/designs';
 import { mat } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
+import { linenReady } from '../library/cloth';
 import { loadModel, loadModels, setViewLook } from '../library/store';
 import { designGroup } from './models/design';
 import { halfTable } from '../tracer/half';
@@ -155,6 +156,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
   setViewLook(s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
+  await linenReady();
   if (s.models !== false) await loadModels(modelsIn(d, solids), s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
   e.setCamera(camera(s, b.box, W / H));
   e.setBounds(b.c, b.R, d.groundLevel, b.box);

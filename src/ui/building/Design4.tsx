@@ -297,6 +297,7 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
   if (own) return (
     <>
       {it.note && <div className="note-demo">{it.note}</div>}
+      <FurnOptions f={f} project={project} setData={setData} />
       <DesignSlots key={`${f.id}|${own.id}`} f={f} x={own} project={project} setData={setData} adv={adv} />
       {it.light && <LightProps f={f} setData={setData} />}
       {mountNote(it.mount)}

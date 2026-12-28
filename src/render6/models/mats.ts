@@ -83,6 +83,8 @@ export interface ItemMats {
   isWood(n: 1 | 2 | 3): boolean;
   /** 6.1: the catalogue material of a slot (null = plain, as in 3.0). */
   material(n: 1 | 2 | 3): string | null;
+  /** 6.1: the same as a finish. */
+  finish(n: 1 | 2 | 3): FinishLike | null;
 }
 
 export function itemMats(f: Furniture): ItemMats {
@@ -111,6 +113,7 @@ export function itemMats(f: Furniture): ItemMats {
       return /^(cu-|fab|velvet|linen|cotton|wool|boucle|leather|suede|chenille)/.test(fin.material) || /fabric|curtain/.test(fin.material);
     },
     material: (n) => slotFinish(f, n, color(n))?.material ?? null,
+    finish: (n) => slotFinish(f, n, color(n)) ?? null,
     isWood(n) {
       const fin = slotFinish(f, n, color(n));
       return fin ? /wood/.test(mat(fin.material).cat) : item.material === 'wood';

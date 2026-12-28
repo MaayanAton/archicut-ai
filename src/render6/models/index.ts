@@ -14,15 +14,15 @@ import { APPLIANCES61 } from './appliances61';
 import { BATH61, CUTTABLE_BATH } from './bath61';
 import { HOME61 } from './home61';
 import { CUTTABLE, KITCHEN61 } from './kitchen61';
-import { KITCHEN_BATH } from './kitchenbath';
 import { OUTDOOR } from './outdoor';
 import { SPA } from './spa';
 import { GARDEN61 } from './garden61';
 import { designOf } from '../../library/designs';
 import { modelNow, viewLook } from '../../library/store';
 import { designGroup } from './design';
+import { linenNow } from '../../library/cloth';
 
-const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN_BATH, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61 };
+const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61 };
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
@@ -68,22 +68,25 @@ function cutsOf(f: Furniture, solid: BSolid): [number, number][][] {
   return out;
 }
 
+/** Beds are drawn again when their linen has arrived. */
+const linenOf = (kind: string) => (kind.startsWith('bed-') ? (linenNow() ? '|L' : '|l') : '');
+
 /** The detailed group of a furniture item, or null when the plain solid must be used (e.g. a worktop with a sink cut). */
 export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: DetailOpts): THREE.Group | null {
   const item = furn(f.kind);
   if (item.kind === 'unknown') return null;
   const design = designOf(f), have = design && modelNow(design.id, o.fresh ? 'full' : viewLook());
   if (design && have) {
-    const key = `D|${JSON.stringify(f)}|${levelZ}|${o.texKey}|${have.look}|${o.simple ? 1 : 0}`, hit = o.fresh ? undefined : cache.get(key);
+    const key = `D|${JSON.stringify(f)}|${levelZ}|${o.texKey}|${have.look}|${o.simple ? 1 : 0}${linenOf(f.kind)}`, hit = o.fresh ? undefined : cache.get(key);
     if (hit) return hit;
-    const g = place(designGroup(f, design, have.m, { look: have.look, far: !!o.simple }, itemMats(f).lampOn), f, levelZ);
+    const g = place(designGroup(f, design, have.m, { look: have.look, far: !!o.simple, fine: !!o.fresh }, itemMats(f).lampOn), f, levelZ);
     return o.fresh ? g : kept(key, g);
   }
   if (o.simple) return null;
   // A worktop cut by another item (a sink set into it): models that can be cut are; for others the plain solid stays.
   const cuts = cutsOf(f, solid);
   if (cuts.length && !CUTTABLE.has(f.kind) && !CUTTABLE_BATH.includes(f.kind)) return null;
-  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}${cuts.length ? JSON.stringify(cuts) : ''}`;
+  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}${cuts.length ? JSON.stringify(cuts) : ''}${linenOf(f.kind)}`;
   const hit = o.fresh ? undefined : cache.get(key);
   if (hit) return hit;
   const m = itemMats(f);
