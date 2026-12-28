@@ -23,6 +23,8 @@ const LEVEL: Record<QualityMode, Level | null> = {
 };
 /** Blades thin out with the distance to this power. */
 const THIN = 1.15;
+/** The part of the blades in a bed of flowers that carry one. */
+const FLOWERS = 0.26;
 /** Layers of the camera from above: lawns, and everything that may lie on them. */
 const LAWNS = 20, COVERS = 21;
 
@@ -56,9 +58,9 @@ export function blades(n: number): { position: Float32Array; across: Float32Arra
 // ------------------------------------------------------------------ the pictures from above
 
 const LAWN_VERT = /* glsl */ `uniform float base; varying float vZ; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vZ = (w.z - base) * 0.001; gl_Position = projectionMatrix * viewMatrix * w; }`;
-/** What a lawn of one colour writes: part 0 colour and height (m over the base), part 1 length of its blades. */
-const lawnMaterial = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { base: { value: 0 }, part: { value: 0 }, tint: { value: new THREE.Vector4() } }, vertexShader: LAWN_VERT,
-  fragmentShader: 'uniform vec4 tint; uniform float part; varying float vZ; void main() { gl_FragColor = part < 0.5 ? vec4(tint.rgb, vZ) : vec4(tint.a, 0.0, 0.0, 1.0); }' });
+/** What a lawn of one colour writes: part 0 colour and height (m over the base), part 1 length of its blades and its flowers. */
+const lawnMaterial = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { base: { value: 0 }, part: { value: 0 }, tint: { value: new THREE.Vector4() }, bloom: { value: 0 } }, vertexShader: LAWN_VERT,
+  fragmentShader: 'uniform vec4 tint; uniform float part; uniform float bloom; varying float vZ; void main() { gl_FragColor = part < 0.5 ? vec4(tint.rgb, vZ) : vec4(tint.a, 0.0, bloom, 1.0); }' });
 /** What lies on the grass, up to the length of the blades (not the earth just under it). */
 const coverMaterial = (ground: THREE.Texture) => new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, uniforms: { base: { value: 0 }, ground: { value: ground }, size: { value: 1 } }, vertexShader: LAWN_VERT.replace('void main', '\n#ifdef USE_INSTANCING\n#define modelMatrix (modelMatrix * instanceMatrix)\n#endif\nvoid main'),
   fragmentShader: 'uniform sampler2D ground; uniform float size; varying float vZ; void main() { float h = vZ - texture2D(ground, gl_FragCoord.xy / size).a; if (h < 0.005 || h > 0.16) discard; gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }',
@@ -146,19 +148,19 @@ class Above {
 
   private above(l: Lawn): THREE.ShaderMaterial {
     if (l.cover) return l.cover;
-    const k = `${l.color.join()}|${l.length}`;
+    const k = `${l.color.join()}|${l.length}|${l.bloom ?? 0}`;
     let m = this.tints.get(k);
-    if (!m) { m = this.lawnMat.clone(); (m.uniforms.tint.value as THREE.Vector4).set(l.color[0], l.color[1], l.color[2], l.length / 255); this.tints.set(k, m); }
+    if (!m) { m = this.lawnMat.clone(); (m.uniforms.tint.value as THREE.Vector4).set(l.color[0], l.color[1], l.color[2], l.length / 255); m.uniforms.bloom.value = (l.bloom ?? 0) / 255; this.tints.set(k, m); }
     return m;
   }
 
   /** Reads the pictures: at(x, y) (m from the middle) gives colour, height (m) and length (m) of the grass, or null where none can grow. */
-  read(): (x: number, y: number) => { c: [number, number, number]; z: number; tall: number } | null {
+  read(): (x: number, y: number) => { c: [number, number, number]; z: number; tall: number; bloom: number } | null {
     const n = this.px, r = this.renderer, g = new Uint16Array(n * n * 4), c = new Uint8Array(n * n * 4), H = halfTable();
     r.readRenderTargetPixels(this.ground, 0, 0, n, n, g); r.readRenderTargetPixels(this.cover, 0, 0, n, n, c);
     return (x, y) => {
       const i = Math.floor((x / this.side + 0.5) * n), j = Math.floor((y / this.side + 0.5) * n), k = (j * n + i) * 4;
-      return i < 0 || j < 0 || i >= n || j >= n || !c[k] || c[k + 1] > 60 ? null : { c: [H[g[k]], H[g[k + 1]], H[g[k + 2]]], z: H[g[k + 3]], tall: c[k] / 1000 };
+      return i < 0 || j < 0 || i >= n || j >= n || !c[k] || c[k + 1] > 60 ? null : { c: [H[g[k]], H[g[k + 1]], H[g[k + 2]]], z: H[g[k + 3]], tall: c[k] / 1000, bloom: c[k + 2] };
     };
   }
 
@@ -203,13 +205,29 @@ vec2 bow = ( turnX * position.x + turnY * position.y ) * tall, side = turnX * ac
 float ph = dot( at, vec2( 0.9, 1.3 ) );
 bow += up * up * tall * mPixel.y * ( vec2( 0.16, 0.07 ) * sin( uWindT * 1.7 + ph ) + vec2( 0.05, - 0.06 ) * sin( uWindT * 3.9 + ph * 3.1 + root.w * 6.0 ) );
 float wide = max( 0.0011 + 0.022 * over.r * 0.255, 0.42 * mPixel.x * far ) * ( 0.75 + 0.5 * root.w ) * min( 1.0, grow * 3.0 );
-vec3 stands = vec3( at + bow + side * wide, lawn.a + position.z * tall - 0.004 );
+// Flowers: some blades end in a petal, a little higher than the leaves.
+float flower = step( 0.0035, over.b ) * step( ${(1 - FLOWERS).toFixed(2)}, fract( root.w * 11.7 + root.z * 5.3 ) ), high = position.z;
+if ( flower > 0.5 ) { high = up < 0.1 ? 0.0 : up < 0.9 ? 0.94 : 1.1; bow *= up < 0.9 && up > 0.1 ? 2.2 : 1.0; wide *= up < 0.1 ? 0.6 : 2.3; }
+vec3 stands = vec3( at + bow + side * wide, lawn.a + high * tall - 0.004 );
 if ( grow <= 0.0 ) stands = vec3( at, lawn.a - 0.05 );
 vec3 transformed = stands * 1000.0 + mFrom;
 // Dark between the roots, light at the tips; a few blades are dry.
 float tone = fract( root.w * 7.31 + root.z * 3.17 + place.z * 0.37 );
 vBlade = lawn.rgb * mix( 1.0, mix( 0.62, 1.55, pow( up, 0.8 ) ), min( 1.0, grow * 1.5 ) ) * ( 0.68 + 0.64 * tone ) * mix( vec3( 0.86, 1.04, 0.8 ), vec3( 1.22, 1.06, 0.9 ), fract( tone * 5.7 ) ) * mix( vec3( 1.0 ), vec3( 1.7, 1.22, 1.1 ), step( 0.94, root.z ) * up );
+if ( flower > 0.5 ) {
+  // Most of them in the colour of the bed, some white or yellow.
+  float hue = floor( over.b * 255.0 + 0.5 ), other = fract( root.w * 29.3 );
+  vec3 petal = hue > 15.5 ? vec3( 0.86, 0.85, 0.8 ) : mix( vec3( 0.8 ), clamp( abs( fract( ( hue - 1.0 ) / 15.0 + ( other - 0.5 ) * 0.06 + vec3( 0.0, 2.0, 1.0 ) / 3.0 ) * 6.0 - 3.0 ) - 1.0, 0.0, 1.0 ), 0.74 );
+  petal = other > 0.86 ? vec3( 0.86, 0.85, 0.8 ) : other > 0.76 ? vec3( 0.86, 0.6, 0.08 ) : petal;
+  vBlade = mix( vBlade, petal * ( 0.62 + 0.3 * tone ), smoothstep( 0.1, 0.5, up ) );
+}
 vFace = turnX * - across.y + turnY * across.x;`;
+/** The same colours for the final picture. */
+function petalOf(bloom: number, r: number, tone: number): [number, number, number] {
+  const white: [number, number, number] = [0.86, 0.85, 0.8], h = (bloom - 1) / 15 + (r - 0.5) * 0.06, one = (q: number) => 0.8 + (Math.max(0, Math.min(1, Math.abs((((h + q / 3) % 1) + 1) % 1 * 6 - 3) - 1)) - 0.8) * 0.74;
+  const c = r > 0.86 || bloom > 15.5 ? white : r > 0.76 ? [0.86, 0.6, 0.08] : [one(0), one(2), one(1)];
+  return c.map((v) => v * (0.62 + 0.3 * tone)) as [number, number, number];
+}
 
 function bladeMaterial(sky: SkyUniforms): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
@@ -377,18 +395,20 @@ function patch(n: number, wide: number, seed: number) {
 
 const FACES = [0, 1, 2, 2, 1, 3, 2, 3, 4];
 /** Blades as a mesh. put: place (mm) of a corner, colour of the blade there, or null for a blade that cannot stand. */
-function asGeometry(list: ReturnType<typeof patch>, put: (b: ReturnType<typeof patch>[number]) => { place(p: [number, number, number]): [number, number, number]; c: [number, number, number] } | null, into?: { pos: number[]; nor: number[]; col: number[]; ix: number[] }) {
+function asGeometry(list: ReturnType<typeof patch>, put: (b: ReturnType<typeof patch>[number], i: number) => { place(p: [number, number, number]): [number, number, number]; c: [number, number, number]; petal?: [number, number, number] | null } | null, into?: { pos: number[]; nor: number[]; col: number[]; ix: number[] }) {
   const o = into ?? { pos: [], nor: [], col: [], ix: [] };
-  for (const b of list) {
-    const how = put(b);
+  for (const [i, b] of list.entries()) {
+    const how = put(b, i);
     if (!how) continue;
-    const v = o.pos.length / 3;
-    b.at.forEach((p, k) => {
+    const v = o.pos.length / 3, petal = how.petal;
+    b.at.forEach((q, k) => {
+      // A flower: a petal at the end of the blade, a little over the leaves.
+      const p: [number, number, number] = !petal || k < 2 ? q : k < 4 ? [b.x + (q[0] - b.x) * 2.3, b.y + (q[1] - b.y) * 2.3, b.at[4][2] * 0.94] : [q[0], q[1], q[2] * 1.1];
       o.pos.push(...how.place(p));
       // The light of a blade: mostly that of the lawn it stands in.
       const t = k < 2 ? 0 : k < 4 ? 0.52 : 1, l = Math.hypot(0.35, 1);
       o.nor.push((-b.to[0] * 0.35 * t) / l, (-b.to[1] * 0.35 * t) / l, 1 / l);
-      o.col.push(b.c[k][0] * how.c[0], b.c[k][1] * how.c[1], b.c[k][2] * how.c[2]);
+      if (petal && k > 1) o.col.push(...petal); else o.col.push(b.c[k][0] * how.c[0], b.c[k][1] * how.c[1], b.c[k][2] * how.c[2]);
     });
     for (const f of FACES) o.ix.push(v + f);
   }
@@ -421,9 +441,9 @@ export function grassFor(renderer: THREE.WebGLRenderer, roots: THREE.Object3D[],
     for (const [flat, i, j] of cells) {
       const x = ((i + 0.5) * S - from.x) / 1000, y = ((j + 0.5) * S - from.y) / 1000;
       // The square at five by five places: is all of it free, or some?
-      let free = 0, tall = 0, z = 0;
+      let free = 0, tall = 0, z = 0, blooms = false;
       const c = [0, 0, 0], hs: (number | null)[] = [];
-      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const q = at(x + a * PATCH * 0.31, y + b * PATCH * 0.31); hs.push(q ? q.z : null); if (q) { free++; tall += q.tall; z += q.z; for (let k = 0; k < 3; k++) c[k] += q.c[k]; } }
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const q = at(x + a * PATCH * 0.31, y + b * PATCH * 0.31); hs.push(q ? q.z : null); if (q) { free++; blooms ||= q.bloom > 0; tall += q.tall; z += q.z; for (let k = 0; k < 3; k++) c[k] += q.c[k]; } }
       if (!free) continue;
       tall /= free; z /= free;
       const d = Math.hypot(flat / 1000, (eye.z - from.z) / 1000 - z), k = FINE.findIndex((f) => d < f.to);
@@ -431,14 +451,14 @@ export function grassFor(renderer: THREE.WebGLRenderer, roots: THREE.Object3D[],
       box.min.set((i - 0.3) * S, (j - 0.3) * S, from.z + z * 1000 - 200); box.max.set((i + 1.3) * S, (j + 1.3) * S, from.z + z * 1000 + 400);
       if (!sees(box)) continue;
       const low = 1 - Math.max(0, Math.min(1, (d - reach * 0.75) / (reach * 0.25))), kind = Math.floor(hash(i * 5 + 77, j * 11 + 13) * KINDS), turn = Math.floor(hash(i * 3 + 1000, j * 7 + 500) * 4), cos = [1, 0, -1, 0][turn], sin = [0, 1, 0, -1][turn];
-      if (free === 25) {
+      if (free === 25 && !blooms) {
         const col = (m: number) => ((hs[m + 4]! - hs[m]!) / (4 * 0.31 * PATCH)), sx = (col(0) + col(10) + col(20)) / 3, sy = [0, 2, 4].reduce((q, m) => q + (hs[20 + m]! - hs[m]!) / (4 * 0.31 * PATCH), 0) / 3;
         // Turned, stretched to the length of the grass there, and leaning with the ground.
         sets[k][kind].m.push(new THREE.Matrix4().set(cos * 1000, -sin * 1000, 0, (i + 0.5) * S, sin * 1000, cos * 1000, 0, (j + 0.5) * S, (sx * cos + sy * sin) * 1000, (-sx * sin + sy * cos) * 1000, tall * low * 1000, from.z + z * 1000 - 4, 0, 0, 0, 1));
         sets[k][kind].c.push(new THREE.Color(c[0] / free, c[1] / free, c[2] / free).multiplyScalar(SINGLE));
-      } else if (edge.ix.length < EDGE * 3) asGeometry(kinds[k][kind], (b) => {
+      } else if (edge.ix.length < EDGE * 3) asGeometry(kinds[k][kind], (b, m) => {
         const wx = x + cos * b.x - sin * b.y, wy = y + sin * b.x + cos * b.y, q = at(wx, wy);
-        return q && { c: q.c.map((v) => v * SINGLE) as [number, number, number], place: (p) => [from.x + (x + cos * p[0] - sin * p[1]) * 1000, from.y + (y + sin * p[0] + cos * p[1]) * 1000, from.z + (q.z + p[2] * q.tall * low) * 1000 - 4] };
+        return q && { petal: q.bloom && hash(m, 21) < FLOWERS ? petalOf(q.bloom, hash(m, 22), hash(m, 23)) : null, c: q.c.map((v) => v * SINGLE) as [number, number, number], place: (p) => [from.x + (x + cos * p[0] - sin * p[1]) * 1000, from.y + (y + sin * p[0] + cos * p[1]) * 1000, from.z + (q.z + p[2] * q.tall * low) * 1000 - 4] };
       }, edge);
     }
     const mat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.7, specularIntensity: 0.35, metalness: 0, side: THREE.DoubleSide }), root = new THREE.Group(), geos: THREE.BufferGeometry[] = [];

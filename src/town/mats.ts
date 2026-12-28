@@ -29,6 +29,7 @@ function make(stuff: Stuff, roof: RoofKind): TownMat {
     case 'plaster': return dyed('shlicht');
     case 'stone': return dyed('stone-cladding');
     case 'wood': return dyed('wood-cladding');
+    case 'timber': return dyed('fw-natural');
     case 'gravel': return dyed('concrete');
     case 'roof': return dyed(`roof-${roof}`);
     case 'tiles': { const t = tileMaterial(richFinish(`roof-${roof}`))!; return { mat: t.mat, w: t.w, h: t.h, colors: true, shadow: true }; }
@@ -36,6 +37,7 @@ function make(stuff: Stuff, roof: RoofKind): TownMat {
     case 'metal': return plain({ roughness: 0.34, metalness: 0.8 });
     case 'gloss': return plain({ roughness: 0.07, ior: 1.7 });
     case 'glow': return { ...plain({ vertexColors: false, color: '#ffdca8', emissive: new THREE.Color('#ffdca8'), emissiveIntensity: 2.6, roughness: 0.4 }), colors: false };
+    case 'lamp': { const m = new THREE.MeshPhysicalMaterial({ color: '#fbf6ea', emissive: new THREE.Color('#ffd7a1'), emissiveIntensity: 2.2, roughness: 0.45 }); lampGlow(m); return { mat: m, w: 1000, h: 1000, colors: false, shadow: false }; }
     case 'glass': { const g = thinGlass('clear'); return { mat: g, w: 1000, h: 1000, colors: false, shadow: false }; }
     case 'haze': { const m = new THREE.MeshPhysicalMaterial({ color: '#2b2d30', roughness: 0.6, transparent: true, opacity: 0.24, depthWrite: false }); return { mat: m, w: 1000, h: 1000, colors: false, shadow: false }; }
     case 'window': {

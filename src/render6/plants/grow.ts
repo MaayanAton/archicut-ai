@@ -165,7 +165,7 @@ const TREES = {
   ficus: { outline: WIDE, cards: ['round', 'citrus'], card: [0.09, 420, 1050], layers: 5.2, shell: 0.5, hang: 0.05, bark: [0.36, 0.33, 0.29], gnarl: 0.4 },
   olive: { outline: ROUND, cards: ['olive'], card: [0.135, 380, 800], layers: 3.6, shell: 0.4, hang: 0.3, bark: [0.30, 0.27, 0.225], gnarl: 1 },
   citrus: { outline: ROUND, cards: ['citrus'], card: [0.2, 300, 620], layers: 5, shell: 0.5, hang: 0.1, bark: [0.29, 0.25, 0.19], fruit: { color: [0.8, 0.27, 0.012], r: 42 } },
-  jacaranda: { outline: WIDE, cards: ['petal'], card: [0.1, 380, 800], layers: 3.4, shell: 0.45, hang: 0.1, bark: [0.33, 0.28, 0.23], blossom: { card: 'broad', share: 0.1 } },
+  jacaranda: { outline: WIDE, cards: ['petal'], card: [0.11, 400, 850], layers: 4.8, shell: 0.45, hang: 0.1, bark: [0.33, 0.28, 0.23], blossom: { card: 'broad', share: 0.16 } },
   pine: { outline: FLAT, cards: ['needle'], card: [0.098, 420, 820], layers: 7.5, shell: 0.2, hang: 0.55, bark: [0.33, 0.20, 0.125], gnarl: 0.3 },
 } satisfies Record<string, TreeKind>;
 /** Share of a card that is covered by leaves. */
@@ -192,11 +192,13 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
   for (let i = 0; i <= m; i++) g.r[i] = (s.trunkD / 2) * (0.8 + 0.2 * (1 - i / m) + 0.28 * Math.max(0, 1 - i * 1.6));
   wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 8, 14][d] : r > 40 ? [4, 4, 8][d] : [3, 3, 5][d]), [30, 24, 8][d], own(k.bark), (z) => sw(z) * 0.5);
   // As many cards as it takes to cover the crown: first on the ends of the twigs, then along them.
-  const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, want = Math.min([260, 1250, 2900][d], Math.round((k.layers * [1, 1.3, 1.25][d] * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)));
+  const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, whole = Math.round((k.layers * [1, 1.3, 1.25][d] * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)), want = Math.min([260, 1250, 2900][d], whole);
+  // Where there may not be that many, they are larger.
+  const large = Math.min(1.45, Math.sqrt(whole / want));
   const E = g.ends.length, T = g.twigs.length, nor = (v: V3) => unit([v[0] / rad, v[1] / rad, (v[2] - c[2]) / (H * 0.55) + 0.25]);
   for (let i = 0; i < want; i++) {
     const e = i < E || !T || R() < 0.55 ? g.ends[i % E] : g.twigs[(R() * T) | 0], from: V3 = [e.at[0] / rad, e.at[1] / rad, (e.at[2] - c[2]) / (H * 0.55)], out = unit(from), inside = Math.max(0, Math.min(1, Math.min(1, len(from)) * 0.85 + out[2] * 0.18));
-    const a = i * 2.39996 + R() * 1.6, w: V3 = [Math.cos(a), Math.sin(a), R() * 0.8 - 0.4], up = unit(add(add(unit(add(e.dir, out, 0.8)), w, 0.85), [0, 0, 1], k.hang * 0.9)), z = size * (0.78 + R() * 0.5), b = k.blossom && R() < k.blossom.share ? k.blossom.card : k.cards[(R() * k.cards.length) | 0], t = shade(R, inside);
+    const a = i * 2.39996 + R() * 1.6, w: V3 = [Math.cos(a), Math.sin(a), R() * 0.8 - 0.4], up = unit(add(add(unit(add(e.dir, out, 0.8)), w, 0.85), [0, 0, 1], k.hang * 0.9)), z = size * large * (0.78 + R() * 0.5), b = k.blossom && R() < k.blossom.share ? k.blossom.card : k.cards[(R() * k.cards.length) | 0], t = shade(R, inside);
     card(leaves, b, add(e.at, up, -z * 0.22), up, add(add(out, [0, 0, 0.7]), w, 0.5), z, z, nor, b === k.blossom?.card ? own([GREEN[0] * t[0], GREEN[1] * t[1], GREEN[2] * t[2]]) : t, sw(e.at[2]), d === 2 ? 0.16 : 0, 0.3);
   }
   // Fruit hangs in the outer leaves, more of it low down.

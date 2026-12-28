@@ -83,7 +83,7 @@ type Panel = null | 'env' | 'cams' | 'studio';
 function siteLamps(model: SiteModel): LampDef[] {
   const out: LampDef[] = [];
   for (const it of model.items) {
-    if (!/lamp|light|bollard/.test(it.e.kind)) continue;
+    if (!/lamp|light/.test(it.e.kind)) continue;
     const g = it.e.geom;
     if (g.type !== 'point') continue;
     const h = it.e.params.h ?? 4000;

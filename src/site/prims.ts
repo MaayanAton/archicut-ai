@@ -65,6 +65,16 @@ export interface ElementSolids { prims: Prim[]; surfaces: Surface[]; house?: Hou
 
 const C = (m: MaterialId) => MATERIALS[m].color;
 
+/** The coping of a garden wall: its thickness, how far it reaches over the wall, and what it is made of. */
+const COPING = { h: 50, over: 35, color: '#dcd6c9', finish: 'stone' };
+/** The same line, a little longer at both ends; a closed one stays. */
+function lengthened(p: Vec2[], by: number): Vec2[] {
+  const n = p.length, a = p[0], z = p[n - 1];
+  if (n < 2 || Math.hypot(a.x - z.x, a.y - z.y) < 1) return p;
+  const u = norm(sub(a, p[1])), w = norm(sub(z, p[n - 2]));
+  return [v2(a.x + u.x * by, a.y + u.y * by), ...p.slice(1, -1), v2(z.x + w.x * by, z.y + w.y * by)];
+}
+
 /** Base level of an element: terrain at its anchor plus its offset, or an absolute level. */
 export function baseLevel(e: SiteElement, t: TerrainModel): number {
   if (e.elevMode === 'absolute') return e.elev;
@@ -130,6 +140,8 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
       }
       return out;
     }
+    // 6.1: a coping of stone on a garden wall, a little wider than it and within its height.
+    const cap = (e.kind === 'wall' || e.kind === 'retaining-wall') && (e.params.cap ?? 0) > 0 ? Math.min(COPING.h, h / 3) : 0;
     for (const q of segmentQuads(elementPath(e), w)) {
       const bottom = linAlong(q.a, q.b, groundAt(q.a), groundAt(q.b));
       if (e.kind === 'water-channel') {
@@ -138,7 +150,11 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
         P(q.quad, shift(bottom, -h), shift(bottom, -60), 'water', col, 'water');
         continue;
       }
-      out.prims.push({ t: 'prism', id, role: e.kind === 'hedge' ? 'foliage' : 'solid', color: col, material: mat, poly: q.quad, z0: bottom, z1: shift(bottom, h), ...(tex ? { tex } : {}) });
+      out.prims.push({ t: 'prism', id, role: e.kind === 'hedge' ? 'foliage' : 'solid', color: col, material: mat, poly: q.quad, z0: bottom, z1: shift(bottom, h - cap), ...(tex ? { tex } : {}) });
+    }
+    if (cap) for (const q of segmentQuads(lengthened(elementPath(e), COPING.over), w + COPING.over * 2)) {
+      const bottom = linAlong(q.a, q.b, groundAt(q.a), groundAt(q.b));
+      out.prims.push({ t: 'prism', id, role: 'solid', color: COPING.color, material: 'stone', poly: q.quad, z0: shift(bottom, h - cap), z1: shift(bottom, h), tex: richFinish(COPING.finish, COPING.color) });
     }
     return out;
   }

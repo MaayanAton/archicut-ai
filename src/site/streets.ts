@@ -261,6 +261,16 @@ function chains(regions: Region[], owner: (mid: Vec2, out: Vec2) => string | nul
 
 interface Low { s: number; w: number; lane: string | null }
 
+/** Where the ground is lower than a site's own because of a street: its lowered kerb stones and the ramps behind them. */
+export function lowered(net: StreetNet): Vec2[][] {
+  const out = [...net.streets.values(), ...net.lanes.values()].flatMap((s) => s.ramps.map((r) => r.outline));
+  for (const s of net.streets.values()) for (const k of s.kerbs) {
+    const back = offsetPath(k.pts, -KERB);
+    for (let i = 0; i + 1 < k.pts.length; i++) if (Math.min(k.top[i], k.top[i + 1]) < -1) out.push([k.pts[i], k.pts[i + 1], back[i + 1], back[i]]);
+  }
+  return out;
+}
+
 /** The kerb with its lowered places: the stones' heights along the chain, and the ramps behind them. */
 function kerbOf(c: Chain, lows: Low[], drop: number, depth: number): { kerb: Kerb; ramps: { ramp: Ramp; lane: string | null }[] } {
   const L = polylineLength(c.pts), low = -(drop - 20);

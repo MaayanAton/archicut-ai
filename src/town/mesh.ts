@@ -11,7 +11,7 @@ import { signedArea, triangulate } from '../site/poly';
 import { type Block, type Face, type Form, type Hole, outline, type Rail, ROOF_T, type Skin, type Slope, spring, wingWidth } from './form';
 
 /** The kinds of surfaces: each is one material. */
-export type Stuff = 'plaster' | 'stone' | 'wood' | 'flat' | 'metal' | 'gloss' | 'roof' | 'tiles' | 'gravel' | 'window' | 'glass' | 'haze' | 'glow';
+export type Stuff = 'plaster' | 'stone' | 'wood' | 'timber' | 'flat' | 'metal' | 'gloss' | 'roof' | 'tiles' | 'gravel' | 'window' | 'glass' | 'haze' | 'glow' | 'lamp';
 export type Detail = 0 | 1 | 2;
 /** What is painted: the skins of the house, and the parts of its openings. */
 export type Coat = Skin | 'frame' | 'door' | 'gate' | 'lamp';

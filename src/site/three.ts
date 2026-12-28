@@ -11,6 +11,7 @@ import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
 import { linAt, primTop } from './prims';
 import { insetPolygon, pointInPoly, segmentInsideIntervals, triangulate } from './poly';
+import { lowered } from './streets';
 import { elementOutline } from './outline';
 import { groundGrid } from './drape';
 import { orderOf } from './order';
@@ -25,8 +26,9 @@ import { waterMaterial } from '../render6/water';
 import type { GroundHole } from '../render6/groundHoles';
 import type { Detail as HouseDetail } from '../town/mesh';
 import { SurfaceMaterial } from '../surface/material';
-import { carGroup, houseGroup } from '../town/three';
+import { carGroup, houseGroup, townMeshes } from '../town/three';
 import { markMesh, streetMeshes } from '../town/streetMesh';
+import { inYard, yardMesh } from '../town/yardMesh';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -290,7 +292,7 @@ const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 
 
 /** One group per element (merged by material), cached per solids object. */
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
-  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house || s.car ? veg.houses ?? 1 : ''}` : '';
+  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house || s.car || inYard(veg.kind) ? veg.houses ?? 1 : ''}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
@@ -319,11 +321,20 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     for (const m of c.children) m.userData.id = id;
     g.add(c);
   }
+  // Fences, gates, lamps and seats are drawn with their bars, boards and shades; the drawings keep the plain solids.
+  const yard = veg?.e && inYard(veg.kind) ? yardMesh(veg.e, s, heightsOf(s), veg.houses ?? 1) : null;
+  if (yard) {
+    const y = new THREE.Group();
+    y.add(...townMeshes(yard.mesh, 'marseille'));
+    if (yard.at) { y.position.set(yard.at.x, yard.at.y, yard.at.z); y.rotation.z = (yard.at.rot * Math.PI) / 180; }
+    for (const m of y.children) m.userData.id = id;
+    g.add(y);
+  }
   // The streets too: kerbs, ramps and painted lines follow the drawn ground.
   if (s.street) for (const m of streetMeshes(s.street, groundGrid(t, step), ROAD_LIFT, offsetMaterial(finishMaterial(s.street.paving)))) { m.userData.id = id; g.add(m); }
   const paint = s.marks ? markMesh(s.marks, groundGrid(t, step), ROAD_LIFT + 4) : null;
   if (paint) { paint.userData.id = id; g.add(paint); }
-  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car ? [] : s.prims).forEach((pr, i) => {
+  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car || yard ? [] : s.prims).forEach((pr, i) => {
     if (pr.role === 'void') return;
     if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
     if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
@@ -397,8 +408,8 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
   return out;
 }
 
-/** 6.1: the carriageways that lie below the ground: the ground is cut out along them. */
-export const siteCuts = (model: SiteModel): Vec2[][] => model.terrain.dug.map((g) => g.poly);
+/** 6.1: the carriageways that lie below the ground, and the way down to them from the sidewalks: the ground is cut out along them. */
+export const siteCuts = (model: SiteModel): Vec2[][] => [...model.terrain.dug.map((g) => g.poly), ...(model.terrain.streets ? lowered(model.terrain.streets) : [])];
 
 /** 6.1: bare earth between the surfaces of a plan. */
 const SOIL = richFinish('soil', '#b49a74');
