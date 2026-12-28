@@ -45,7 +45,7 @@ import { fmtLenU } from '../../site/units';
 import { Ruler3D, snap3, spanSizes } from './ruler3d';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
 import type { Move } from '../../building/walker';
-import { moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
+import { keepKeys, moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
 import { WalkDoors } from '../../render6/walkDoors';
 import { walkWorld, whereAt } from '../../building/walk';
 import { type Goal, goals, planTour, standAt } from '../../building/tour';
@@ -503,8 +503,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    setBuildingLook(q.mode !== 'performance', true);
-    setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    // 6.1: the lowest level shows the same materials as the others, only without their relief.
+    setBuildingLook(true, true, q.mode === 'performance');
+    setTextureQuality('high');
     setSurfaceDetail(QUALITY[q.mode].surfaces);
     setViewLook(q.mode === 'performance' ? 'low' : q.mode === 'pro' ? 'full' : 'view');
     s.batcher.clear();
@@ -683,6 +684,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const all = goals(d, model);
     s.walk.begin(at ?? [...all.filter((l) => l.levelId === levelId), ...all.filter((l) => l.levelId !== levelId)].flatMap((l) => l.list));
     setWalk(true);
+    // The keys are the walk's now, not those of the button that began it.
+    (document.activeElement as HTMLElement | null)?.blur();
     setLabels(false);
   };
   // 6.1: the map is there now: its arrow too.
@@ -711,8 +714,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => {
     if (compact) return;
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
+      const t = e.target as HTMLInputElement;
+      // (Esc has no meaning of its own on a slider, a tick or a list.)
+      if (t && (t.tagName === 'TEXTAREA' || ((t.tagName === 'INPUT' || t.tagName === 'SELECT') && (e.code !== 'Escape' || (t.tagName === 'INPUT' && !/checkbox|range|radio/.test(t.type))))) || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyM') { setPanel(panel === 'ruler' ? null : 'ruler'); return; }
       if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
@@ -848,7 +852,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         {!waiting && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
-          <div className="walk-pad" aria-label="שליטה בסיור">
+          <div className="walk-pad" aria-label="שליטה בסיור" onMouseDown={keepKeys}>
             <button className="btn icon" aria-label="פנייה שמאלה" {...hold('tl')}>↶</button>
             <button className="btn icon" aria-label="קדימה" {...hold('f')}>▲</button>
             <button className="btn icon" aria-label="פנייה ימינה" {...hold('tr')}>↷</button>
@@ -910,7 +914,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         {!compact && panel === 'studio' && st.current && (
           <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
-        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם · חיצים או W/A/S/D: הליכה · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''} · Esc: סיום</div>}
+        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
         {!compact && !walk && (
           <div className="three-hint small top" key="hint">
             גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה · T: מבט על

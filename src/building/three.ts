@@ -36,11 +36,11 @@ export function inFinalLook<T>(fn: () => T): T {
   bV6.on = true; bV6.fresh = true;
   try { return inFinalMaterials(fn); } finally { bV6.on = on; bV6.fresh = false; }
 }
-/** on: the materials of 6.0; sky: the view has a sky around it for metals to reflect (without one they get a small studio of their own). */
-export function setBuildingLook(on: boolean, sky = false) {
-  if (bV6.on === on && v6.sceneEnv === sky) return;
+/** on: the materials of 6.0; sky: the view has a sky around it for metals to reflect (without one they get a small studio of their own); lite: the same materials without relief. */
+export function setBuildingLook(on: boolean, sky = false, lite = false) {
+  if (bV6.on === on && v6.sceneEnv === sky && v6.lite === lite) return;
   bV6.on = on;
-  setV6({ on, sceneEnv: sky });
+  setV6({ on, sceneEnv: sky, lite });
   matCache.clear();
   floorMatCache.clear();
   clearGroupCache();
@@ -571,7 +571,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   }
   // The sheets keep the drawing-like 5.0 look whatever the 3D view's quality is (the look is switched back after).
   // 6.0: design previews (styles, alternatives) use the 6.0 materials.
-  const was = bV6.on, sky = v6.sceneEnv;
+  const was = bV6.on, sky = v6.sceneEnv, lite = v6.lite;
   setBuildingLook(!!extra.rich);
   try {
     renderer.setSize(pxW, pxH, false);
@@ -617,7 +617,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();
-    setBuildingLook(was, sky);
+    setBuildingLook(was, sky, lite);
   }
 }
 
@@ -625,10 +625,10 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
 export async function buildingPicture(...a: Parameters<typeof renderBSnapshot>): Promise<string | null> {
   const [, model, , , , o, , extra] = a;
   if (extra?.rich) {
-    const was = bV6.on, sky = v6.sceneEnv;
+    const was = bV6.on, sky = v6.sceneEnv, lite = v6.lite;
     let all: THREE.Object3D[] = [];
     setBuildingLook(true);
-    try { all = visibleSolids(model, o).map((s) => extra.solid?.(s) ?? solidGroup(s)); } finally { setBuildingLook(was, sky); }
+    try { all = visibleSolids(model, o).map((s) => extra.solid?.(s) ?? solidGroup(s)); } finally { setBuildingLook(was, sky, lite); }
     await surfacesOf(all);
   }
   return renderBSnapshot(...a);

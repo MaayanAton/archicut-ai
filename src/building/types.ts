@@ -435,6 +435,8 @@ export interface Roof extends ElExtra {
   under?: Finish;
   /** 6.1: windows and skylights in the roof. */
   windows?: RoofWindow[];
+  /** 6.1: walls without a height of their own go up to this roof (absent: they end at the eaves, as before 6.1). */
+  walls?: boolean;
   /** 6.1: a roof (or a part of it) made of glass between bars. */
   glass?: RoofGlass;
 }

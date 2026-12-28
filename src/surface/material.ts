@@ -21,8 +21,9 @@ export class SurfaceMaterial extends THREE.MeshPhysicalMaterial {
   folds: THREE.Texture | null = null;
   more: More | null = null;
 
-  constructor(surface: Surface | null = null, o: THREE.MeshPhysicalMaterialParameters = {}) {
-    super({ ...o, roughness: 1, ...(surface ? { map: surface.map, ...(surface.slope ? { normalMap: surface.slope } : {}) } : {}) });
+  /** relief: off at the lowest quality level. */
+  constructor(surface: Surface | null = null, o: THREE.MeshPhysicalMaterialParameters = {}, relief = true) {
+    super({ ...o, roughness: 1, ...(surface ? { map: surface.map, ...(relief && surface.slope ? { normalMap: surface.slope } : {}) } : {}) });
     this.surface = surface;
   }
 

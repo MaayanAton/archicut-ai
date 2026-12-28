@@ -43,7 +43,7 @@ export function quantities(d: BuildingData, m: BuildingModel) {
       row.count++;
       row.length += wm.length;
       // One face: length × height minus the openings.
-      row.faceArea += wm.length * wm.height - wm.openings.reduce((a, om) => a + (om.s1 - om.s0) * om.o.height, 0);
+      row.faceArea += wm.length * wm.height + (wm.over ?? 0) - wm.openings.reduce((a, om) => a + (om.s1 - om.s0) * om.o.height, 0);
       wallMap.set(k, row);
       for (const om of wm.openings) openings.push({ id: om.o.id, level: lm.level.name, type: openingDef(om.o.kind).label, door: om.def.door, width: om.o.width, height: om.o.height, sill: om.o.sill, wallLen: wm.length });
     }

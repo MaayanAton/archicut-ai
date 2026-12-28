@@ -21,6 +21,7 @@ import { goingOf, stairGeom, type StairGeom } from './stairs';
 import { floorRails, stairRails, type NearWall, type RailLine, type StairPlace } from './railings';
 import { stairBody, stairLight, type Loft } from './stairs61';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
+import { faceOf, raisePiece, undersideOf } from './wallTops';
 import { furn, itemLights, itemParts, partColor, type LightDef, type Part } from './furniture';
 import { boxesMeet, difference, intersection } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
@@ -55,7 +56,7 @@ export interface BSolid {
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
 
-export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[]; /** 5.0: zones as drawn (room zones at their room's current extents). */ zones: WallZone[] }
+export interface WallModel { w: Wall; outline: Vec2[]; pieces: Vec2[][]; height: number; length: number; openings: OpeningModel[]; /** 5.0: zones as drawn (room zones at their room's current extents). */ zones: WallZone[]; /** 6.1: the area of one face above that height, up to a sloped roof, mm². */ over?: number }
 
 export interface RoomModel { room: Room; net: Vec2[] | null; area: number; perimeter: number; center: Vec2 }
 
@@ -270,6 +271,54 @@ const cutOut = (ps: BPrim[], by: Vec2[][], ex: { z0?: Lin } = {}): BPrim[] => ps
   if (!near.length) return [p];
   return difference(p.poly, [...(p.holes ?? []), ...near]).map((r) => ({ ...p, poly: r.outer, holes: r.holes.length ? r.holes : undefined }));
 });
+
+/**
+ * 6.1: in the 3D view a ceiling ends where the floor above it begins. Where the height of a storey does not fit the
+ * thickness of the slab above, the two were one inside the other, and their edges flickered on the facade.
+ */
+function ceilingsEnd(solids: BSolid[]) {
+  const floors = solids.filter((s) => s.type === 'slab').flatMap((s) => s.prims.filter((p): p is Extract<BPrim, { t: 'prism' }> => p.t === 'prism' && p.role === 'slab' && !p.z0.cx && !p.z0.cy));
+  for (const s of solids) {
+    if (s.type !== 'ceiling') continue;
+    const was = s.view ?? s.prims;
+    const now = was.flatMap((p): BPrim[] => {
+      if (p.t !== 'prism' || p.z0.cx || p.z0.cy || p.z1.cx || p.z1.cy) return [p];
+      const into = floors.filter((f) => f.z0.c > p.z0.c + 1 && f.z0.c < p.z1.c - 1 && f.z1.c > p.z1.c - 1 && boxesMeet(p.poly, f.poly));
+      if (!into.length) return [p];
+      const under = into.flatMap((f) => cutOut(intersection(p.poly, f.poly).map((r) => ({ ...p, poly: r.outer, holes: undefined, z1: f.z0 })), p.holes ?? []));
+      return [...cutOut([p], into.map((f) => f.poly)), ...under];
+    });
+    if (now.some((p, i) => p !== was[i])) s.view = now;
+  }
+}
+
+/** The gap along the eaves of an older roof is not higher than this above the walls, mm. */
+const EAVES = 350;
+/**
+ * 6.1: walls without a height of their own go up to the sloped roofs over them (Roof.walls; see wallTops). Under a roof
+ * of an older project they end where they did, and the 3D view only closes the gap along the eaves.
+ */
+function wallsUp(d: BuildingData, models: LevelModel[], solids: BSolid[]) {
+  for (const lm of models) {
+    if (!lm.roofs.length) continue;
+    const own = new Map(solids.filter((s) => s.levelId === lm.level.id && (s.type === 'wall' || s.type === 'roof')).map((s) => [s.id, s]));
+    // (Not into the storey above.)
+    const over = models.filter((x) => x.level.elevation > lm.level.elevation + 1000).flatMap((x) => x.gross);
+    for (const { id, g } of lm.roofs) {
+      const r = d.roofs.find((x) => x.id === id)!, roof = own.get(id), under = undersideOf(g.prims), meet: Vec2[][] = [];
+      if (!roof || !under.length || (!r.walls && under.every((u) => !u.z.cx && !u.z.cy))) continue;
+      for (const wm of lm.walls) {
+        const s = own.get(wm.w.id), top = lm.level.elevation + wm.height;
+        if (!s || !boxesMeet(wm.outline, g.outline) || (r.walls ? wm.w.height !== null : Math.abs(r.base - wm.height) > 40)) continue;
+        const near = under.filter((u) => boxesMeet(wm.outline, u.poly)), free = (p: Vec2) => !over.some((q) => pointInPoly(p, q));
+        const up = (list: BPrim[], count = false) => list.flatMap((p) => raisePiece(p, top, near, { most: r.walls ? Infinity : EAVES, free, on: count && p.role === 'wall' ? (poly, rise) => { wm.over = (wm.over ?? 0) + faceOf(poly, rise, wm.w.thickness); } : undefined }));
+        if (r.walls) { if (s.view) s.view = up(s.view); s.prims = up(s.prims, true); if (wm.over) meet.push(wm.outline); } else { const was = s.view ?? s.prims, now = up(was); if (now.some((p, i) => p !== was[i])) s.view = now; }
+      }
+      // The plain triangles at the ends of the roof stay only where no wall stands.
+      if (meet.length) { roof.prims = roof.prims.flatMap((p) => (p.role === 'wall' ? cutOut([p], meet) : [p])); roof.key += `|${JSON.stringify(meet.map((m) => m.map((p) => [Math.round(p.x), Math.round(p.y)])))}`; }
+    }
+  }
+}
 
 /** Plan outline of a furniture item (its footprint rectangle). */
 export function furnitureOutline(f: Furniture): Vec2[] {
@@ -599,6 +648,8 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     on.rails.push(...R.linesAbove.map((l) => ({ ...l, id: s.id })));
     solids.push({ id: s.id, type: 'stair', levelId: up.id, phase: s.phase, ...R.above });
   }
+  wallsUp(d, levelModels, solids);
+  ceilingsEnd(solids);
   const m: BuildingModel = { levels: levelModels, solids, lights, warnings, state };
   cache = { parts, state, m };
   return m;

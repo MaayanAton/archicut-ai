@@ -395,7 +395,7 @@ export class VizEngine {
     this.air.set({ dir: this.sunDir, alt, amount: e.clouds, kind: e.cloudKind ?? 'cumulus', power: e.skyPower, ground: this.landscape?.groundColor ?? GROUND, fine: !this.quickSky });
     const L = this.air.light;
     this.night = L.night;
-    this.fill.intensity = L.night * NIGHT_FILL;
+    this.fillIn(this.early);
     const { c, R } = this.bounds;
     // The sun: a directional light whose shadow covers the project.
     const dir = this.sunDir.clone();
@@ -532,6 +532,8 @@ export class VizEngine {
     // (At once also when the light of the rooms has just come.)
     const known = !!this.inRooms?.known, slow = smooth && dt < 0.6 && way > 0.03 && known === this.knew;
     this.knew = known;
+    const wait = !!this.inRooms && !known && this.air.light.night < 0.3 && !!this.box?.containsPoint(this.camera.position);
+    if (wait !== this.early) this.fillIn(wait);
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
     const k = slow ? 1 - Math.exp(-dt / 0.3) : 1;
     S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
@@ -541,6 +543,17 @@ export class VizEngine {
     else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, g / n, b / n] };
     return Math.min(1, Math.exp(-S.gain * OUTSIDE));
   }
+
+  /**
+   * The light that fills in: at night, so that a project can still be made out; and by day in a room whose own light is
+   * still being worked out, on the ceiling, which would show the dark green of the ground outside.
+   */
+  private fillIn(early: boolean) {
+    const f = this.fill, L = this.air.light, g = 0.45 * (0.2126 * L.sky[0] + 0.7152 * L.sky[1] + 0.0722 * L.sky[2]);
+    this.early = early;
+    if (early) { f.color.setRGB(0, 0, 0); f.groundColor.setRGB(g, g * 0.98, g * 0.94); f.intensity = 1; } else { f.color.setHex(0xdfe8ff); f.groundColor.setHex(0x8a7a66); f.intensity = L.night * NIGHT_FILL; }
+  }
+  private early = false;
 
   /** The camera is all at once somewhere else: the new place is seen as it looks to someone who has been there for a while. */
   arrive() { this.seenAt = 0; }

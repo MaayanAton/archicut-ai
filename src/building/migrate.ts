@@ -196,6 +196,7 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('profile' in r && !['round', 'pointed', 'parabola', 'bell'].includes(r.profile as string)) delete r.profile;
       if ('sides' in r && !isNum(r.sides)) delete r.sides;
       if ('openBelow' in r && typeof r.openBelow !== 'boolean') delete r.openBelow;
+      if ('walls' in r && typeof r.walls !== 'boolean') delete r.walls;
       if ('under' in r) { if (isObj(r.under)) r.under = cleanFinish(r.under, { material: 'plaster', color: '#f4f2ec' }); else delete r.under; }
       if ('windows' in r) {
         const ws = keep(r.windows, (x) => isNum(x.x) && isNum(x.y) && isNum(x.w) && isNum(x.h) && ['window', 'fixed', 'bubble'].includes(x.kind as string), (x) => ({

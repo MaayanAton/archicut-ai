@@ -93,4 +93,30 @@ describe('joined meshes', () => {
     expect(b.group.children.length).toBe(0);
     expect(drawn(content).length).toBe(48);
   });
+
+  it('takes an element out of the picture for a while without joining anything anew', () => {
+    const content = new THREE.Group(), a = item('a', 0, [red, glass]), c = item('c', 900, [red, blue]), e = item('e', 1300, [blue]);
+    content.add(a, c, e);
+    const b = new Batcher(content); b.sync(); b.work(50);
+    const all = drawn(content, b.group), without = drawn(item('a', 0, [red, glass]), item('e', 1300, [blue])), meshes = [...b.group.children];
+    b.lend(c);
+    expect(drawn(content, b.group)).toEqual(without);
+    expect(b.pending).toBe(false);
+    // An edit elsewhere, and what is joined because of it, leave it out too.
+    const f = item('f', 2000, [red]);
+    content.add(f); b.sync();
+    expect(drawn(content, b.group)).toEqual([...without, ...drawn(item('f', 2000, [red]))].sort());
+    b.work(50);
+    expect(drawn(content, b.group)).toEqual([...without, ...drawn(item('f', 2000, [red]))].sort());
+    content.remove(f); b.sync(); b.work(50);
+    b.back(c);
+    expect(drawn(content, b.group)).toEqual(all);
+    // One that is only lent and comes back leaves the very same meshes.
+    b.clear(); b.sync(); b.work(50);
+    const same = [...b.group.children];
+    b.lend(c); b.back(c);
+    expect(drawn(content, b.group)).toEqual(all);
+    expect(b.group.children).toEqual(same);
+    expect(meshes.length).toBe(same.length);
+  });
 });

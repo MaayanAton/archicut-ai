@@ -121,6 +121,7 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
             ))}
           </div>
         )}
+        {form !== 'flat' && <Check checked={!!r.walls} onChange={(v) => upd({ walls: v })}>הקירות מגיעים עד הגג, גם בין החדרים</Check>}
         {form !== 'flat' && form !== 'hip' && form !== 'pyramid' && form !== 'spire' && form !== 'cone' && form !== 'dome' && <Check checked={r.gableWalls} onChange={(v) => upd({ gableWalls: v })}>מילוי גמלונים (הקירות עולים עד הגג בקצוות)</Check>}
         <MaterialPicker label="חומר אחר לכיסוי הגג" value={r.finish ?? richFinish(r.material || 'concrete', r.color)} use={['roof', 'outdoor', 'wall']} projectId={project.id} adv={adv}
           onChange={(fin, rec) => upd({ finish: fin as Finish }, rec)} testId="picker-roof" />
@@ -128,6 +129,10 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
         <ColorField label="צבע" value={r.color} projectId={project.id} onChange={(c) => upd({ color: c })} />
         <RoofUnder r={r} project={project} adv={adv} upd={upd} />
       </details>
+      {form !== 'flat' && !r.walls && (
+        <div className="notice info" data-testid="roof-walls">{Icons.info}<span>הקירות נגמרים בגובה תחתית הגג, ומעליהם נשאר רווח בין החדרים.</span>
+          <button type="button" className="btn sm" onClick={() => upd({ walls: true })}>להעלות אותם עד הגג</button></div>
+      )}
       {f && !f.isRect && form !== 'flat' && <div className="notice info">{Icons.info}<span>קו המתאר אינו מלבן; הגג נבנה על המלבן החוסם.</span></div>}
     </>
   );

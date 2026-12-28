@@ -421,7 +421,8 @@ class Nav {
 
   private pos(k: number): Place { const i = this.cell[k]; return { x: this.x0 + ((i % this.w) + 0.5) * this.c, y: this.y0 + (Math.floor(i / this.w) + 0.5) * this.c, z: this.z[k] }; }
 
-  private find(x: number, y: number, z: number, reach: number): number {
+  /** tight: how much farther a place without elbow room counts, mm. */
+  private find(x: number, y: number, z: number, reach: number, tight = 60): number {
     const { c } = this, a = Math.floor((x - this.x0) / c), b = Math.floor((y - this.y0) / c), R = Math.ceil(reach / c);
     let best = -1, m = Infinity;
     for (let r = 0; r <= R && r * c <= m; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i += Math.abs(j) === r ? 1 : 2 * r || 1) {
@@ -430,13 +431,13 @@ class Nav {
       for (let k = this.first[q * this.w + p]; k >= 0; k = this.next[k]) {
         if (this.bar[k] === NEVER) continue;
         // (Better a little farther than in a corner, and much rather than in a piece of furniture.)
-        const d = Math.hypot(i, j) * c + 1.5 * Math.abs(this.z[k] - z) + (3 - Math.min(3, this.room[k])) * 40 + [0, 60, 700, 1200][this.bar[k]];
+        const d = Math.hypot(i, j) * c + 1.5 * Math.abs(this.z[k] - z) + (3 - Math.min(3, this.room[k])) * 40 + [0, tight, 700, 1200][this.bar[k]];
         if (d < m) { m = d; best = k; }
       }
     }
     return m <= reach + 1500 ? best : -1;
   }
-  near(x: number, y: number, z: number, reach: number): Place | null { const k = this.find(x, y, z, reach); return k < 0 ? null : this.pos(k); }
+  near(x: number, y: number, z: number, reach: number): Place | null { const k = this.find(x, y, z, reach, 400); return k < 0 ? null : this.pos(k); }
 
   /** Looks for ways from a place (A* with a goal, else to every place) until `done` says it is enough. */
   private search(s: number, goal: number, done: (k: number, cost: number) => boolean): { cost: Float32Array; back: Int32Array } {

@@ -1,7 +1,7 @@
 // 6.1: the card of a walk: where one is, a small map with an arrow, rooms to go to, the guided tour, and (closed) how
 // one walks. The same card serves the building and the site.
 
-import { type ReactNode, type RefObject, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useState } from 'react';
 import { type Vec2 } from '../../geometry/vec';
 import type { Goal } from '../../building/tour';
 import type { BuildingModel } from '../../building/model';
@@ -32,12 +32,15 @@ interface Props {
 const Glyph = ({ d }: { d: string }) => <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={d} /></svg>;
 const PLAY = 'M7 4.5v15l12-7.5z', PAUSE = 'M6 5h4v14H6zM14 5h4v14h-4z', STOP = 'M6 6h12v12H6z', NEXT = 'M18 5v14h-2.4v-6L6 19V5l9.6 6V5z', PREV = 'M6 5v14h2.4v-6L18 19V5l-9.6 6V5z';
 
+/** A button that is clicked with the mouse does not take the keys: the arrows and the space bar still belong to the walk. */
+export const keepKeys = (e: MouseEvent) => { if ((e.target as Element).closest('button')) e.preventDefault(); };
+
 export function WalkCard({ place, goals, task, map, settings: s, set, onGo, onTour, onPause, onSkip, onStop, onClose }: Props) {
   // On a phone the card starts as one line, so that the picture stays free.
   const [open, setOpen] = useState(() => window.innerWidth > 720);
   const all = goals.flatMap((g) => g.list), many = all.length > 1;
   return (
-    <section className={`walk-card ${open ? '' : 'shut'}`} aria-label="הסיור" data-testid="walk-card">
+    <section className={`walk-card ${open ? '' : 'shut'}`} aria-label="הסיור" data-testid="walk-card" onMouseDown={keepKeys}>
       <header>
         <button className="btn ghost icon sm fold" aria-expanded={open} aria-label={open ? 'כיווץ חלון הסיור' : 'הרחבת חלון הסיור'} onClick={() => setOpen(!open)}><Glyph d={open ? 'M5 15l7-7 7 7-1.6 1.6L12 11.2l-5.4 5.4z' : 'M5 9l7 7 7-7-1.6-1.6L12 12.8 6.6 7.4z'} /></button>
         <div className="walk-place" aria-live="polite" data-testid="walk-place"><b>{place.title}</b>{place.sub && <span>{place.sub}</span>}</div>
@@ -60,7 +63,7 @@ export function WalkCard({ place, goals, task, map, settings: s, set, onGo, onTo
         {map}
         <div className="walk-go">
           {many && (
-            <select className="input" value="" aria-label="מעבר אל חדר" onChange={(e) => { const g = all.find((x) => x.id === e.target.value); if (g) onGo(g); }}>
+            <select className="input" value="" aria-label="מעבר אל חדר" onChange={(e) => { const g = all.find((x) => x.id === e.target.value); e.target.blur(); if (g) onGo(g); }}>
               <option value="">מעבר אל…</option>
               {goals.map((l) => <optgroup key={l.levelId ?? 'out'} label={l.name}>{l.list.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</optgroup>)}
             </select>
