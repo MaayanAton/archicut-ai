@@ -19,8 +19,10 @@ import { linear } from '../surface/compose';
 import { hedgeMeshes, paintOf, plantMeshes, SITE_PLANTS, type PlantDetail } from '../render6/plants/plants';
 import { lib, MATERIALS, prm } from './library';
 import { siteLook } from './look';
+import { lawnOf } from '../render6/land/lawn';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
+import type { GroundHole } from '../render6/groundHoles';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -131,6 +133,19 @@ export function dugOutline(e: SiteElement): Vec2[] | null {
   return null;
 }
 
+const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
+/** 6.1: where a site is dug out, the ground of the landscape around it is left out too, so it does not show inside the basins. */
+export function siteHoles(model: SiteModel): GroundHole[] {
+  const out: GroundHole[] = [];
+  for (const it of model.items) {
+    const ol = DUG.has(it.e.kind) ? elementOutline(it.e) : [];
+    if (!ol.length) continue;
+    const xs = ol.map((p) => p.x), ys = ol.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    out.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain', r: 0 });
+  }
+  return out;
+}
+
 type Bx = [number, number, number, number];
 const boxOf = (p: Vec2[]): Bx => { const b: Bx = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of p) { b[0] = Math.min(b[0], q.x); b[1] = Math.min(b[1], q.y); b[2] = Math.max(b[2], q.x); b[3] = Math.max(b[3], q.y); } return b; };
 const meet = (a: Bx, b: Bx) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -174,7 +189,8 @@ function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainMod
     const m = new THREE.Mesh(tex ? boxUV(geo0, tex) : geo0, tex ? offsetMaterial(finishMaterial(tex)) : groundMaterial(sf.color));
     m.receiveShadow = true;
     // Blades of grass grow here (render6/land/meadow.ts).
-    if (tex?.material === 'grass-natural') m.userData.lawn = tex.color;
+    const lawn = tex && lawnOf(tex);
+    if (lawn) m.userData.lawn = lawn;
     m.userData.id = id;
     m.userData.surface = true;
     g.add(m);

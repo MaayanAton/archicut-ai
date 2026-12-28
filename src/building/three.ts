@@ -15,6 +15,7 @@ import { surfacesOf } from '../surface/store';
 import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
+import { lawnOf, type Lawn } from '../render6/land/lawn';
 
 // ---------------------------------------------------------------- 6.0 look
 
@@ -321,7 +322,7 @@ export function solidGroup(s: BSolid): THREE.Group {
   const key = `${s.id}|${s.key ?? keyOf(s.prims)}`;
   const hit = bV6.fresh ? undefined : groupCache.get(key);
   if (hit) return hit;
-  const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean }>();
+  const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean; lawn: Lawn | null }>();
   const out: Buckets = {
     add(color, role, pos, uv, floor, tex, gt, smooth = false) {
       const k = `${tex ? `T|${finishKey(tex)}` : floor ? `F|${floor.material}|${color}|${floor.tileW}|${floor.tileH}` : `${color}|${role}|${gt ?? ''}`}${smooth ? '|s' : ''}`;
@@ -329,7 +330,7 @@ export function solidGroup(s: BSolid): THREE.Group {
       if (!b) {
         const mat = tex ? finishMaterial(tex) : floor ? floorMaterial(floor) : bMaterial(color, role, gt, smooth);
         const clearTex = tex && (mat as THREE.MeshStandardMaterial).transparent;
-        b = { mat, pos: [], uv: floor || tex ? [] : null, role: clearTex ? 'glass' : role, smooth };
+        b = { mat, pos: [], uv: floor || tex ? [] : null, role: clearTex ? 'glass' : role, smooth, lawn: tex && bV6.on ? lawnOf(tex) : null };
         buckets.set(k, b);
       }
       b.pos.push(...pos);
@@ -379,6 +380,8 @@ export function solidGroup(s: BSolid): THREE.Group {
     else g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, b.mat);
     mesh.userData.id = s.id;
+    // Blades of grass grow here (render6/land/meadow.ts).
+    if (b.lawn) mesh.userData.lawn = b.lawn;
     const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen' || b.role === 'water';
     mesh.castShadow = !clear;
     mesh.receiveShadow = !clear;

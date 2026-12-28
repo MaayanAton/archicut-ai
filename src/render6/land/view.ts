@@ -11,6 +11,7 @@ import type { Resolved } from '../../materials/finish';
 import { withHoles } from '../groundHoles';
 import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
+import type { Lawn } from './lawn';
 import { grain, type Land, type LandPictures, type LandShape } from './land';
 import LandWorker from './worker?worker&inline';
 
@@ -226,8 +227,39 @@ function shades(layer: number, cells: number): Float32Array {
   return out;
 }
 
-/** The flat ground around the project, up to where the far land begins (radius: distance of that edge by direction, m). */
-export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, radius: (a: number) => number): NearLand {
+/** Seen from above for the blades of grass (meadow.ts): the colours of the flat ground, and how long its grass is (mm). */
+function fromAbove(turn: { value: THREE.Vector2 }, long: number): THREE.ShaderMaterial {
+  return withHoles(new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, vertexColors: true, uniforms: { base: { value: 0 }, part: { value: 0 }, landGrain: { value: grains() }, landTurn: turn },
+    vertexShader: `#include <common>
+uniform float base;
+uniform vec2 landTurn;
+varying float vZ;
+varying vec3 vTone;
+varying vec2 vLandAt;
+void main() {
+  vec3 transformed = position;
+  vec4 w = modelMatrix * vec4(transformed, 1.0);
+  vZ = (w.z - base) * 0.001; vTone = color;
+  vLandAt = vec2(position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y) * 0.001;
+  gl_Position = projectionMatrix * viewMatrix * w;
+#include <worldpos_vertex>
+}`,
+    fragmentShader: `#include <common>
+uniform float part;
+varying float vZ;
+varying vec3 vTone;
+varying vec2 vLandAt;
+${FINE_GLSL}
+void main() {
+  vec4 kind = vec4(1.0, 0.0, 0.0, 0.0), f = landFine(vLandAt, kind);
+  gl_FragColor = part < 0.5 ? vec4(vTone * landHue(f, kind), vZ) : vec4(${(long / 255).toFixed(4)} * clamp(0.85 + 0.6 * f.w, 0.4, 1.45), 0.0, 0.0, 1.0);
+}`,
+  }));
+}
+
+/** The flat ground around the project, up to where the far land begins (radius: distance of that edge by direction, m). long: length of its grass, mm. */
+export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, long: number, radius: (a: number) => number): NearLand {
   const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
   const colour = land.near(at), uv = new Float32Array(n * 2), size = TURF[kind].size;
@@ -273,6 +305,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   mesh.position.set(place.cx, place.cy, place.z - 30);
   mesh.receiveShadow = true;
   mesh.userData.ground = true;
+  if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, long) } satisfies Lawn;
   mesh.name = 'near-ground';
   return { mesh, kind, map: s.map };
 }

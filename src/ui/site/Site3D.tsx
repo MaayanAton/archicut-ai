@@ -17,13 +17,13 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, presetDir, siteBounds, siteHoles, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
-import { elementOutline, elementPath } from '../../site/outline';
+import { elementPath } from '../../site/outline';
 import { closestOnSegment } from '../../site/poly';
 
 /** Streets and paths a walkthrough can start on. */
@@ -31,7 +31,6 @@ const WALKWAYS = new Set(['road', 'street-shared', 'path', 'path-stepping']);
 import type { GroundHole } from '../../render6/groundHoles';
 
 /** Kinds whose ground is dug out (basins). */
-const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
 import { setBuildingLook } from '../../building/three';
 import { onTextureLoaded, setTextureQuality } from '../../materials/three';
 import { setSurfaceDetail } from '../../surface/store';
@@ -385,7 +384,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     joinedFor.current = qKey;
     s.batcher.sync();
     if (fresh) s.batcher.work(Infinity);
-    s.eng.touchShadows();
+    s.eng.changed();
     const b = siteBounds(model, s.terrain.userData.zMin as number);
     s.bounds = { c: b.c, R: b.R };
     // The landscape around the site meets it at the lowest point of its edge.
@@ -398,16 +397,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     if (!Number.isFinite(edgeZ)) edgeZ = model.terrain.base;
     // The landscape's near ground lies just below the site; where the site's ground is dug out (ponds, pools,
     // fountains) it is left out too, so it does not show inside the basins.
-    const holes: GroundHole[] = [];
+    const holes = siteHoles(model);
     holesRef.current = holes;
-    for (const it of model.items) {
-      if (!DUG.has(it.e.kind)) continue;
-      const ol = elementOutline(it.e);
-      if (!ol.length) continue;
-      const xs = ol.map((p) => p.x), ys = ol.map((p) => p.y);
-      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-      holes.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain', r: 0 });
-    }
     setGroundHoles(holes);
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);

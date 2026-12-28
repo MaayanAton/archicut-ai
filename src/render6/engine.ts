@@ -20,6 +20,7 @@ import { DEFAULT_SUN, sunAzAlt, sunVector } from './sun';
 import { MOON, Sky, SkyDome, type SkyUniforms } from './sky';
 import { cloudsReady, type CloudKind } from './clouds';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
+import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
 import { halfTable } from '../tracer/half';
 import { FinishPass } from './finish';
@@ -83,10 +84,12 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  * night exposure gives a warm, readable room without burning out the surfaces near the fitting.
  */
 export const LAMP_I = 5e6;
-/** Land without a landscape: dry grass. */
 // The air over the land, as in land/view.ts: blue light is scattered most.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
 
+/** Strength of the light from everywhere at night. */
+const NIGHT_FILL = 0.25;
+/** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
@@ -116,6 +119,8 @@ export class VizEngine {
   /** Inside a building the sky light is weaker (it only enters through openings). */
   interior = 0;
   private landKey = '';
+  /** 6.1: blades of grass around the camera (null: the level has none). */
+  private meadow: Meadow | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private cubeRT: THREE.WebGLCubeRenderTarget | null = null;
   private envDirty = true;
@@ -194,6 +199,9 @@ export class VizEngine {
   };
   onRestored: (() => void) | null = null;
 
+  /** 6.1: the things of the project changed: their shadows, and where grass can grow. */
+  changed() { this.touchShadows(); this.meadow?.touch(); }
+
   /** Something that casts a shadow changed (or the sun moved). */
   touchShadows() { this.renderer.shadowMap.needsUpdate = true; }
 
@@ -214,6 +222,9 @@ export class VizEngine {
     this.landKey = '';
     this.envDirty = true;
     this.touchShadows();
+    if (this.meadow) { this.scene.remove(this.meadow.group); this.meadow.dispose(); }
+    this.meadow = Meadow.for(mode, this.renderer, this.scene, this.sky, this.q.wind);
+    if (this.meadow) this.scene.add(this.meadow.group);
     this.buildPasses();
     this.resize(this.size.w, this.size.h);
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
@@ -341,7 +352,8 @@ export class VizEngine {
     const u = this.sky, sky = 0.2126 * L.sky[0] + 0.7152 * L.sky[1] + 0.0722 * L.sky[2], dim = 0.35 + 0.65 * (1 - L.night);
     u.landDir.value.copy(moon ? MOON : dir);
     u.landSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
-    u.landSky.value.setRGB(...(L.sky.map((v) => (v * 0.55 + sky * 0.45) * dim) as [number, number, number]));
+    // (At night also the faint light by which a project can still be made out: see syncFar.)
+    u.landSky.value.setRGB(...(L.sky.map((v, i) => (v * 0.55 + sky * 0.45) * dim + [this.fill.color.r, this.fill.color.g, this.fill.color.b][i] * L.night * NIGHT_FILL) as [number, number, number]));
     this.farSun.position.copy(moon ? MOON : dir).multiplyScalar(1e6);
     this.farSun.color.copy(this.sun.color);
     this.farSun.intensity = this.sun.intensity;
@@ -379,6 +391,7 @@ export class VizEngine {
     // Over a whole neighbourhood there is air enough to be seen.
     this.scene.fog = R > 90000 ? this.far.fog : null;
     this.landscape.setLight(this.night);
+    this.meadow?.touch();
     this.envDirty = true;
     this.placeSun();
   }
@@ -414,6 +427,19 @@ export class VizEngine {
 
   /** The lights of the scene as the live view uses them. */
   get lightState() { return { lamps: this.lampDefs, lampK: this.lampK, windows: this.windows, sun: this.sun, sunDir: this.sunDir.clone(), box: this.box }; }
+
+  /**
+   * The grass around the camera of a final picture (w × h px, pano: all around), as shapes; roots: everything that is in
+   * the picture. Null: no lawn is near. To be disposed when the picture was read.
+   */
+  grassFor(roots: THREE.Object3D[], camera: THREE.Camera, w: number, h: number, pano = false) {
+    this.ensureLandscape();
+    const cam = camera.clone() as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera) return null;
+    cam.clearViewOffset(); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    return grassFor(this.renderer, [...roots, ...(this.landscape ? [this.landscape.near] : [])], new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld), (b) => pano || f.intersectsBox(b));
+  }
 
   /**
    * The sky and the landscape all around as light: an equirectangular picture (z up, first column at −X, first row
@@ -596,7 +622,7 @@ export class VizEngine {
     }
     this.scene.background = this.farOn ? null : (this.plainBackground ?? this.hazeColor());
     this.scene.environmentIntensity = (1 - this.interior * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
-    this.fill.intensity = this.night * 0.25;
+    this.fill.intensity = this.night * NIGHT_FILL;
   }
 
   /**
@@ -606,7 +632,7 @@ export class VizEngine {
   ready(kind: 'quick' | 'full' | 'fine'): boolean {
     const { programs: p, asked: a, q } = this;
     this.ensureLandscape();
-    if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); }
+    if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); if (this.meadow) p.ask(flats(this.meadow.ahead), this.scene, this.camera, this.sceneRT); }
     // The sky's light is made from the far layer, and the programs of the scene are made for a scene with that light.
     if (!p.ready) return false;
     this.updateEnvironment(kind === 'quick');
@@ -670,6 +696,9 @@ export class VizEngine {
     return (this.spares[i] ??= new THREE.WebGLRenderTarget(this.canvas.width, this.canvas.height, { type: THREE.HalfFloatType, depthBuffer: false }));
   }
 
+  /** Effects that draw the scene again with materials of their own: without the blades of grass, which need theirs. */
+  private plainly(fn: () => void) { if (this.meadow) this.meadow.without(fn); else fn(); }
+
   private draw(o: Partial<Frame>) {
     const f: Frame = { scale: 1, ao: this.q.ao, glow: true, dof: true, aa: true, ...o };
     const r = this.renderer, A = this.sceneRT, cam = this.camera;
@@ -680,6 +709,7 @@ export class VizEngine {
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
     NIGHT.value = this.lampK;
+    this.meadow?.update(cam, Math.round(A.height * f.scale));
     const auto = r.autoClear;
     r.autoClear = false;
     A.viewport.set(0, 0, Math.round(A.width * f.scale), Math.round(A.height * f.scale));
@@ -691,8 +721,8 @@ export class VizEngine {
     if (this.depthFirst) this.depthFirst.visible = false;
     // The effects: each one reads the picture and writes the next.
     let at = A;
-    if (f.ao && this.gtao) { const to = this.spare(at); this.gtao.camera = cam; this.gtao.render(r, to, at, 0, false); at = to; }
-    if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); this.bokeh.camera = cam; this.bokeh.render(r, to, at, 0, false); at = to; }
+    if (f.ao && this.gtao) { const to = this.spare(at); const g = this.gtao; g.camera = cam; this.plainly(() => g.render(r, to, at, 0, false)); at = to; }
+    if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); const b = this.bokeh; b.camera = cam; this.plainly(() => b.render(r, to, at, 0, false)); at = to; }
     if (f.glow && this.bloom) this.bloom.render(r, at, at, 0, false);
     const last = f.aa ? this.aaPass : null;
     this.finish.part = f.scale;
@@ -909,6 +939,7 @@ export class VizEngine {
 
   dispose() {
     this.landscape?.dispose();
+    this.meadow?.dispose();
     this.envRT?.dispose();
     this.cubeRT?.dispose();
     this.pmrem.dispose();

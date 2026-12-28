@@ -480,7 +480,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     joinedFor.current = qKey;
     s.batcher.sync();
     if (fresh) s.batcher.work(Infinity);
-    s.eng.touchShadows();
+    s.eng.changed();
     // Curtains that move gently in the wind keep the view redrawing (balanced quality and above).
     let windy = false;
     if (so.wind) s.content.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.Material | undefined)?.userData; if (!windy && (u?.cloth || u?.moving)) windy = true; });

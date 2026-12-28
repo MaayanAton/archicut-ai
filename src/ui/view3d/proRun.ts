@@ -40,7 +40,8 @@ export async function start(r: ProRequest): Promise<void> {
   try {
     const { roots, holes, done } = await r.scene();
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
-    const scene = await extractScene(traceInput(eng, { roots, holes, envWidth: 1024 }), { texMax: 1024, texBudget: mem <= 4 ? 48e6 : 96e6, ...seenBy(r) }).finally(done);
+    const grass = eng.grassFor(roots, r.camera, r.w, r.h, r.pano);
+    const scene = await extractScene(traceInput(eng, { roots: grass ? [...roots, grass.root] : roots, holes, envWidth: 1024 }), { texMax: 1024, texBudget: mem <= 4 ? 48e6 : 96e6, ...seenBy(r) }).finally(() => { done?.(); grass?.dispose(); });
     // Closed while the scene was being read.
     if (!usePro.getState().preparing) return;
     const src = renderSource(eng, r.camera, scene, { w: r.w, h: r.h, lens: r.lens, focus: r.focus, pano: r.pano });

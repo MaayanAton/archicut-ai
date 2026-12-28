@@ -17,8 +17,8 @@ const FEWEST = 2;
 function joins(m: THREE.Mesh): boolean {
   const mat = m.material as THREE.Material;
   if (!m.isMesh || Array.isArray(m.material) || (m as unknown as { isInstancedMesh?: boolean }).isInstancedMesh || (m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) return false;
-  // Curtains sway in their own frame, so their place must stay outside the geometry.
-  if (mat.transparent || (mat as THREE.MeshPhysicalMaterial).transmission > 0 || mat.userData.cloth || mat.userData.moving || m.userData.alone) return false;
+  // Curtains sway in their own frame, so their place must stay outside the geometry. Lawns are looked for by their marks.
+  if (mat.transparent || (mat as THREE.MeshPhysicalMaterial).transmission > 0 || mat.userData.cloth || mat.userData.moving || m.userData.alone || m.userData.lawn) return false;
   const g = m.geometry;
   return !!g.getAttribute('position') && !!g.getAttribute('normal') && !Object.keys(g.morphAttributes).length;
 }

@@ -187,7 +187,7 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 /** The sky of the chosen moment: fills the uniforms, and says how the sun and the sky light the scene. */
 export class Sky {
   readonly u: SkyUniforms = skyUniforms();
-  light: SkyLight = { sun: [0, 0, 0], sky: [0, 0, 0], haze: [0, 0, 0], night: 0, exposure: 0.85 };
+  light: SkyLight = { sun: [0, 0, 0], sky: [0, 0, 0], haze: [0, 0, 0], night: 0, exposure: 1 };
   private air = new Atmosphere();
   private key = '';
   private kind = '';
@@ -217,7 +217,7 @@ export class Sky {
     this.light = {
       sun: c3((i) => k * sun[i] * veil * o.power), sky: c3((i) => sky[i] * o.power),
       haze: c3((i) => (k * horizon[i] * deep * (1 - oc * 0.85) + grey * 0.6 * deep * oc * 0.85 + [0.024, 0.027, 0.046][i] * night) * o.power),
-      night, exposure: 0.85 + 0.9 * night,
+      night, exposure: 1 + 0.75 * night,
     };
     u.dusk.value = dusk; u.night.value = night; u.skyIntensity.value = o.power;
     // The disc is far brighter than what a picture can hold: enough for a glow, not for a burnt hole.

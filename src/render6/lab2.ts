@@ -83,7 +83,7 @@ function camera(s: Shot, box: THREE.Box3, aspect: number) {
 }
 
 async function finish(e: VizEngine, s: Shot, W: number, H: number) {
-  e.render(); e.render();
+  e.changed(); e.render(); e.render();
   await drawnFully(() => e.render());
   await e.skyReady();
   const canvas = s.samples ? await e.progressiveStill(W, H, s.samples, () => {}) : e.canvas;
@@ -186,6 +186,7 @@ async function site(d: SiteData, s: Shot = {}) {
   const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, m.terrain.base), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
   e.setCamera(camera(s, box, W / H));
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
+  holes = sThree.siteHoles(m); setGroundHoles(holes);
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);
 }
@@ -239,10 +240,12 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
 }
 
 /** The last scene shown by building() or site(), rendered by the light simulation (for looking at results). */
-async function trace(o: { w?: number; h?: number; spp?: number; settle?: number; depth?: number; exposure?: number; balance?: number; glow?: number; lens?: number; focus?: number; envW?: number; threads?: number; clean?: boolean; pano?: boolean; tex?: number; white?: number; level?: FinalLevel; band?: number; name?: string } = {}) {
+async function trace(o: { w?: number; h?: number; spp?: number; settle?: number; depth?: number; exposure?: number; balance?: number; glow?: number; lens?: number; focus?: number; envW?: number; threads?: number; clean?: boolean; pano?: boolean; tex?: number; white?: number; level?: FinalLevel; band?: number; name?: string; grass?: boolean } = {}) {
   const lv = o.level ? FINAL[o.level] : null;
   const e = eng!, W = o.w ?? 480, H = o.h ?? 320, t0 = performance.now(), cam = e.camera as THREE.PerspectiveCamera;
-  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes, envWidth: o.envW ?? 1024 }), { texMax: o.tex ?? 1024, texBudget: 96e6, ...seenBy({ camera: cam, w: W, h: H, pano: !!o.pano }) });
+  const roots = e.scene.children.filter((x) => x.userData.lab), grass = o.grass === false ? null : e.grassFor(roots, cam, W, H, !!o.pano);
+  const scene = await extractScene(traceInput(e, { roots: grass ? [...roots, grass.root] : roots, holes, envWidth: o.envW ?? 1024 }), { texMax: o.tex ?? 1024, texBudget: 96e6, ...seenBy({ camera: cam, w: W, h: H, pano: !!o.pano }) });
+  grass?.dispose();
   const t1 = performance.now(), log: string[] = [];
   const job = new RenderJob({
     ...renderSource(e, cam, scene, { w: W, h: H, lens: o.lens ?? 0, focus: o.focus ?? 5000, pano: o.pano }),

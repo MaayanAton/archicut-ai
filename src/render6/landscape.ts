@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from './noise';
 import { Land, type LandKind, type LandShape } from './land/land';
+import type { Lawn } from './land/lawn';
 import { FarLand, nearLand, type LandPlace, type Turf } from './land/view';
 import { standing, Trees, type Growth } from './land/trees';
 import { farWater } from './land/water';
@@ -159,6 +160,8 @@ type Where = (u: number, v: number, h: number, wood: number, bare: number) => bo
 interface HouseBand { kind: 'med' | 'house' | 'tower' | 'farm'; count: number; r0: number; r1: number; where?: Where }
 interface Scenery {
   kind: LandKind; turf: Turf;
+  /** Length of the grass around the project, mm (usual: a meadow, 100). */
+  grass?: number;
   /** Haze: from this distance on (m) the land has mostly taken the colour of the horizon. */
   fog: number;
   houses?: HouseBand[];
@@ -177,10 +180,10 @@ const SCENERY: Record<LandscapeId, Scenery> = {
   hills: { kind: 'hills', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 14, r0: 400, r1: 3000 }], trees: { woods: [['oak', 3], ['olive', 2], ['round', 2]], lone: [['cypress', 5], ['olive', 3], ['round', 2]], many: 1500, alone: 420, close: 5 } },
   fields: { kind: 'fields', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 16, r0: 220, r1: 3000 }], trees: { woods: [['round', 3], ['poplar', 2], ['oak', 1]], lone: [['round', 2], ['oak', 1]], many: 1100, alone: 60, close: 3 } },
   rural: { kind: 'rural', turf: 'grass', fog: 15000, houses: [{ kind: 'farm', count: 60, r0: 220, r1: 3000 }], trees: { woods: [['round', 3], ['cypress', 1], ['oak', 2]], lone: [['round', 2], ['citrus', 3], ['cypress', 1]], many: 1200, alone: 200, close: 6 } },
-  garden: { kind: 'garden', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 2], ['ficus', 2]], lone: [['round', 3], ['jacaranda', 1], ['oak', 1], ['citrus', 1]], many: 900, alone: 420, close: 7 } },
-  park: { kind: 'park', turf: 'grass', fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 3], ['pine', 1]], lone: [['oak', 3], ['round', 3], ['pine', 1], ['jacaranda', 1]], many: 900, alone: 480, close: 7 } },
-  urban: { kind: 'urban', turf: 'grass', fog: 10000, houses: [{ kind: 'tower', count: 420, r0: 260, r1: 4200 }, { kind: 'house', count: 160, r0: 90, r1: 600 }], trees: { woods: [['round', 1]], lone: [['ficus', 3], ['round', 2], ['date', 1]], many: 200, alone: 420, close: 4, reach: 900 } },
-  neighborhood: { kind: 'neighborhood', turf: 'grass', fog: 11000, houses: [{ kind: 'house', count: 620, r0: 0, r1: 2400 }], trees: { woods: [['round', 2], ['pine', 1]], lone: [['round', 3], ['ficus', 2], ['cypress', 1], ['date', 1], ['citrus', 1]], many: 300, alone: 900, close: 5, reach: 1300 } },
+  garden: { kind: 'garden', turf: 'grass', grass: 60, fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 2], ['ficus', 2]], lone: [['round', 3], ['jacaranda', 1], ['oak', 1], ['citrus', 1]], many: 900, alone: 420, close: 7 } },
+  park: { kind: 'park', turf: 'grass', grass: 60, fog: 12000, houses: [{ kind: 'house', count: 50, r0: 600, r1: 2500 }], trees: { woods: [['round', 3], ['oak', 3], ['pine', 1]], lone: [['oak', 3], ['round', 3], ['pine', 1], ['jacaranda', 1]], many: 900, alone: 480, close: 7 } },
+  urban: { kind: 'urban', turf: 'grass', grass: 60, fog: 10000, houses: [{ kind: 'tower', count: 420, r0: 260, r1: 4200 }, { kind: 'house', count: 160, r0: 90, r1: 600 }], trees: { woods: [['round', 1]], lone: [['ficus', 3], ['round', 2], ['date', 1]], many: 200, alone: 420, close: 4, reach: 900 } },
+  neighborhood: { kind: 'neighborhood', turf: 'grass', grass: 60, fog: 11000, houses: [{ kind: 'house', count: 620, r0: 0, r1: 2400 }], trees: { woods: [['round', 2], ['pine', 1]], lone: [['round', 3], ['ficus', 2], ['cypress', 1], ['date', 1], ['citrus', 1]], many: 300, alone: 900, close: 5, reach: 1300 } },
   desert: { kind: 'desert', turf: 'sand', fog: 22000, trees: { lone: [['date', 1], ['shrub', 4]], many: 0, alone: 110, close: 2, reach: 900 } },
   lake: { kind: 'lake', turf: 'grass', fog: 16000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }], trees: { woods: [['conifer', 3], ['round', 3], ['poplar', 1]], lone: [['round', 2], ['willow', 1], ['poplar', 1]], many: 2600, alone: 260, close: 4 } },
   river: { kind: 'river', turf: 'grass', fog: 14000, houses: [{ kind: 'farm', count: 18, r0: 300, r1: 2500, where: (_u, _v, h) => h > 1 }], trees: { woods: [['round', 3], ['poplar', 2]], lone: [['willow', 2], ['poplar', 2], ['round', 3], ['shrub', 2]], many: 900, alone: 420, close: 5 } },
@@ -199,10 +202,12 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const disposables: { dispose(): void }[] = [];
 
   // The ground on which the project stands, and the land from there to the horizon.
-  const plate = nearLand(land, place, sky, S.turf, S.fog * M, inner), ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', plate);
+  const plate = nearLand(land, place, sky, S.turf, S.fog * M, S.grass ?? 100, inner), ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', plate);
   near.add(plate.mesh);
   far.add(ground.group);
   disposables.push(ground, plate.mesh.geometry, plate.mesh.material);
+  const cover = (plate.mesh.userData.lawn as Lawn | undefined)?.cover;
+  if (cover) disposables.push(cover);
 
   const water = farWater(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', ground), waterZ = land.water === null ? null : o.groundZ + land.water * M;
   if (water) { far.add(water.mesh); disposables.push(water); }
