@@ -72,7 +72,7 @@ describe('order of frames', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
   /** An engine that only notes what it was asked to draw. */
-  function setup(o: { animated?: boolean; idle?: number; mirror?: number; until?: (kind: string) => number; cost?: { quick: number; full: number } } = {}) {
+  function setup(o: { animated?: boolean; idle?: number; mirror?: number; until?: (kind: string) => number; cost?: { quick: number; full: number; first?: number } } = {}) {
     const log: string[] = [];
     const gl = { getExtension: () => null, fenceSync: () => ({}), flush: () => {}, getSyncParameter: () => 1, deleteSync: () => {}, SIGNALED: 1 };
     const eng = {
@@ -92,7 +92,7 @@ describe('order of frames', () => {
         const n = log.length;
         each?.();
         live.tick(t);
-        t += o.cost && log.length > n ? o.cost[log.at(-1)!.startsWith('quick') ? 'quick' : 'full'] : 16;
+        t += !o.cost || log.length === n ? 16 : log.length === 1 && o.cost.first ? o.cost.first : o.cost[log.at(-1)!.startsWith('quick') ? 'quick' : 'full'];
       }
     };
     return { live, eng, log, run };
@@ -146,6 +146,18 @@ describe('order of frames', () => {
     expect(log).toEqual([]);
     run(100);
     expect(log).toEqual(['level -1', 'full']);
+  });
+
+  it('is not put off by a slow first frame, which also loads programs and pictures', () => {
+    const { live, log, run } = setup({ cost: { quick: 30, full: 60, first: 5000 } });
+    run(9000);
+    expect(log.slice(0, 3)).toEqual(['full', 'full', 'fine 0']);
+    expect(log.at(-1)).toBe('fine 5 shown');
+    expect(live.full).toBeLessThan(100);
+    // A machine that is really that slow is asked three times at most, and then left alone.
+    const slow = setup({ cost: { quick: 220, full: 700 } });
+    slow.run(9000);
+    expect(slow.log).toEqual(['full', 'full', 'full']);
   });
 
   it('a change in the middle of the fine frames starts them again', () => {

@@ -4,11 +4,11 @@ const { BASE, check, start, done } = require('./lib.cjs');
 const SHOTS = process.env.SHOTS || '';
 
 (async () => {
-  const { browser, page, errors } = await start({ width: 1280, height: 760 });
+  const { browser, page, errors } = await start({ width: 1200, height: 640 });
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => {
     if (location.protocol === 'about:' || localStorage.getItem('archicut-6-quality')) return;
-    localStorage.setItem('archicut-6-quality', 'balanced'); localStorage.setItem('archicut-6-quality-auto', '0');
+    localStorage.setItem('archicut-6-quality', 'performance'); localStorage.setItem('archicut-6-quality-auto', '0');
   });
   await page.reload();
   await page.locator('.proj-card .name', { hasText: 'הדגמה 6.0' }).first().click();
@@ -72,7 +72,8 @@ const SHOTS = process.env.SHOTS || '';
 
   // ---- editing: the picture follows the furniture while it is dragged
   await page.getByRole('button', { name: 'בית בובות' }).click();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(600);
+  await until(/^fine 8\/8$/);
   const spot = await canvas.evaluate((c) => c.dataset.vp.split(' ').map(Number));
   const px = (x, y, z) => { const f = (r) => spot[r] * x + spot[4 + r] * y + spot[8 + r] * z + spot[12 + r], w = f(3); return { x: box.x + ((f(0) / w + 1) / 2) * box.width, y: box.y + ((1 - f(1) / w) / 2) * box.height }; };
   const target = await page.evaluate(async () => {
@@ -88,6 +89,7 @@ const SHOTS = process.env.SHOTS || '';
     const p = px(target.x, target.y, target.z);
     await page.mouse.click(p.x, p.y);
     await page.waitForTimeout(500);
+    await until(/^fine 8\/8$/);
     const chosen = await page.locator('.three-hint').first().innerText();
     const a = await picture();
     await page.mouse.move(p.x, p.y); await page.mouse.down();
@@ -99,8 +101,9 @@ const SHOTS = process.env.SHOTS || '';
     await until(/^fine 8\/8$/);
     check(apart(b, await picture()) < 2.5, 'the picture after the drag is the one that was shown while dragging');
     await page.keyboard.press('Control+z');
-    await page.waitForTimeout(1500);
-    check(apart(a, await picture()) < 1.5, 'undo brings it back');
+    await page.waitForTimeout(600);
+    await until(/^fine 8\/8$/);
+    check(apart(a, await picture()) < 1.5, `undo brings it back (${apart(a, await picture()).toFixed(2)})`);
   }
 
   // ---- night from the bar of the hours
@@ -147,17 +150,25 @@ const SHOTS = process.env.SHOTS || '';
   check(await card.isVisible() && Date.now() - t0 < 1000, `the page answers in the meantime (${Date.now() - t0} ms)`);
   check((await card.getByRole('combobox', { name: 'איכות תלת־ממד' }).inputValue()) === 'performance', 'the chosen level is kept after a reload');
   await page.keyboard.press('Escape');
-  await wait.waitFor({ state: 'hidden' });
+  await wait.waitFor({ state: 'hidden', timeout: 60000 });
   const s2 = await until(/^(rest|fine)/);
   check(/rest|fine/.test(s2), `then the picture appears (${s2})`);
   await until(/^fine 8\/8$/);
-  const lit = await picture();
+  // The lamps of the rooms light a table that is there anyway: night needs no new programs.
+  const lit = await picture(), t1 = Date.now();
   await page.getByRole('button', { name: 'לילה', exact: true }).click();
-  await page.waitForTimeout(700);
-  check(await wait.isVisible() && apart(lit, await picture()) < 1, 'lighting the lamps keeps the last picture until their programs are ready');
-  await wait.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(500);
-  check(apart(lit, await picture()) > 10, 'and then it is night');
+  while (apart(lit, await picture()) < 10 && Date.now() - t1 < 15000) await page.waitForTimeout(50);
+  const told = await wait.isVisible();
+  check(!told && apart(lit, await picture()) > 10, `lighting the lamps needs no preparing (${((Date.now() - t1) / 1000).toFixed(1)} s)`);
+  await until(/^fine 8\/8$/);
+  const night = await picture();
+  await menu.click();
+  await card.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('balanced');
+  await wait.waitFor({ state: 'visible' });
+  check(apart(night, await picture()) < 1, 'another quality level keeps the last picture until its programs are ready');
+  await wait.waitFor({ state: 'hidden', timeout: 60000 });
+  const s3 = await until(/^(rest|fine)/);
+  check(/rest|fine/.test(s3) && apart(lit, await picture()) > 10, `and then the view is there again, still at night (${s3})`);
 
   done(errors);
   await browser.close();

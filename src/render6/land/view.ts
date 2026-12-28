@@ -31,12 +31,15 @@ export function landMatrix(p: LandPlace): THREE.Matrix4 {
 }
 
 let grainTex: THREE.DataArrayTexture | null = null;
-/** Fine structure of meadows, rock, woods and sand (made once). */
-function grains(): THREE.DataArrayTexture {
-  if (grainTex) return grainTex;
+/** Fine structure of meadows, rock, woods and sand (made once). sharp: how clear it stays where the ground is seen at a flat angle. */
+function grains(sharp?: number): THREE.DataArrayTexture {
+  if (grainTex) {
+    if (sharp && grainTex.anisotropy !== sharp) { grainTex.anisotropy = sharp; grainTex.needsUpdate = true; }
+    return grainTex;
+  }
   const n = 512, t = new THREE.DataArrayTexture(grain(n), n, n, 4);
   t.format = THREE.RGBAFormat; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = sharp ?? 4;
   t.needsUpdate = true;
   return (grainTex = t);
 }
@@ -55,12 +58,24 @@ const FINE_GLSL = /* glsl */ `
 uniform sampler2DArray landGrain;
 /** How uneven the grass is: 1 for a meadow, less for a lawn that is looked after; 0 = an even surface without any structure. */
 uniform float landWild;
+// Shade, slopes and second shade of one kind of ground: a is the picture in its small size, b in its large size.
+#define GROUND(W, S, K) f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0);
+#ifdef LAND_SIMPLE
+// The simplest level: the small picture once in each size, read without the extra work for flat angles.
+#define LAY(W, I, A, B, S, K) if (W > 0.01) { a = textureLod(landGrain, vec3(p / A, I), fine - log2(A)) * 2.0; b = textureLod(landGrain, vec3(q / B, I), fine - log2(B)) * 2.0; GROUND(W, S, K) }
+#else
 // Two copies of the small picture, turned and shifted, take turns from place to place: its repeats are not seen from above.
-#define LAY(W, I, A, B, S, K) if (W > 0.01) { b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; s = smoothstep(0.85, 1.15, b.a); a = vec4(0.0); if (s < 0.99) a += (1.0 - s) * textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; if (s > 0.01) { c = textureGrad(landGrain, vec3(q / (A * 1.31) + 0.37, I), qx / (A * 1.31), qy / (A * 1.31)) * 2.0; a += s * vec4(c.r, 1.0 + 0.8 * (c.g - 1.0) + 0.6 * (c.b - 1.0), 1.0 + 0.8 * (c.b - 1.0) - 0.6 * (c.g - 1.0), c.a); } f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0); }
+#define LAY(W, I, A, B, S, K) if (W > 0.01) { b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; s = smoothstep(0.85, 1.15, b.a); a = vec4(0.0); if (s < 0.99) a += (1.0 - s) * textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; if (s > 0.01) { c = textureGrad(landGrain, vec3(q / (A * 1.31) + 0.37, I), qx / (A * 1.31), qy / (A * 1.31)) * 2.0; a += s * vec4(c.r, 1.0 + 0.8 * (c.g - 1.0) + 0.6 * (c.b - 1.0), 1.0 + 0.8 * (c.b - 1.0) - 0.6 * (c.g - 1.0), c.a); } GROUND(W, S, K) }
+#endif
 vec4 landFine(vec2 p, vec4 w) {
   if (landWild < 0.01) return vec4(1.0, 0.0, 0.0, 0.0);
-  vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), px = dFdx(p), py = dFdy(p), qx = dFdx(q), qy = dFdy(q);
-  vec4 f = vec4(0.0), a, b, c; float s;
+  vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), px = dFdx(p), py = dFdy(p);
+  vec4 f = vec4(0.0), a, b, c;
+#ifdef LAND_SIMPLE
+  float fine = 9.0 + 0.25 * log2(max(dot(px, px), 1e-12)) + 0.25 * log2(max(dot(py, py), 1e-12));
+#else
+  vec2 qx = dFdx(q), qy = dFdy(q); float s;
+#endif
   LAY(w.x, 0.0, 11.0, 83.0, 0.22, 0.8)
   LAY(w.y, 1.0, 47.0, 390.0, 0.95, 1.0)
   LAY(w.z, 2.0, 122.0, 870.0, 0.85, 0.8)
@@ -150,7 +165,7 @@ export class FarLand {
   constructor(land: Land, shape: LandShape, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode, turf: NearLand) {
     const L = LEVEL[mode], { na, nr } = L;
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w' },
+      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w', ...(mode === 'performance' ? { LAND_SIMPLE: '' } : {}) },
       uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[TURF[turf.kind].sheet].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landWild: { value: turf.wild }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
     });
     this.uniforms = this.mat.uniforms;
@@ -266,7 +281,7 @@ void main() {
 }
 
 /** The flat ground around the project, up to where the far land begins (radius: distance of that edge by direction, m). long: length of its grass, mm. */
-export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, long: number, radius: (a: number) => number): NearLand {
+export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, long: number, radius: (a: number) => number, mode: QualityMode = 'balanced'): NearLand {
   const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
   const colour = land.near(at), uv = new Float32Array(n * 2), { size, sheet } = TURF[kind], wild = wildOf(kind, long);
@@ -294,9 +309,12 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   // Far behind what stands on it: lines between the two do not flicker when they are seen from far away.
   m.polygonOffset = true; m.polygonOffsetFactor = 0; m.polygonOffsetUnits = 4;
   const turn = { value: new THREE.Vector2(cu, su) }, share = sand ? 'vec4(0.0, 0.0, 0.0, 1.0)' : 'vec4(1.0, 0.0, 0.0, 0.0)';
+  // The structure of the ground is a lot of the work of a picture: at the simplest level it is read fewer times.
+  const simple = mode === 'performance', small = grains(simple ? 2 : 4);
+  if (simple) m.defines = { ...m.defines, LAND_SIMPLE: '' };
   m.more = {
     key: `land-${kind}`, patch: (sh) => {
-      Object.assign(sh.uniforms, sky, { landGrain: { value: grains() }, landWild: { value: wild }, landTurn: turn, landFog: { value: 1.6 / fog } });
+      Object.assign(sh.uniforms, sky, { landGrain: { value: small }, landWild: { value: wild }, landTurn: turn, landFog: { value: 1.6 / fog } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\nuniform vec2 landTurn;\n${SKY_UNIFORMS_GLSL}\n${SKY_AIR_GLSL}`)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;\n{ vec3 d = ( modelMatrix * vec4( position, 1.0 ) ).xyz - cameraPosition; float far = length( d ); vLandAir = vec4( skyHaze( d / far ), far ); }');
       sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${SKY_UNIFORMS_GLSL}\n${LAND_LIGHT_GLSL}\nuniform float landFog;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)

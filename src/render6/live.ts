@@ -151,6 +151,8 @@ export class Live {
   fine = 0;
   /** What a full frame costs, ms (0: not known yet). */
   full = 0;
+  /** What the last three took. The first ones also hand programs and pictures to the card: the shortest one counts. */
+  private fulls: number[] = [];
   private eng: VizEngine;
   private view: LiveView;
   private clock: Clock;
@@ -186,14 +188,14 @@ export class Live {
   touch() { this.touched = performance.now(); }
 
   /** After the graphics card was reset, or its settings were changed: old measurements mean nothing. */
-  reset() { this.clock.reset(); this.full = 0; this.pace.scale = 1; this.request(); }
+  reset() { this.clock.reset(); this.full = 0; this.fulls = []; this.pace.scale = 1; this.request(); }
 
   /** Once per picture of the screen. */
   tick(now: number) {
     const e = this.eng;
     this.clock.poll((of, ms, rough) => {
       if (of.kind === 'quick') this.pace.add({ gpu: ms, cpu: of.cpu, gap: of.gap, scale: of.scale });
-      else if (of.kind === 'full') this.full = Math.max(ms, rough ? 0 : of.cpu);
+      else if (of.kind === 'full') { this.fulls = [...this.fulls.slice(-2), Math.max(ms, rough ? 0 : of.cpu)]; this.full = Math.min(...this.fulls); }
     });
     // The rhythm of the screen (60, 120… pictures a second).
     const d = now - this.ticked;
@@ -241,6 +243,8 @@ export class Live {
       if (now - this.drawn >= step - 2 && !this.clock.busy) { this.water += Math.min(0.1, (now - this.drawn) / 1000); this.fine = 0; this.frame(now, 'full'); }
       return;
     }
+    // Too slow to be made finer, or only the loading at the start? Once or twice more tells.
+    if (this.full >= 400 && this.fulls.length < 3 && quiet > 600 && !this.clock.busy && this.can(now, 'full')) { this.frame(now, 'full'); return; }
     if (this.fine < e.q.rest && this.full < 400 && quiet > 260 && !this.clock.busy && e.ready('fine')) this.frame(now, 'fine');
   }
 

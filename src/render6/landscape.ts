@@ -204,7 +204,7 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
   const disposables: { dispose(): void }[] = [];
 
   // The ground on which the project stands, and the land from there to the horizon.
-  const plate = nearLand(land, place, sky, S.turf, S.fog * M, S.grass ?? 100, inner), ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', plate);
+  const plate = nearLand(land, place, sky, S.turf, S.fog * M, S.grass ?? 100, inner, o.mode), ground = new FarLand(land, shape, place, sky, S.fog * M, o.mode ?? 'balanced', plate);
   near.add(plate.mesh);
   far.add(ground.group);
   disposables.push(ground, plate.mesh.geometry, plate.mesh.material);
