@@ -8,9 +8,11 @@ import { toHalfSigned } from '../../tracer/half';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
 import type { LitLamp, VizEngine } from '../engine';
 import { coneOf, DOWN, lampI } from '../engine';
+import { RoomPicture, type DrawSide } from './around';
 import { bakeShape, type BakeShape, type Ground } from './bakeScene';
 import { Baker, SH, type BakePort, type RoomsLight } from './baker';
 import BakeWorker from './bakeWorker?worker&inline';
+import { lookout, thingsOf } from './lookout';
 import { EMPTY, FAR_IN, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
 import { LampShades, ROW, type ShadeLamp } from './shades';
 import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
@@ -63,6 +65,8 @@ export class Rooms {
   private stands: { lamp: ShadeLamp; room: number; at: number }[] = [];
   private from = new THREE.Vector3(); private fromRoom = -1;
   private deep = 1;
+  /** What shiny things in the camera's room mirror. */
+  private picture: RoomPicture | null = null;
   private due: 'all' | 'light' | null = null; private timer: ReturnType<typeof setTimeout> | undefined; private lit = 0; private lightKey = '';
   private told: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -187,7 +191,8 @@ export class Rooms {
     this.light = l;
     this.mean = new Float32Array(l.map.spaces.length * 3 + 3);
     for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const f = (g.at + i) * SH + k * 6; this.mean[g.space * 3 + k] += (l.sh[f] + l.sh[f + 1] + l.sh[f + 2]) / 3 / n; } }
-    if (fresh) this.arrange(l);
+    if (fresh) { this.arrange(l); this.picture?.renumber(([x, y, z]) => spaceAt(l.map, l.tops, x, y, z)); }
+    this.picture?.stale();
     this.writeLight(l);
     this.writeFill();
     // Many small improvements within a moment are shown together.
@@ -251,6 +256,7 @@ export class Rooms {
     if (key === this.lampKey) return;
     this.lampKey = key;
     this.stands = [];
+    this.picture?.stale();
     this.direct = new Float32Array(l.map.spaces.length * 3 + 3);
     const w = t.image.width, d = t.image.data as unknown as Float32Array;
     for (let id = 0; id <= l.map.spaces.length; id++) {
@@ -294,10 +300,28 @@ export class Rooms {
   }
 
   /** Things moved: the shadows of the lamps do too. */
-  touch() { this.shades?.touch(); }
+  touch() { this.shades?.touch(); this.picture?.stale(); }
 
   /** The graphics card was reset. */
-  restored() { this.shades?.forget(); this.tellShades(); }
+  restored() { this.shades?.forget(); this.picture?.forget(); this.tellShades(); }
+
+  // ------------------------------------------------------------ what shiny things mirror
+
+  /** How large the picture of the room is (0: none). */
+  setPicture(size: number) {
+    if (size === (this.picture?.size ?? 0)) return;
+    this.picture?.dispose();
+    this.picture = size ? new RoomPicture(size) : null;
+  }
+  /** Something in the rooms looks different now (a surface came, the sky changed). */
+  dull() { this.picture?.stale(); }
+  /** Is there something to draw? Better light that is still on its way is waited for, unless there is no picture of this room at all. */
+  get pictureLeft(): boolean { const p = this.picture; return !!p && !!this.light && p.wants(this.near) && (p.room !== this.near || !this.busy); }
+  /** Draws one side of the picture of the camera's room; true: it is complete. */
+  drawPicture(draw: DrawSide): boolean {
+    const l = this.light!;
+    return this.picture!.step(this.near, () => lookout(l.map, l.tops, this.near, thingsOf(this.source?.solids ?? [])), draw);
+  }
 
   /** Are shadows of lamps still to be drawn? */
   get shadesLeft() { return this.shades?.left ?? 0; }
@@ -326,8 +350,8 @@ export class Rooms {
     this.texMap = null; this.texTab = null; this.texSH = null;
   }
 
-  /** Runs `draw` with this light in the materials. outside: how much of the light outside is shown; fill: how much of the faint light at night reaches the rooms. */
-  during(draw: () => void, outside: number, fill: number) {
+  /** Runs `draw` with this light in the materials. outside: how much of the light outside is shown; fill: how much of the faint light at night reaches the rooms; mirror: shiny things mirror their room. */
+  during(draw: () => void, outside: number, fill: number, mirror = true) {
     const l = this.light, U = ROOM;
     if (!l) { draw(); return; }
     U.uRoomMap.value = this.texMap!; U.uRoomTab.value = this.texTab!; U.uRoomSH.value = this.texSH!;
@@ -335,10 +359,11 @@ export class Rooms {
     U.uRoomSize.value.set(l.map.w, l.map.h, outside, fill);
     if (this.shades) { U.uShade.value = this.shades.picture; U.uShadeAt.value.set(1 / ROW, ROW / this.shades.count); }
     l.map.levels.forEach((q, i) => U.uRoomZ.value[i].set(floorOf(l.map, i), q.z));
-    try { draw(); } finally { U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; U.uShade.value = null; }
+    if (mirror) this.picture?.show();
+    try { draw(); } finally { RoomPicture.hide(); U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; U.uShade.value = null; }
   }
 
-  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.setShades(0); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
+  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.setShades(0); this.setPicture(0); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
 }
 
 /** The average light that a lamp of strength 1 gives to its room (as the mean of all directions). */

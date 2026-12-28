@@ -526,6 +526,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       for (const g of groups) box.expandByObject(g);
       s.selBox = new THREE.Box3Helper(box, new THREE.Color(0xe8590c));
       (s.selBox.material as THREE.LineBasicMaterial).toneMapped = false;
+      s.selBox.userData.mark = true;
       s.eng.scene.add(s.selBox);
     }
     s.render();
@@ -539,7 +540,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (s.surfMarks) { s.eng.scene.remove(s.surfMarks); s.surfMarks.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); s.surfMarks = null; }
     if (s.selBox) s.selBox.visible = !surf.length;
     const g = surfaceMarks(d, model, surf);
-    if (g) { s.surfMarks = g; s.eng.scene.add(g); }
+    if (g) { s.surfMarks = g; g.userData.mark = true; s.eng.scene.add(g); }
     s.render();
   }, [surf, sel, model, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 

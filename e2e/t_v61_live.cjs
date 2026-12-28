@@ -36,7 +36,7 @@ const SHOTS = process.env.SHOTS || '';
   check(/rest|fine/.test(after), `a full picture follows when it stops (${after})`);
   check(apart(first, await picture()) > 3, 'the view turned');
   const calls = Number(await data('calls'));
-  check(calls > 20 && calls < 260, `the elements are joined by material (${calls} draw calls for the whole house)`);
+  check(calls > 20 && calls < 320, `the elements are joined by material (${calls} draw calls for the whole house)`);
 
   // ---- the menu of the view
   const menu = page.getByRole('button', { name: 'תצוגה', exact: true }), card = page.getByRole('dialog', { name: 'מה מוצג בתצוגה' });

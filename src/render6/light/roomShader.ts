@@ -19,8 +19,11 @@ map0.format = THREE.RGBAIntegerFormat; map0.type = THREE.UnsignedShortType; tiny
 const tab0 = tiny(new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType));
 const sh0 = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
 sh0.format = THREE.RGBAFormat; sh0.type = THREE.HalfFloatType; tiny(sh0);
+/** (Black on all sides, drawn by nobody: a cube of single pixels.) */
+const side0 = () => tiny(new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1));
+const cube0 = tiny(new THREE.CubeTexture([side0(), side0(), side0(), side0(), side0(), side0()] as unknown as HTMLImageElement[]));
 /** Stand-ins while there is no light of rooms (every sampler of a program must have a picture of its kind). */
-export const EMPTY = { map: map0, tab: tab0, sh: sh0 };
+export const EMPTY = { map: map0, tab: tab0, sh: sh0, cube: cube0 };
 
 /** The soft edge of a shadow in a moving view: four looks, at ± these two places, px. */
 export const SOFT = [1.1, 0.5, -0.5, 1.1] as const;
@@ -38,6 +41,11 @@ export const ROOM = {
   uShade: { value: null as THREE.DepthTexture | null },
   uShadeAt: { value: new THREE.Vector2(1, 1) },
   uShadeSoft: { value: new THREE.Vector4(...SOFT) },
+  /** The picture of a room all around (around.ts): from where it was made and which room it is (0: none), the room's box, and (lo.w) how fast it gets softer. */
+  uSeen: { value: cube0 as THREE.CubeTexture },
+  uSeenAt: { value: new THREE.Vector4() },
+  uSeenLo: { value: new THREE.Vector4() },
+  uSeenHi: { value: new THREE.Vector3() },
   /** Per level: from which height it counts, and its floor. */
   uRoomZ: { value: Array.from({ length: LEVELS }, () => new THREE.Vector2()) },
 };
@@ -60,6 +68,10 @@ uniform highp vec2 uRoomZ[ ${LEVELS} ];
 uniform highp sampler2DShadow uShade;
 uniform highp vec2 uShadeAt;
 uniform highp vec4 uShadeSoft;
+uniform highp samplerCube uSeen;
+uniform highp vec4 uSeenAt;
+uniform highp vec4 uSeenLo;
+uniform highp vec3 uSeenHi;
 struct RoomHit { int id; int other; float share; };
 // Light on white surfaces along the three axes: the mean of both ways (a), and half of what one way has more (m).
 struct RoomSH { vec3 ar; vec3 mr; vec3 ag; vec3 mg; vec3 ab; vec3 mb; };
@@ -98,6 +110,16 @@ vec3 roomOn( const in RoomSH s, const in vec3 n ) {
 vec3 roomSeen( const in RoomSH s, const in vec3 d, const in float rough ) {
 	vec3 v = max( vec3( 0.0 ), vec3( dot( s.ar, vec3( 1.0 ) ), dot( s.ag, vec3( 1.0 ) ), dot( s.ab, vec3( 1.0 ) ) ) / 3.0 + 1.5 * vec3( dot( s.mr, d ), dot( s.mg, d ), dot( s.mb, d ) ) );
 	return mix( v, roomOn( s, d ), smoothstep( 0.35, 0.9, rough ) );
+}
+
+// The same for smooth surfaces, from the picture of the room: where the way from p along d ends at the walls of the room,
+// seen from the place that the picture was made from.
+vec3 roomMirror( const in int id, const in highp vec3 p, const in vec3 d, const in float rough, const in vec3 soft ) {
+	if ( id != int( uSeenAt.w ) || rough > 0.6 ) return soft;
+	highp vec3 way = d + 1e-5, a = ( uSeenLo.xyz - p ) / way, b = ( uSeenHi - p ) / way, m = max( a, b );
+	highp vec3 q = p + way * max( 0.0, min( m.x, min( m.y, m.z ) ) ) - uSeenAt.xyz;
+	vec3 c = textureLod( uSeen, q, log2( max( 1.0, uSeenLo.w * rough * rough ) ) ).rgb;
+	return mix( c, soft, smoothstep( 0.25, 0.6, rough ) );
 }
 
 // A lamp: the light that arrives at p and its direction (a strip counts along its whole length). a.w tells what it is:
@@ -221,10 +243,12 @@ C.lights_fragment_maps = /* glsl */`
 		#else
 			iblIrradiance = PI * roomOn( roomSH, roomN );
 		#endif
-		vec3 roomR = normalize( mix( reflect( - geometryViewDir, geometryNormal ), geometryNormal, pow4( material.roughness ) ) );
-		radiance = roomSeen( roomSH, normalize( ( vec4( roomR, 0.0 ) * viewMatrix ).xyz ), material.roughness );
+		highp vec3 roomQ = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
+		vec3 roomR = normalize( ( vec4( mix( reflect( - geometryViewDir, geometryNormal ), geometryNormal, pow4( material.roughness ) ), 0.0 ) * viewMatrix ).xyz );
+		radiance = roomMirror( roomHit.id, roomQ, roomR, material.roughness, roomSeen( roomSH, roomR, material.roughness ) );
 		#ifdef USE_CLEARCOAT
-			clearcoatRadiance = roomSeen( roomSH, normalize( ( vec4( reflect( - geometryViewDir, geometryClearcoatNormal ), 0.0 ) * viewMatrix ).xyz ), material.clearcoatRoughness );
+			vec3 roomC = normalize( ( vec4( reflect( - geometryViewDir, geometryClearcoatNormal ), 0.0 ) * viewMatrix ).xyz );
+			clearcoatRadiance = roomMirror( roomHit.id, roomQ, roomC, material.clearcoatRoughness, roomSeen( roomSH, roomC, material.clearcoatRoughness ) );
 		#endif
 	} else {
 #endif

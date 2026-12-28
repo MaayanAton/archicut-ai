@@ -12,7 +12,7 @@ import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, inFinalMaterials, setV6, v6 } from '../materials/three';
 import { surfacesOf } from '../surface/store';
-import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
+import { mirrorGlass, screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
 import { lampGlow } from '../render6/light/glow';
@@ -71,6 +71,8 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
 const matCache = new Map<string, THREE.Material>();
 export function bMaterial(color: string, role: string, gt?: string, smooth = false): THREE.Material {
   const key = `${bV6.on ? 6 : 5}|${color}|${role}|${gt ?? ''}${smooth && !bV6.on ? '|s' : ''}`;
+  // 6.1: mirrors mirror wherever there is something around them.
+  if (gt === 'mirror') { if (v6.sceneEnv) return mirrorGlass(); gt = undefined; }
   let m = matCache.get(key);
   if (!m && bV6.on) { m = v6Material(color, role, gt); matCache.set(key, m); }
   if (!m) {
@@ -403,7 +405,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     mesh.userData.id = s.id;
     // Blades of grass grow here (render6/land/meadow.ts).
     if (b.lawn) mesh.userData.lawn = b.lawn;
-    const clear = b.role === 'glass' || b.role === 'railing' || b.role === 'screen' || b.role === 'water';
+    const clear = (b.role === 'glass' && b.mat !== mirrorGlass()) || b.role === 'railing' || b.role === 'screen' || b.role === 'water';
     mesh.castShadow = !clear;
     mesh.receiveShadow = !clear;
     if (clear) mesh.renderOrder = 2;

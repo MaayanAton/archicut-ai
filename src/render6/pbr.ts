@@ -128,6 +128,10 @@ export const GLASS_TYPES: { v: GlassType; label: string }[] = [
 
 const glassCache = new Map<string, THREE.Material>();
 
+let silver: THREE.Material | null = null;
+/** 6.1: the glass of a mirror: one for all, so that it is known where the view needs what it mirrors (light/around.ts). */
+export const mirrorGlass = (): THREE.Material => (silver ??= Object.assign(new THREE.MeshPhysicalMaterial({ color: '#dfe5e8', roughness: 0.02, metalness: 1 }), { name: 'mirror' }));
+
 /**
  * Thin glass: what is behind it is seen through (normal blending), while the sky and the room are reflected on top
  * of it without being dimmed — strongly at grazing angles (Fresnel), faintly when looked at straight on.

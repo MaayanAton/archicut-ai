@@ -186,9 +186,9 @@ function makeItem(f: Furniture, levelZ: number): BPrim[] {
   };
   for (const p of itemParts(f)) {
     const color = p.c === 'lamp' ? lampColor : partColor(p.c, f.color, f.color2, f.color3);
-    const role: BRole = p.c === 'glass' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : p.c === 'water' || (item.water !== undefined && p.c === item.water) ? 'water' : 'furniture';
+    const role: BRole = p.c === 'glass' || p.c === 'mirror' ? 'glass' : p.c === 'lamp' && lampOn ? 'lamp' : p.c === 'water' || (item.water !== undefined && p.c === item.water) ? 'water' : 'furniture';
     const tex = texOf(p.c, color);
-    const X = tex ? { tex, ...grainOf(p, tex) } : {};
+    const X = tex ? { tex, ...grainOf(p, tex) } : p.c === 'mirror' ? { gt: 'mirror' } : {};
     if (p.t === 'box') {
       if (p.x1 - p.x0 < 0.5 || p.y1 - p.y0 < 0.5 || p.z1 - p.z0 < 0.5) continue;
       out.push({ t: 'prism', poly: [T(p.x0, p.y0), T(p.x1, p.y0), T(p.x1, p.y1), T(p.x0, p.y1)], z0: flat(z + p.z0), z1: flat(z + p.z1), color, role, ...X });

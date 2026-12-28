@@ -1557,9 +1557,9 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
     shade:
       force = 0;
       straight = 0;
-      if (fw > 0.0f) {
+      // (A mirror looks like what is seen in it: the cleaning goes by that, not by the glass.)
+      if (fw > 0.0f && !(m->metal > 0.9f && s.rough < 0.06f && depth < 3)) {
         Vec al = m->metal > 0.5f ? lerp(s.col, V(1, 1, 1), 0.3f) : s.col;
-        // Behind a mirror the features of what is reflected would help more, but the surface itself is steady.
         out->a[0] += fw * al.x; out->a[1] += fw * al.y; out->a[2] += fw * al.z;
         out->n[0] += fw * s.ns.x; out->n[1] += fw * s.ns.y; out->n[2] += fw * s.ns.z;
         fw = 0.0f;

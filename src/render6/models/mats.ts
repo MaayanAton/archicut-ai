@@ -9,7 +9,7 @@ import { itemLightColor, slotFinish } from '../../building/model';
 import { mat } from '../../materials/catalog';
 import { finishMaterial, finishRepeat } from '../../materials/three';
 import { richFinish, type FinishLike } from '../../materials/finish';
-import { thinGlass } from '../pbr';
+import { mirrorGlass, thinGlass } from '../pbr';
 import { lampGlow } from '../light/glow';
 
 const cache = new Map<string, THREE.Material>();
@@ -36,7 +36,7 @@ export const glowMat = (color: string, power = 1) => phys(`glow|${color}|${power
 export const emberMat = (color: string, power = 1) => phys(`ember|${color}|${power}`, () => new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 2.2 * power, roughness: 0.4 }));
 export const shadeMat = (color: string, lit: boolean) => phys(`shade|${color}|${lit}`, () => lampGlow(thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color('#ffffff'), emissive: new THREE.Color(lit ? '#ffcf8a' : '#000000'), emissiveIntensity: lit ? 0.55 : 0, side: THREE.DoubleSide }), 'shade')));
 export const screenMat = () => phys('screen', () => new THREE.MeshPhysicalMaterial({ color: '#0b0d10', roughness: 0.08, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.02 }));
-export const mirrorMat = () => phys('mirror', () => new THREE.MeshPhysicalMaterial({ color: '#dfe5e8', roughness: 0.02, metalness: 1 }));
+export const mirrorMat = mirrorGlass;
 export const waterMat = () => phys('water', () => new THREE.MeshPhysicalMaterial({ color: '#7fb6d9', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, depthWrite: false }));
 
 /** 6.1: brushed stainless steel, polished steel, black glass of appliances, cast iron, and a dim display. */

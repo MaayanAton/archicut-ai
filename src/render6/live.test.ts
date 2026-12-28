@@ -72,7 +72,7 @@ describe('order of frames', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
   /** An engine that only notes what it was asked to draw. */
-  function setup(o: { animated?: boolean; idle?: number; until?: (kind: string) => number; cost?: { quick: number; full: number } } = {}) {
+  function setup(o: { animated?: boolean; idle?: number; mirror?: number; until?: (kind: string) => number; cost?: { quick: number; full: number } } = {}) {
     const log: string[] = [];
     const gl = { getExtension: () => null, fenceSync: () => ({}), flush: () => {}, getSyncParameter: () => 1, deleteSync: () => {}, SIGNALED: 1 };
     const eng = {
@@ -80,6 +80,10 @@ describe('order of frames', () => {
       ready: (kind: string) => t >= (o.until?.(kind) ?? 0),
       render: () => log.push(`full${o.animated ? ` ${eng.clock!.toFixed(2)}` : ''}`), renderQuick: (k: number) => log.push(`quick ${k}`), refine: (n: number, show: boolean) => log.push(`fine ${n}${show ? ' shown' : ''}`),
     };
+    // What shiny things mirror has six sides, and is out of date when something came.
+    let sides = o.mirror ?? 0;
+    Object.defineProperty(eng, 'mirrorLeft', { get: () => sides > 0 });
+    Object.assign(eng, { dull: () => { if (o.mirror) sides = o.mirror; }, mirrorStep: () => { log.push('side'); return --sides === 0; } });
     let idle = o.idle ?? 0;
     const live = new Live(eng as unknown as VizEngine, { before: () => {}, after: () => {}, idle: () => { if (!idle) return null; log.push('tidy'); return --idle ? 'more' : 'done'; }, waiting: (on) => log.push(on ? 'preparing' : 'prepared'), level: (dir) => log.push(`level ${dir}`) });
     /** The next picture of the screen comes when the machine is done with the last frame. */
@@ -93,6 +97,16 @@ describe('order of frames', () => {
     };
     return { live, eng, log, run };
   }
+
+  it('draws what shiny things mirror when the view rests, one side at a time, and then the view with it', () => {
+    const { live, log, run } = setup({ mirror: 6 });
+    run(1500);
+    expect(log.slice(0, 9)).toEqual(['full', 'side', 'side', 'side', 'side', 'side', 'side', 'full', 'fine 0']);
+    // A movement stops it, and it goes on afterwards. A picture of a material that arrives asks for a new one.
+    log.length = 0; live.renew(); run(3000);
+    expect(log.filter((x) => x === 'side')).toHaveLength(6);
+    expect(log.at(-1)).toBe('fine 5 shown');
+  });
 
   it('answers a single change with a full frame, then makes it finer and stops', () => {
     const { live, eng, log, run } = setup();

@@ -17,7 +17,7 @@ import { SPA_ITEMS } from './spa';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
 
 /** Colour of a part: the item's colours 1, 2 (and 3 in 4.0) or a fixed look. 'lamp' glows when the light is on. */
-export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil' | 'steel' | 'steel2';
+export type PartColor = 1 | 2 | 3 | 'metal' | 'glass' | 'mirror' | 'white' | 'dark' | 'light' | 'lamp' | 'leaf' | 'water' | 'gold' | 'soil' | 'steel' | 'steel2';
 
 export type Part =
   | { t: 'box'; x0: number; y0: number; x1: number; y1: number; z0: number; z1: number; c: PartColor; /** 6.1: as in poly. */ hidePlan?: true }
@@ -252,7 +252,7 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'shower', label: 'מקלחון', cat: 'bath', keywords: 'מקלחון מקלחת', w: 900, d: 900, h: 2000, elev: 0, color: '#f0f0ee', color2: '#a9cde0', material: 'ceramic', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, 40, 1), box(-w / 2, -d / 2, w / 2, -d / 2 + 10, 40, h, 'glass'), box(-w / 2, -d / 2, -w / 2 + 10, d / 2, 40, h, 'glass')], lines: (w, d) => [[-w / 2, -d / 2, w / 2, d / 2], [-w / 2, d / 2, w / 2, -d / 2]] },
   { kind: 'bathtub', label: 'אמבטיה', cat: 'bath', keywords: 'אמבטיה אמבט', w: 1700, d: 750, h: 560, elev: 0, color: '#fafafa', color2: '#e6eef2', material: 'ceramic-white', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h - 5, 1), box(-w / 2 + 70, -d / 2 + 70, w / 2 - 70, d / 2 - 70, h - 5, h, 2)] },
   { kind: 'bath-cabinet', label: 'ארון אמבטיה', cat: 'bath', keywords: 'ארון אמבטיה', w: 800, d: 460, h: 550, elev: 300, color: '#a9784a', color2: '#fafafa', material: 'wood', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)], lines: (w, d) => doorLines(w, d, 2) },
-  { kind: 'mirror', label: 'מראה', cat: 'bath', keywords: 'מראה', w: 800, d: 30, h: 900, elev: 1000, color: '#c9dde6', color2: '#8e959c', material: 'glass', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 'glass')] },
+  { kind: 'mirror', label: 'מראה', cat: 'bath', keywords: 'מראה', w: 800, d: 30, h: 900, elev: 1000, color: '#c9dde6', color2: '#8e959c', material: 'glass', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 'mirror')] },
   // ---- other ----
   { kind: 'ceiling-lamp', label: 'גוף תאורה תלוי', cat: 'other', keywords: 'תאורה מנורה גוף תאורה', w: 450, d: 450, h: 600, elev: 1900, color: '#e0b04a', color2: '#2f3a44', material: 'metal', above: true, parts: (w, _d, h) => [cyl(0, 0, 8, h * 0.4, h, 'dark'), cyl(0, 0, w / 2, 0, h * 0.4, 1)] },
   { kind: 'floor-lamp', hidden: true, label: 'מנורה עומדת', cat: 'other', keywords: 'מנורה עומדת תאורה', w: 400, d: 400, h: 1650, elev: 0, color: '#f4f1ea', color2: '#2f3a44', material: 'fabric', parts: (w, _d, h) => [cyl(0, 0, w * 0.35, 0, 25, 'dark'), cyl(0, 0, 12, 25, h - 300, 'dark'), cyl(0, 0, w / 2, h - 300, h, 1)] },
@@ -304,7 +304,7 @@ export function partColor(c: PartColor, color: string, color2: string, color3?: 
     case 'gold': return '#c9a55a';
     case 'soil': return '#6b4f36';
     case 'metal': return '#9aa1a8';
-    case 'glass': return '#a9cde0';
+    case 'glass': case 'mirror': return '#a9cde0';
     case 'white': return '#fbfbfa';
     case 'dark': return '#3a3f45';
     case 'light': return '#efeee9';

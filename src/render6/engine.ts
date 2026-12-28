@@ -387,6 +387,7 @@ export class VizEngine {
   }
 
   private placeSun() {
+    this.dull();
     const e = this.env;
     const { az, alt } = e.sunAz !== undefined && e.sunAlt !== undefined ? { az: e.sunAz, alt: e.sunAlt } : sunAzAlt({ hour: e.hour, day: e.day, lat: e.lat });
     const v = sunVector(az, alt, e.north);
@@ -459,6 +460,7 @@ export class VizEngine {
       this.otherLight();
     }
     this.inRooms.setShades(this.renderer.shadowMap.enabled ? this.q.maxLamps : 0);
+    this.inRooms.setPicture(this.q.mirror);
     this.inRooms.setSource(this.roomSource);
   }
   private roomsFailed = false;
@@ -479,10 +481,43 @@ export class VizEngine {
   /** The land around, as light that comes back from it. */
   get groundColor(): THREE.Color { return this.landscape?.nearColor ?? GROUND; }
 
-  /** The light in the rooms is still being worked out. */
-  get lighting(): boolean { return !!this.inRooms?.busy; }
+  /** The light in the rooms, or the picture that shiny things mirror, is still being worked out. */
+  get lighting(): boolean { return !!this.inRooms?.busy || this.mirrorLeft; }
+
+  /** Something looks different now, without having moved: what shiny things mirror is drawn again when the view rests. */
+  dull() { this.inRooms?.dull(); }
+  /** Is there something to draw of the picture that shiny things in the camera's room mirror? */
+  get mirrorLeft(): boolean { return !!this.inRooms?.pictureLeft; }
+  /** Draws a part of it; true: it is complete, and the view should be drawn again. */
+  mirrorStep(): boolean { return this.lit61(() => this.inRooms!.drawPicture((cam, to, side) => this.glimpse(cam, to, side))); }
+  /** All of it (for pictures that are made once). */
+  private mirrorNow() { if (!this.inRooms || !(this.camera as THREE.PerspectiveCamera).isPerspectiveCamera) return; this.inRooms.around(this.camera.position); for (let i = 0; i < 6 && this.mirrorLeft; i++) this.mirrorStep(); }
+
+  /** What another camera sees of the place, as light, without the effects. */
+  private glimpse(cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget, side = 0) {
+    const r = this.renderer, view = this.camera, auto = r.autoClear, k = this.outsideNow, marks = this.scene.children.filter((o) => o.visible && o.userData.mark);
+    this.camera = cam;
+    for (const o of marks) o.visible = false;
+    try {
+      this.ensureLandscape();
+      this.syncFar();
+      r.autoClear = false;
+      r.setRenderTarget(to, side);
+      r.clear();
+      if (this.farOn) { r.render(this.far, this.farCam); r.setRenderTarget(to, side); if (k < 0.999) this.dim(k); r.clearDepth(); }
+      const all = () => this.landDimmed(k, () => this.inRooms!.during(() => r.render(this.scene, cam), k, FILL_IN, false));
+      if (this.meadow) this.meadow.without(all); else all();
+    } finally {
+      for (const o of marks) o.visible = true;
+      this.camera = view;
+      r.setRenderTarget(null);
+      r.autoClear = auto;
+    }
+  }
+  /** How much of the light outside the view shows now. */
+  private outsideNow = 1;
   /** Resolves when the clouds are here and the light of the rooms is worked out as well as it gets (for pictures that are made once), or after ms. */
-  async lightReady(ms = 20000) { await this.skyReady(); await this.inRooms?.settled(ms); }
+  async lightReady(ms = 20000) { await this.skyReady(); await this.inRooms?.settled(ms); this.mirrorNow(); }
 
   /**
    * The eye gets used to the light of the room it is in: gently while the view moves, at once for a single picture.
@@ -897,7 +932,7 @@ export class VizEngine {
     this.ensureLandscape();
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
-    const quick = !o.sum && o.scale !== undefined, outside = this.look(quick);
+    const quick = !o.sum && o.scale !== undefined, outside = this.outsideNow = this.look(quick);
     this.inRooms?.drawShades(r, this.scene, quick ? 2 : 99);
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;
@@ -994,6 +1029,7 @@ export class VizEngine {
     this.renderer.setPixelRatio(1);
     const grade = this.finish.grade, vig = grade.vignette;
     if (tile > 1) grade.vignette = 0;
+    this.mirrorNow();
     this.busy = true;
     try {
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) (cam as THREE.PerspectiveCamera).aspect = w / h;
@@ -1044,6 +1080,7 @@ export class VizEngine {
     if (tile > 1) grade.vignette = 0;
     this.renderer.setPixelRatio(1);
     let done = 0;
+    this.mirrorNow();
     this.busy = true;
     const clock = this.clock;
     this.clock ??= performance.now() / 1000;

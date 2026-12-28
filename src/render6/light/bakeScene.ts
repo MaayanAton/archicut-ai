@@ -21,6 +21,7 @@ const pieces = new Map<string, Piece[]>();
 
 /** How a surface answers light. soft: cloth that lets some light through (curtains). */
 function matOf(color: string, role: string, tex: Parameters<typeof averageOf>[0] | undefined, glass: string | undefined, soft: boolean): TraceMat {
+  if (glass === 'mirror') return { base: [0.8, 0.82, 0.83], rough: 0.9, spec: 0 };
   if (role === 'glass' || role === 'railing') {
     const g = GLASS[(role === 'glass' && glass) || 'clear'] ?? GLASS.clear, c = linear(color);
     return { base: g.tint ? c.map((v) => Math.sqrt(0.15 + 0.85 * v)) as RGB : g.t, rough: g.rough, f0: g.f0, flags: MAT.GLASS | (g.rough > 0.1 ? MAT.FROST : 0) };
