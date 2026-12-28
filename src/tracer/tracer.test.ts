@@ -188,6 +188,13 @@ describe('light simulation', () => {
       expect((await bake(s, [[-100, 2000, 1500]], 64))[0].back).toBeGreaterThan(0.95);
     });
 
+    it('knows the light that comes from a narrow bright band on the ceiling', async () => {
+      const pts: P3[] = [[500, 900, 300], [2000, 1500, 1300], [3500, 2600, 2100]], more: P3[] = [];
+      for (let x = 300; x < 4000; x += 850) for (let y = 300; y < 3000; y += 800) for (let z = 200; z < 2400; z += 700) more.push([x, y, z]);
+      const got = await bake(channel('strip'), [...pts, ...more].map((p) => [...p, 1]), 384), row = channel('row');
+      for (let i = 0; i < pts.length; i++) expect(Math.abs(got[i].mean[0] / (await around(row, pts[i])).mean - 1)).toBeLessThan(0.1);
+    }, 30000);
+
     it('leaves out the lamps of the same room and lets those of the next room in', async () => {
       const lamp: TraceLamp = { p: [0, 0, 3000], r: 5, i: [1e6, 1e6, 1e6], type: 'point', obj: 9, space: 2 };
       const s = sceneOf(floor(), { mats: [{ base: [0, 0, 0], spec: 0 }], lamps: [lamp] });
@@ -197,6 +204,39 @@ describe('light simulation', () => {
       expect(next.dir[0][2]).toBeCloseTo(0.25 / (4 * Math.PI), 4);
     });
   });
+
+  it('a strip of light shines as its length says, all round or to one side', async () => {
+    const h = 400, L = 4000, I = 5e5, base = 0.5;
+    const at = async (x: number, dir?: P3, spp = 256) => {
+      const s = sceneOf(floor(), { mats: [{ base: [base, base, base], spec: 0 }], lamps: [{ p: [0, 0, h], r: 1, i: [I, I, I], type: 'strip', ax: [L / 2, 0, 0], dir, obj: 9 }] }), c = await TraceCore.create(s);
+      c.options(1e6, 1, 1);
+      c.camera({ type: 0, pos: [x, 0, h / 2], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], ax: 0.001, bx: 0, ay: 0.001, by: 0, lens: 0, focus: 1000, w: 4, h: 4 } as TraceCamera);
+      const o = c.tile(0, 0, 4, 4, 0, spp);
+      let sum = 0; for (let i = 0; i < 16; i++) sum += o[i * CHANNELS] / spp / 16;
+      return (sum * Math.PI) / base;
+    };
+    // Light on the floor under a line: every bit of it sends I / L, by the square of the distance and the slant at which it arrives.
+    const want = (x: number, lobe: (d: number) => number) => { let s = 0; const n = 4000; for (let k = 0; k < n; k++) { const t = -L / 2 + ((k + 0.5) / n) * L - x, d = Math.hypot(t, h); s += ((I / n) * lobe(d) * (h / d)) / (d * d); } return s; };
+    for (const x of [0, 1500, 2600]) {
+      expect((await at(x)) / want(x, () => 1)).toBeCloseTo(1, 1);
+      expect((await at(x, [0, 0, -1])) / want(x, (d) => (4 * h) / d)).toBeCloseTo(1, 1);
+    }
+    expect(await at(0, [0, 0, 1])).toBe(0);
+  });
+
+  /** A closed room with a channel along one wall, open to the ceiling above it, and light in it: a strip, or a row of lamps that gives as much. */
+  const channel = (kind: 'strip' | 'row') => {
+    const W = 200, I = 2e6, N = 64, one = { r: 1, obj: 9, space: 1 }, walls = [block(-W, -W, -W, 4000 + W, 3000 + W, 0, 0), block(-W, -W, 2600, 4000 + W, 3000 + W, 2600 + W, 0), block(-W, 0, 0, 0, 3000, 2600, 0), block(4000, 0, 0, 4000 + W, 3000, 2600, 0), block(-W, 3000, 0, 4000 + W, 3000 + W, 2600, 0), block(-W, -W, 0, 4000 + W, 0, 2600, 0)];
+    const lamps: TraceLamp[] = kind === 'strip' ? [{ ...one, p: [2000, 200, 2445], i: [I, I, I], type: 'strip', ax: [1900, 0, 0] }] : Array.from({ length: N }, (_, i) => ({ ...one, p: [100 + (3800 * (i + 0.5)) / N, 200, 2445], i: [I / N, I / N, I / N], type: 'point' }));
+    return sceneOf([...walls.flat(), ...block(0, 0, 2400, 4000, 300, 2420, 0), ...block(0, 285, 2420, 4000, 300, 2460, 0)], { mats: [{ base: [0.7, 0.7, 0.7], spec: 0 }], lamps });
+  };
+  it('light that a strip in a channel throws into a room is as much as that of a row of lamps in its place', async () => {
+    // The floor, the wall across, and the ceiling with the light on it.
+    for (const [pos, to] of [[[2000, 1500, 1500], [2000, 1700, 0]], [[2000, 1500, 1200], [2100, 3000, 1300]], [[2000, 2500, 1200], [2000, 500, 2600]]] as [P3, P3][]) {
+      const cam = look(pos, to, 24, 0.5), [p, q] = [await shoot(channel('strip'), cam, 64, 12), await shoot(channel('row'), cam, 512, 12)];
+      expect(Math.abs(p.l[0] / q.l[0] - 1)).toBeLessThan(0.05);
+    }
+  }, 30000);
 
   it('packs normals and colours without visible loss', () => {
     const o = new Int16Array(2);

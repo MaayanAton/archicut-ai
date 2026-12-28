@@ -4,7 +4,7 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
-import type { BuildingData, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, ViewState, Wall, WallZone } from './types';
+import type { BuildingData, CeilingDesign, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, ViewState, Wall, WallZone } from './types';
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
 import { mat } from '../materials/catalog';
@@ -21,8 +21,9 @@ import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
 import { furn, itemParts, optOf, partColor, type Part } from './furniture';
 import { designLight, designOf } from '../library/designs';
-import { boxesMeet, difference } from '../geometry/polybool';
+import { boxesMeet, difference, intersection } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
+import { ceilingBase, coveShape } from './cove61';
 
 export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen' | 'water';
 
@@ -35,7 +36,7 @@ export type BPrim =
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
-export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number }
+export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number }
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
@@ -45,6 +46,8 @@ export interface BSolid {
   view?: BPrim[];
   /** 6.1: identifies the content without comparing all pieces (roofs with hundreds of pieces). */
   key?: string;
+  /** 6.1: a lowered part of a ceiling: the room goes on above it. */
+  hang?: true;
 }
 
 export interface OpeningModel { o: Opening; def: OpeningDef; wall: Wall; s0: number; s1: number; u: Vec2; n: Vec2 }
@@ -306,10 +309,11 @@ const levelSlabZ = (s: Slab, l: Level): [number, number] => {
 };
 
 /** 4.0: a room's ceiling design: a finish layer (or a lowered ceiling) and decorative beams, inside the room. */
-function ceilingPrims(net: Vec2[], cd: NonNullable<Room['ceiling']>, top: number): BPrim[] {
+function ceilingPrims(net: Vec2[], cd: CeilingDesign, top: number): BPrim[] {
   const bottom = top - Math.max(0, cd.drop || 0);
   const tex = isRich(cd.finish) ? { tex: cd.finish } : {};
   const out: BPrim[] = [{ t: 'prism', poly: net, z0: flat(bottom - (cd.drop > 0 ? 40 : 8)), z1: flat(bottom), color: cd.finish.color, role: 'ceiling', ...tex }];
+  const base = bottom - (cd.drop > 0 ? 40 : 8), cove = cd.cove && coveShape(net, cd.cove);
   const nb = Math.max(0, Math.min(40, Math.round(cd.beams || 0)));
   if (nb > 0 && cd.beamW > 0 && cd.beamH > 0) {
     const a = (cd.beamDir * Math.PI) / 180, dir = v2(Math.cos(a), Math.sin(a)), q = v2(-dir.y, dir.x);
@@ -319,10 +323,31 @@ function ceilingPrims(net: Vec2[], cd: NonNullable<Room['ceiling']>, top: number
       const c = lo + ((hi - lo) * i) / (nb + 1);
       let poly = clipHalfPlane(net, mul(q, c - cd.beamW / 2), q);
       if (poly.length) poly = clipHalfPlane(poly, mul(q, c + cd.beamW / 2), mul(q, -1));
-      if (poly.length >= 3) out.push({ t: 'prism', poly, z0: flat(bottom - (cd.drop > 0 ? 40 : 8) - cd.beamH), z1: flat(bottom - (cd.drop > 0 ? 40 : 8)), color: cd.beamColor, role: 'beam' });
+      if (poly.length < 3) continue;
+      // (Beams stay in the high part of the ceiling.)
+      const parts = !cove ? [poly] : cd.cove!.kind === 'border' ? cove.edges.flatMap((e) => intersection(poly, e).map((r) => r.outer)) : difference(poly, cove.edges).map((r) => r.outer);
+      for (const p of parts) out.push({ t: 'prism', poly: p, z0: flat(base - cd.beamH), z1: flat(base), color: cd.beamColor, role: 'beam' });
     }
   }
   return out;
+}
+
+/** 6.1: the lowered part of a ceiling that hides light. */
+function covePrims(net: Vec2[], cd: CeilingDesign, top: number): BPrim[] {
+  const base = top - ceilingBase(cd), tex = isRich(cd.finish) ? { tex: cd.finish } : {};
+  return (coveShape(net, cd.cove!)?.pieces ?? []).map((c) => ({ t: 'prism', poly: c.poly, holes: c.holes, z0: flat(base + c.z0), z1: flat(base + c.z1), color: cd.finish.color, role: 'ceiling', ...tex }));
+}
+/** 6.1: strength of a hidden strip of light, per metre. */
+const COVE_LIGHT = 0.12;
+/** 6.1: the strips of light behind the edge of a lowered ceiling: they shine up. All together they give as much as the whole edge would. */
+function coveLights(room: Room, net: Vec2[], levelId: string, top: number): SceneLight[] {
+  const cd = room.ceiling!, c = cd.cove!, s = c.on ? coveShape(net, c) : null;
+  if (!s) return [];
+  const z = top - ceilingBase(cd) + s.z, len = (q: { a: Vec2; b: Vec2 }) => Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y), all = s.edges.reduce((a, e) => a + polylineLength(e, true), 0), k = Math.min(2, all / Math.max(1, s.strips.reduce((a, q) => a + len(q), 0)));
+  return s.strips.map((q) => ({
+    id: `cove:${room.id}`, levelId, x: (q.a.x + q.b.x) / 2, y: (q.a.y + q.b.y) / 2, z, color: lightColor(c.temp), power: (COVE_LIGHT * c.dim * k * len(q)) / 1000, type: 'strip' as const, decorative: false,
+    half: [(q.b.x - q.a.x) / 2, (q.b.y - q.a.y) / 2, 0] as [number, number, number], dir: [0, 0, 1] as [number, number, number], body: 0,
+  }));
 }
 
 let cache: { parts: ReturnType<typeof partsOf>; state: ViewState; m: BuildingModel } | null = null;
@@ -442,6 +467,12 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       rms.push({ room, net, area, perimeter: polylineLength(net, true), center });
       solids.push({ id: room.id, type: 'room', levelId: L, phase: 'existing', prims: [{ t: 'prism', poly: net, z0: flat(z), z1: flat(z + 6), color: room.floor.color, role: 'finish', floor: room.floor }] });
       if (room.ceiling) solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: ceilingPrims(net, room.ceiling, z + level.ceilingHeight) });
+      if (room.ceiling?.cove) {
+        if (coveShape(net, room.ceiling.cove)) {
+          solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: covePrims(net, room.ceiling, z + level.ceilingHeight), hang: true });
+          lights.push(...coveLights(room, net, L, z + level.ceilingHeight));
+        } else warnings.push({ id: room.id, msg: `"${room.name}": החדר קטן מדי לתקרה עם תאורה נסתרת.` });
+      }
     }
     // 4.0: floor zones, a little above the room's finish.
     for (const fz of (d.floorZones ?? []).filter((x) => x.levelId === L && shownEl(d, x) && x.pts.length >= 3)) {

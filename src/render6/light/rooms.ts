@@ -7,7 +7,7 @@ import { packLamps } from '../../tracer/core';
 import { toHalfSigned } from '../../tracer/half';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
 import type { LitLamp, VizEngine } from '../engine';
-import { KIND_K, LAMP_I } from '../engine';
+import { coneOf, DOWN, lampI } from '../engine';
 import { bakeShape, type BakeShape, type Ground } from './bakeScene';
 import { Baker, SH, type BakePort, type RoomsLight } from './baker';
 import BakeWorker from './bakeWorker?worker&inline';
@@ -153,7 +153,7 @@ export class Rooms {
   /** Everything that the light depends on, besides the building. */
   private stateKey() {
     const e = this.eng, { landscape, viewDir, clouds, cloudKind, skyPower } = e.env, s = sunOf(e);
-    return JSON.stringify([landscape, viewDir, clouds, cloudKind, skyPower, e.night, e.cloudsHere, s.dir.map((v) => Math.round(v * 2000)), s.e.map((v) => Math.round(v * 1000)), e.shining.map((l) => [l.id, l.x, l.y, l.z, l.type, l.rgb.map((c) => Math.round(c * l.k * 500))])]);
+    return JSON.stringify([landscape, viewDir, clouds, cloudKind, skyPower, e.night, e.cloudsHere, s.dir.map((v) => Math.round(v * 2000)), s.e.map((v) => Math.round(v * 1000)), e.shining.map((l) => [l.id, l.x, l.y, l.z, l.type, l.half, l.dir, l.cone, l.rgb.map((c) => Math.round(c * l.k * 500))])]);
   }
 
   private lightNow() {
@@ -250,9 +250,12 @@ export class Rooms {
       const own = by.get(id) ?? [], o = id * w * 4, g = l.grids.find((x) => x.space === id);
       d[o + 7] = own.length;
       own.forEach((q, i) => {
-        const strip = q.type === 'strip' && q.half, I = LAMP_I * q.k * KIND_K[q.type], rgb = q.rgb.map((c) => c * I);
+        const strip = q.type === 'strip' && q.half, I = lampI(q), rgb = q.rgb.map((c) => c * I);
         const at = o + (HEAD + i * PER_LAMP) * 4;
-        d.set([q.x, q.y, q.z, strip ? 2 : q.type === 'spot' ? 1 : 0, ...rgb, q.range ?? 0, ...(q.half ?? [0, 0, 0]), 0], at);
+        // (Which way: roomShader.ts, roomLamp.)
+        if (strip) d.set([q.x, q.y, q.z, q.dir ? 3 + 0.9 * q.dir[2] : 2, ...rgb, q.dir?.[0] ?? 0, ...q.half!, (q.dir?.[1] ?? 0) / 2], at);
+        else if (q.type === 'spot') d.set([q.x, q.y, q.z, 1 + 0.8 * coneOf(q.cone)[0], ...rgb, q.range ?? 0, ...(q.dir ?? DOWN), 0], at);
+        else d.set([q.x, q.y, q.z, 0, ...rgb, q.range ?? 0, 0, 0, 0, 0], at);
         // (Fires shine to the front, lamps in a tub through the water, and strips are too long for clear shadows.)
         if (id && !strip && !q.fire && !q.range) this.stands.push({ lamp: { key: q.id ?? `${q.x}|${q.y}|${q.z}`, x: q.x, y: q.y, z: q.z, near: Math.max(40, q.body ?? 200) }, room: id, at: at + 11 });
         if (g) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
@@ -336,9 +339,10 @@ function reach(q: Shining, g: RoomsLight['grids'][number]): number {
   for (let c = 0; c < g.n[2]; c++) for (let b = 0; b < g.n[1]; b++) for (let a = 0; a < g.n[0]; a++) {
     const x = g.o[0] + a * g.step[0] - q.x, y = g.o[1] + b * g.step[1] - q.y, z = g.o[2] + c * g.step[2] - q.z, d2 = x * x + y * y + z * z;
     n++;
-    if (q.type === 'spot' && z > -0.5 * Math.sqrt(d2)) continue;
+    const way = q.type === 'spot' ? q.dir ?? DOWN : q.dir, along = way ? (x * way[0] + y * way[1] + z * way[2]) / Math.sqrt(d2) : 1;
+    if (q.type === 'spot' && along < coneOf(q.cone)[0]) continue;
     // (Right at the lamp it is far brighter; a room is not judged by that.)
-    if (!q.range || d2 < q.range * q.range) sum += 1 / Math.max(d2, 3.6e5);
+    if (!q.range || d2 < q.range * q.range) sum += (q.type === 'strip' && way ? 4 * Math.max(0, along) : 1) / Math.max(d2, 3.6e5);
   }
   return sum / Math.max(1, n) / (4 * Math.PI);
 }

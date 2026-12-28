@@ -65,10 +65,11 @@ export function bakeShape(solids: BSolid[], o: { ground: Ground; lamps: Set<stri
   const list: { p: Piece; obj: number }[] = [], ids = new Map<string, number>(), objFlag = new Uint8Array(65536);
   for (const s of solids) {
     // Lamps and the lamp in its shade: one object, so that the shade lets its own light out.
-    let obj = ids.get(s.id);
-    if (obj === undefined) { obj = Math.min(65000, ids.size + 1); ids.set(s.id, obj); }
+    const name = s.hang ? `${s.id}|low` : s.id;
+    let obj = ids.get(name);
+    if (obj === undefined) { obj = Math.min(65000, ids.size + 1); ids.set(name, obj); }
     if (o.lamps.has(s.id)) objFlag[obj] |= 1;
-    if (COVER.has(s.type)) objFlag[obj] |= 2;
+    if (COVER.has(s.type)) objFlag[obj] |= s.hang ? 6 : 2;
     for (const p of piecesOf(s, s.type === 'furniture' && o.soft(s.id))) list.push({ p, obj });
   }
   // The ground: far enough that the land in the picture of the sky takes over.

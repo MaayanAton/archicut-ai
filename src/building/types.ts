@@ -247,6 +247,18 @@ export interface CeilingDesign {
   beamColor: string;
   /** 6.0: made by a design style (the next style replaces it; a ceiling the user designed only gets a new colour). */
   auto?: true;
+  /** 6.1: light hidden behind the edge of a lowered part. */
+  cove?: CeilingCove;
+}
+
+/** 6.1: the ceiling comes down along the walls ('border') or a panel hangs in the middle ('island'), with light behind the edge. */
+export interface CeilingCove {
+  kind: 'border' | 'island';
+  /** Distance of the edge from the walls, and how far the lowered part is below the rest, mm. */
+  band: number;
+  depth: number;
+  /** The light: lit, strength 0.1..1, tone as in Furniture.light. */
+  on: boolean; dim: number; temp: string;
 }
 
 /** 4.0: a part of a floor with its own finish (a rug of tiles in a parquet floor, a kitchen strip). */

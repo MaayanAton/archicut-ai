@@ -13,7 +13,7 @@ export interface TraceScene {
   meshes: Uint32Array;
   /** 128 bytes per instance, 160 per material, 64 per lamp, 64 per window: see the structures in tracer.c. */
   inst: Uint8Array; mats: Uint8Array; lamps: Uint8Array; portals: Uint8Array;
-  /** 1 = objects that hold a lamp: they do not shade their own light. 2 = parts of the building itself (see above()). */
+  /** 1 = objects that hold a lamp: they do not shade their own light. 2 = parts of the building itself, 4 = lowered parts of ceilings (see above()). */
   objFlag: Uint8Array;
   /** Offset (a multiple of 16), width, height and kind of each texture, and all their pixels. */
   texInfo: Int32Array; texPx: Uint8Array;
@@ -159,14 +159,14 @@ export class TraceCore {
     return new Float32Array(this.x.memory.buffer, at, np * PROBE).slice();
   }
 
-  /** Heights at which points (x, y, z each) meet the building above them; `none` where there is only sky. */
+  /** Heights at which points (x, y, z each) meet the building above them; `none` where there is only sky. Two for each: with and without lowered parts of ceilings. */
   above(pts: Float32Array, none: number): Float32Array {
-    const n = pts.length / 3, need = Math.ceil((n * 4) / (4 + PROBE)) + 1;
+    const n = pts.length / 3, need = Math.ceil((n * 5) / (4 + PROBE)) + 1;
     if (need > this.bakeN) { this.bakeP = this.x.alloc(need * (4 + PROBE) * 4); this.bakeN = need; if (!this.bakeP) throw new Error('memory'); }
     new Float32Array(this.x.memory.buffer, this.bakeP, pts.length).set(pts);
     const at = this.bakeP + pts.length * 4;
     this.x.above(this.bakeP, n, none, at);
-    return new Float32Array(this.x.memory.buffer, at, n).slice();
+    return new Float32Array(this.x.memory.buffer, at, n * 2).slice();
   }
 
   /** Distance from a point along a direction to the first thing met (−1 = nothing). */
@@ -218,7 +218,7 @@ export function packInst(list: TraceInst[]): Uint8Array {
 export interface TraceLamp {
   p: [number, number, number]; r: number; i: [number, number, number]; range?: number; type: 'point' | 'spot' | 'strip';
   /** Direction of a spot, or half the length vector of a strip. */
-  ax?: [number, number, number]; /** Cosines of the outer and inner angle of a spot. */ c0?: number; c1?: number; obj: number;
+  ax?: [number, number, number]; /** Cosines of the outer and inner angle of a spot. */ c0?: number; c1?: number; /** Which way a strip shines, square to it (none: all round). */ dir?: readonly [number, number, number]; obj: number;
   /** The room it is in (for the light probes). */ space?: number;
 }
 export function packLamps(list: TraceLamp[]): Uint8Array {
@@ -226,7 +226,9 @@ export function packLamps(list: TraceLamp[]): Uint8Array {
   list.forEach((l, k) => {
     const o = k * 16;
     f.set(l.p, o); f[o + 3] = l.r; f.set(l.i, o + 4); f[o + 7] = l.range ?? 0; f.set(l.ax ?? [0, 0, -1], o + 8);
-    i[o + 11] = l.type === 'spot' ? 1 : l.type === 'strip' ? 2 : 0; f[o + 12] = l.c0 ?? 0; f[o + 13] = l.c1 ?? 0; i[o + 14] = l.obj; f[o + 15] = l.space ?? 0;
+    i[o + 11] = l.type === 'spot' ? 1 : l.type === 'strip' ? 2 : 0; f[o + 12] = l.c0 ?? 0; f[o + 13] = l.c1 ?? 0; i[o + 14] = l.obj;
+    if (l.type === 'strip') { const d = l.dir ?? [0, 0, 0]; f[o + 12] = d[0]; f[o + 13] = d[1]; f[o + 7] = d[2]; }
+    f[o + 15] = l.space ?? 0;
   });
   return new Uint8Array(buf);
 }

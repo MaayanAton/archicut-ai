@@ -8,6 +8,7 @@ import { cleanMeasures } from '../measure/model';
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
 import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
 import { isOpeningKind } from './openings';
+import { COVE_LIMITS, NEW_COVE } from './cove61';
 
 export const emptyBInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
 
@@ -60,6 +61,9 @@ export function cleanFinish<T extends { material: string; color: string }>(f: un
   if ('v' in out && out.v !== 4) delete out.v;
   return out as T;
 }
+
+/** A light's settings: lit, strength and tone. */
+const cleanLight = (l: Record<string, unknown>) => ({ on: l.on !== false, dim: isNum(l.dim) ? clamp01(l.dim) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' });
 
 function clean4<T extends Record<string, unknown>>(x: T): T {
   const o: Record<string, unknown> = x;
@@ -135,6 +139,11 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
         const c = r.ceiling as unknown;
         if (isObj(c) && isObj(c.finish)) r.ceiling = { drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#8a6a4a', ...c, finish: cleanFinish(c.finish, { material: 'paint', color: '#f7f6f2' }) } as NonNullable<typeof r.ceiling>;
         else delete r.ceiling;
+        // 6.1: hidden light.
+        if (r.ceiling && 'cove' in r.ceiling) {
+          const q = r.ceiling.cove as unknown, lim = (v: unknown, [a, b]: readonly [number, number], or: number) => (isNum(v) ? Math.max(a, Math.min(b, v)) : or);
+          if (isObj(q) && (q.kind === 'border' || q.kind === 'island')) { const n = NEW_COVE[q.kind]; r.ceiling.cove = { kind: q.kind, band: lim(q.band, COVE_LIMITS.band, n.band), depth: lim(q.depth, COVE_LIMITS.depth, n.depth), ...cleanLight(q) }; } else delete r.ceiling.cove;
+        }
       }
       if ('safeRoom' in r && typeof r.safeRoom !== 'boolean') delete r.safeRoom;
       return r;
@@ -175,7 +184,7 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color) || !HEX.test(f.color)) f.color = '#999999';
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
-      if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = cleanLight(l); else delete f.light; }
       // 6.1: the design of the item. An unknown one is kept (it may come from a later version) and drawn by the item's kind.
       if ('model' in f && !(isStr(f.model) && /^[a-z0-9-]{1,40}$/.test(f.model))) delete f.model;
       if ('flip' in f && f.flip !== true) delete f.flip;

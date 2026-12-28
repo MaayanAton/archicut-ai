@@ -181,7 +181,7 @@ typedef struct {
   int32_t obj, r0, r1, r2;
 } Inst;                          // 128 bytes
 
-typedef struct { float p[3], r; float I[3], range; float ax[3]; int32_t type; float c0, c1; int32_t obj; float space; } Lamp; // 64 bytes; type 0 point, 1 spot, 2 strip; space: the room it is in (light probes)
+typedef struct { float p[3], r; float I[3], range; float ax[3]; int32_t type; float c0, c1; int32_t obj; float space; } Lamp; // 64 bytes; type 0 point, 1 spot, 2 strip (ax: half of its length; c0, c1, range: which way it shines, see stripLobe); space: the room it is in (light probes)
 typedef struct { float c[3], hw; float n[3], hh; float a[3], area; float b[3], lum; } Portal; // 64 bytes
 typedef struct { float cx, cy, hw, hh, cs, sn, round, r; } Hole;
 
@@ -215,7 +215,8 @@ void EXPORT(set_geometry)(float *pos, int16_t *nrm, float *uv, uint8_t *col, uin
 void EXPORT(set_meshes)(uint32_t *mesh, uint32_t n, Inst *inst, uint32_t ni) { S.mesh = mesh; S.nMesh = n > 4096 ? 4096 : n; S.inst = inst; S.nInst = ni; }
 void EXPORT(set_materials)(Mat *m, uint32_t n, uint8_t *objFlag) { S.mat = m; S.nMat = n; S.objFlag = objFlag; }
 void EXPORT(set_textures)(Tex *t, uint32_t n, uint8_t *px) { S.tex = t; S.nTex = n; S.px = px; }
-void EXPORT(set_lamps)(Lamp *l, uint32_t n) { S.lamp = l; S.nLamp = n; }
+static int glowOk; // the light of strips on what is next to them is worked out (makeGlow)
+void EXPORT(set_lamps)(Lamp *l, uint32_t n) { S.lamp = l; S.nLamp = n; glowOk = 0; }
 void EXPORT(set_portals)(Portal *p, uint32_t n, float x0, float y0, float z0, float x1, float y1, float z1) {
   S.portal = p; S.nPortal = n > 64 ? 64 : n; S.inLo = V(x0, y0, z0); S.inHi = V(x1, y1, z1);
 }
@@ -1147,16 +1148,34 @@ INL float lampFall(const Lamp *l, float d2, float dz) {
   return k;
 }
 
-static Vec lampLight(const Surf *s, const Bsdf *b, float u, float v, float w) {
+/**
+ * How strongly a strip shines towards a point (d: from there to the strip, length 1). Bare strips shine all round; those
+ * in a profile or behind an edge to one side only, along (c0, c1, range), which stands square to the strip.
+ */
+INL float stripLobe(const Lamp *l, Vec d) {
+  if (l->c0 == 0.0f && l->c1 == 0.0f && l->range == 0.0f) return 1.0f;
+  return 4.0f * fmax2(0.0f, -(d.x * l->c0 + d.y * l->c1 + d.z * l->range));
+}
+/** About how much light of a strip arrives at a point (d: from there to the strip's middle). */
+INL float stripReach(const Lamp *l, Vec d) {
+  Vec a = V(l->ax[0], l->ax[1], l->ax[2]);
+  float aa = dot(a, a), t = -dot(d, a) / fmax2(aa, 1.0f);
+  Vec q = mad(d, a, t < -1.0f ? -1.0f : t > 1.0f ? 1.0f : t);
+  float D2 = fmax2(dot(q, q), 900.0f), D = fsqrt(D2);
+  return stripLobe(l, scl(q, 1.0f / D)) / (D * fsqrt(D2 + aa));
+}
+
+/** strips: how much of the light of strips counts here (see makeGlow). */
+static Vec lampLight(const Surf *s, const Bsdf *b, float u, float v, float w, float strips) {
   float total = 0.0f, pick = 0.0f; int at = -1;
   for (uint32_t i = 0; i < S.nLamp; i++) {
     const Lamp *l = &S.lamp[i];
     Vec d = V(l->p[0] - s->p.x, l->p[1] - s->p.y, l->p[2] - s->p.z);
     float d2 = dot(d, d);
-    if (l->range > 0.0f && d2 > l->range * l->range) continue;
+    if (l->type != 2 && l->range > 0.0f && d2 > l->range * l->range) continue;
     if (b->trans <= 0.0f && l->type != 2 && dot(d, s->ng) < -l->r) continue;
     float k = lampFall(l, d2, -(d.x * l->ax[0] + d.y * l->ax[1] + d.z * l->ax[2])) * (l->I[0] + l->I[1] + l->I[2]);
-    if (l->type == 2) k = (l->I[0] + l->I[1] + l->I[2]) / fmax2(d2, 1e4f);
+    if (l->type == 2) k = strips * stripReach(l, d) * (l->I[0] + l->I[1] + l->I[2]);
     if (k <= 0.0f) continue;
     total += k;
     // Reservoir sampling with one number, rescaled at every step.
@@ -1166,7 +1185,17 @@ static Vec lampLight(const Surf *s, const Bsdf *b, float u, float v, float w) {
   if (at < 0) return V(0, 0, 0);
   const Lamp *l = &S.lamp[at];
   Vec c = V(l->p[0], l->p[1], l->p[2]);
-  if (l->type == 2) { float q = 2.0f * u - 1.0f; c = mad(c, V(l->ax[0], l->ax[1], l->ax[2]), q); u = w; }
+  float along = 1.0f;
+  if (l->type == 2) {
+    // A point of the strip, chosen by the angle under which it is seen: as many near the lit point as far along the strip.
+    Vec a = V(l->ax[0], l->ax[1], l->ax[2]), m = sub(c, s->p);
+    float hl = fmax2(len(a), 1.0f), sn, cs; a = scl(a, 1.0f / hl);
+    float t0 = -dot(m, a), D = fmax2(len(mad(m, a, t0)), 5.0f), lo = atan2f_(-hl - t0, D), hi = atan2f_(hl - t0, D);
+    sincos2pi((lo + (hi - lo) * u) * (0.5f / PI), &sn, &cs);
+    float x = D * sn / fmax2(cs, 1e-4f);
+    along = (hi - lo) * (D * D + x * x) / (D * 2.0f * hl);
+    c = mad(c, a, t0 + x);
+  }
   Vec d = sub(c, s->p);
   float dl = len(d);
   if (dl < 1.0f) return V(0, 0, 0);
@@ -1178,12 +1207,114 @@ static Vec lampLight(const Surf *s, const Bsdf *b, float u, float v, float w) {
   Vec f = evalWorld(b, dn, &pdf, 1);
   if (f.x + f.y + f.z <= 0.0f) return V(0, 0, 0);
   float k = lampFall(l, d2, -(dn.x * l->ax[0] + dn.y * l->ax[1] + dn.z * l->ax[2]) * dl);
-  if (l->type == 2) k = 1.0f / fmax2(d2, 100.0f);
+  if (l->type == 2) k = strips * along * stripLobe(l, dn) / fmax2(d2, 100.0f);
   if (k <= 0.0f) return V(0, 0, 0);
   Vec T;
   if (!visible(offset(s, dn), dn, dl - 0.5f, l->obj, &T)) return V(0, 0, 0);
   k *= total / pick * terminator(s, dn);
   return V(f.x * T.x * l->I[0] * k, f.y * T.y * l->I[1] * k, f.z * T.z * l->I[2] * k);
+}
+
+/**
+ * A strip of light lights a narrow band of the ceiling or the wall next to it, and that band lights the room. Paths that
+ * start in the room would find it by chance only. So it is worked out first: many points of what the strips light, each
+ * with the light it throws back (c, for a direction square to the surface), also after a few short ways to and fro in a
+ * channel (each up to NEAR mm). Matt surfaces take light from these points as from lamps. What a path meets after it
+ * left a matt surface shows neither the light of strips nor that of points nearer than NEAR: that is what the points
+ * themselves have brought already. A mirror sees the band itself.
+ */
+typedef struct { Vec p, n; float c[3], back; } Glow;
+#define GLOWS 6144
+#define NEAR 500.0f
+static Glow *glow; static uint32_t nGlow;
+
+static void makeGlow(void) {
+  enum { RAYS = 1280 };
+  glowOk = 1; nGlow = 0;
+  float all = 0.0f; uint32_t strips = 0;
+  for (uint32_t i = 0; i < S.nLamp; i++) if (S.lamp[i].type == 2) { all += S.lamp[i].I[0] + S.lamp[i].I[1] + S.lamp[i].I[2]; strips++; }
+  if (all <= 0.0f || strips * 16 > RAYS) return;
+  if (!glow) glow = alloc(GLOWS * sizeof(Glow));
+  if (!glow) return;
+  for (uint32_t i = 0; i < S.nLamp; i++) {
+    const Lamp *l = &S.lamp[i];
+    if (l->type != 2) continue;
+    uint32_t m = 8 + (uint32_t)((float)(RAYS - strips * 8) * (l->I[0] + l->I[1] + l->I[2]) / all);
+    Vec way = V(l->c0, l->c1, l->range), t1, t2; int side = dot(way, way) > 0.0f;
+    if (side) basis(way = norm(way), &t1, &t2);
+    for (uint32_t j = 0; j < m; j++) {
+      float u = ((float)j + 0.5f) * 0.7548776662f, v = ((float)j + 0.5f) * 0.5698402910f, si, co, k = 4.0f / (float)m;
+      u -= ffloor(u); v -= ffloor(v);
+      sincos2pi(v, &si, &co);
+      Vec o = mad(V(l->p[0], l->p[1], l->p[2]), V(l->ax[0], l->ax[1], l->ax[2]), 2.0f * ((float)j + 0.5f) / (float)m - 1.0f), d, c = V(l->I[0] * k, l->I[1] * k, l->I[2] * k);
+      if (side) { float r = fsqrt(u); d = add(add(scl(t1, r * co), scl(t2, r * si)), scl(way, fsqrt(1.0f - u))); }
+      else { float z = 1.0f - 2.0f * u, r = fsqrt(fmax2(0.0f, 1.0f - z * z)); d = V(r * co, r * si, z); }
+      float gone = 0.0f; int done = 0;
+      for (int pass = 0; pass < 48 && nGlow < GLOWS; pass++) {
+        RayP r; Hit h; h.t = FAR; h.inst = -1; h.tri = 0;
+        prep(&r, o, d); closest(&r, S.root[0], &h, -1);
+        if (h.t >= FAR) break;
+        gone += h.t;
+        if (done && gone > NEAR) break;
+        Surf s; surface(&r, &h, &s);
+        const Mat *q = s.m;
+        uint32_t dice = mix32(mix32(j * 48u + (uint32_t)pass) + i);
+        // Its own housing lets the light out; glass and thin things let it through.
+        if (s.obj == l->obj || (q->flags & (M_GLASS | M_TINT | M_WATER)) || ((q->flags & M_ALPHA) && s.alpha < 0.995f && unit(dice) >= s.alpha)) {
+          if (s.obj != l->obj && (q->flags & M_GLASS)) c = V(c.x * q->base[0], c.y * q->base[1], c.z * q->base[2]);
+          o = offset(&s, d);
+          continue;
+        }
+        float d0 = q->f0 * q->spec * (1.0f - q->metal);
+        c = V(c.x * (s.col.x + (1.0f - s.col.x) * d0), c.y * (s.col.y + (1.0f - s.col.y) * d0), c.z * (s.col.z + (1.0f - s.col.z) * d0));
+        Glow *g = &glow[nGlow++];
+        g->p = s.p; g->n = s.ng; g->back = q->trans; g->c[0] = c.x; g->c[1] = c.y; g->c[2] = c.z;
+        // On in any direction, those near the upright more often; the darker the surface, the sooner it ends.
+        float keep = fmin2(0.95f, max3(s.col));
+        if (unit(mix32(dice + 4u)) >= keep) break;
+        c = scl(c, 1.0f / keep);
+        Vec n = unit(mix32(dice + 1u)) < q->trans ? neg(s.ng) : s.ng, a, b;
+        float z = unit(mix32(dice + 2u)), e = fsqrt(z);
+        basis(n, &a, &b); sincos2pi(unit(mix32(dice + 3u)), &si, &co);
+        d = norm(add(add(scl(a, e * co), scl(b, e * si)), scl(n, fsqrt(1.0f - z))));
+        o = offset(&s, d); gone = 0.0f; done++;
+      }
+    }
+  }
+}
+
+/** The light of one of these points, chosen by chance: its number, the way to it, and how much of its colour arrives (without what is in between). n: the surface at p, or none. near: how much those nearer than NEAR count. */
+static int pickGlow(Vec p, const Vec *n, float trans, float near, float u, float v, Vec *way, float *dist, float *k) {
+  enum { TRY = 8 };
+  float total = 0.0f, pick = 0.0f; int at = -1;
+  for (int i = 0; i < TRY; i++) {
+    uint32_t j = (uint32_t)(((float)i + u) * (1.0f / TRY) * (float)nGlow);
+    if (j >= nGlow) j = nGlow - 1;
+    const Glow *g = &glow[j];
+    Vec d = sub(g->p, p);
+    float d2 = dot(d, d), dl = fsqrt(d2);
+    if (dl < 1.0f) continue;
+    d = scl(d, 1.0f / dl);
+    float a = -dot(d, g->n), e = (a > 0.0f ? a * (1.0f - g->back) : -a * g->back) / fmax2(d2, 1e4f), w;
+    if (dl < NEAR) e *= near;
+    if (n) { float c = dot(d, *n); e *= c > 0.0f ? c * (1.0f - trans) : -c * trans; }
+    if ((w = e * (g->c[0] + g->c[1] + g->c[2])) <= 0.0f) continue;
+    total += w;
+    float q = w / total;
+    if (v < q) { at = (int)j; pick = w; *way = d; *dist = dl; *k = e; v /= q; } else v = (v - q) / (1.0f - q);
+  }
+  if (at >= 0) *k *= total / pick * (float)nGlow / (float)TRY;
+  return at;
+}
+
+/** The light of the strips that comes back from what is next to them, on a matt surface. */
+static Vec glowLight(const Surf *s, const Bsdf *b, float near, float u, float v) {
+  Vec d, T; float dl, k;
+  int at = pickGlow(s->p, &s->ns, b->trans, near, u, v, &d, &dl, &k);
+  if (at < 0 || (b->trans <= 0.0f && dot(d, s->ng) <= 0.0f) || !visible(offset(s, d), d, dl - 1.0f, -1, &T)) return V(0, 0, 0);
+  const Vec kd = dot(d, s->ns) >= 0.0f ? b->kd : b->kt;
+  k *= b->dim * (1.0f / PI) * terminator(s, d);
+  return V(kd.x * T.x * glow[at].c[0] * k, kd.y * T.y * glow[at].c[1] * k, kd.z * T.z * glow[at].c[2] * k);
 }
 
 static Vec sunLight(const Surf *s, const Bsdf *b, float u, float v) {
@@ -1313,7 +1444,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
     Branch br = st[--nb];
     Vec o = br.o, d = br.d, thr = br.thr;
     int straight = br.straight, force = br.force, eye = 1, mirror = 1, soft = 0, passes = 0, depth = br.depth;
-    float fw = br.fw, pb = 0.0f;
+    float fw = br.fw, pb = 0.0f, strips = 1.0f;
     Aim aim; aim.share = 0.0f; aim.sum = 0.0f;
     Vec from = o; int haveAim = 0;
     Vec sig = V(0, 0, 0); int inWater = 0;
@@ -1436,7 +1567,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       float lim = eye ? FAR : C.clampI;
       if (s.emis.x + s.emis.y + s.emis.z > 0.0f && (mirror || !m->lamp)) addC(out, mul(thr, s.emis), lim);
       float u, v, w, q, x;
-      if (cacheOn && !eye && soft && b_trans(m) && h.t > cellSize * 1.5f) {
+      if (cacheOn && !eye && soft && strips < 0.1f && b_trans(m) && h.t > cellSize * 1.5f) {
         Vec e; pair(sm, dim++, &u, &v);
         if (recall(s.p, s.ng, u, v, 12.0f, &e)) { addC(out, mul(thr, mul(s.col, e)), lim); break; }
       }
@@ -1445,17 +1576,19 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       // Direct light: all kinds at the first point, one kind (chosen by chance) further along the path.
       aimAt(s.p, s.ns, b.trans, &aim);
       haveAim = 1; from = s.p;
-      int kinds = 7; float kw = 1.0f;
-      int sunOn = S.sunE.x > 0.0f, lampOn = S.nLamp > 0;
-      if (depth > 0 && sunOn + lampOn > 0) {
+      int kinds = 1 | (S.sunE.x > 0.0f ? 2 : 0) | (S.nLamp ? 4 : 0) | (nGlow ? 8 : 0); float kw = 1.0f;
+      if (depth > 0 && kinds > 1) {
         pair(sm, dim++, &w, &q);
-        int n = 1 + sunOn + lampOn, k = (int)(w * (float)n);
-        kinds = k == 0 ? 1 : k == 1 ? (sunOn ? 2 : 4) : 4;
+        int n = 0, k;
+        for (int i = 1; i < 16; i <<= 1) n += (kinds & i) != 0;
+        k = (int)(w * (float)n);
+        for (int i = 1; i < 16; i <<= 1) if ((kinds & i) && k-- == 0) { kinds = i; break; }
         kw = (float)n;
       }
-      if (kinds & 1) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); Vec c = skyLight(&s, &b, &aim, u, v, w); addC(out, scl(mul(thr, c), kinds == 7 ? 1.0f : kw), lim); }
-      if ((kinds & 2) && sunOn) { pair(sm, dim++, &u, &v); Vec c = sunLight(&s, &b, u, v); addC(out, scl(mul(thr, c), kinds == 7 ? 1.0f : kw), lim); }
-      if ((kinds & 4) && lampOn) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); Vec c = lampLight(&s, &b, u, v, w); addC(out, scl(mul(thr, c), kinds == 7 ? 1.0f : kw), lim); }
+      if (kinds & 1) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); Vec c = skyLight(&s, &b, &aim, u, v, w); addC(out, scl(mul(thr, c), kw), lim); }
+      if (kinds & 2) { pair(sm, dim++, &u, &v); Vec c = sunLight(&s, &b, u, v); addC(out, scl(mul(thr, c), kw), lim); }
+      if (kinds & 4) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); Vec c = lampLight(&s, &b, u, v, w, strips); addC(out, scl(mul(thr, c), kw), lim); }
+      if (kinds & 8) { pair(sm, dim++, &u, &v); Vec c = glowLight(&s, &b, strips, u, v); addC(out, scl(mul(thr, c), kw), lim); }
       if (++depth > C.maxDepth) break;
       pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &x);
       Vec nd; int mir;
@@ -1463,6 +1596,11 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       if (pb <= 0.0f) break;
       if (b.trans <= 0.0f && dot(nd, s.ng) <= 0.0f) break;
       thr = mul(thr, scl(k, terminator(&s, nd)));
+      if (nGlow) {
+        // The matt part of this surface has its light of the strips; only its mirror part sees what they light.
+        float c = dot(nd, s.ns), matt = lum(c >= 0.0f ? b.kd : b.kt) * (c >= 0.0f ? c * (1.0f - b.trans) : -c * b.trans) * b.dim * (1.0f / PI) / pb;
+        strips = sat(1.0f - matt / fmax2(1e-9f, lum(k)));
+      }
       mirror = mirror && mir;
       if (!mir) eye = 0;
       soft = w < b.pd || b.a > 0.12f; // a blurred reflection still needs real detail at its end
@@ -1532,7 +1670,8 @@ static Vec learn(Vec o, Vec d, const Samp *sm, int probe, int *back) {
     Vec e = skyLight(&s, &b, &aim, u, v, w);
     pair(sm, dim++, &u, &v);
     e = add(e, sunLight(&s, &b, u, v));
-    if (S.nLamp) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); e = add(e, lampLight(&s, &b, u, v, w)); }
+    if (S.nLamp) { pair(sm, dim++, &u, &v); pair(sm, dim++, &w, &q); e = add(e, lampLight(&s, &b, u, v, w, nGlow ? 0.0f : 1.0f)); }
+    if (nGlow) { pair(sm, dim++, &u, &v); e = add(e, glowLight(&s, &b, 0.0f, u, v)); }
     vt[n].e = e;
     if (++n >= 6) { cut = 1; break; }
     pair(sm, dim++, &u, &v);
@@ -1601,6 +1740,7 @@ static void cameraRay(const Samp *sm, int px, int py, Vec *o, Vec *d) {
 /** Fills the memory of bounced light with n paths spread over the whole picture (first = number of the first path). */
 void EXPORT(train)(uint32_t first, uint32_t n) {
   if (!cacheOn) return;
+  if (!glowOk) makeGlow();
   for (uint32_t i = first; i < first + n; i++) {
     float a, b; Samp sm;
     sm.seed = mix32(0x7a3bu ^ C.seed * 977u); sm.ridx = rev32(i);
@@ -1618,6 +1758,7 @@ void EXPORT(train)(uint32_t first, uint32_t n) {
  */
 void EXPORT(render)(int32_t x0, int32_t y0, int32_t w, int32_t h, int32_t s0, int32_t n, float *out, const uint8_t *skip) {
   int bw = (w + 7) >> 3;
+  if (!glowOk) makeGlow();
   for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
     if (skip && skip[(y >> 3) * bw + (x >> 3)]) continue;
     Out *o = (Out *)(out + (y * w + x) * 12);
@@ -1648,6 +1789,7 @@ static inline void gather(float *out, const float *g, Vec d) {
  */
 void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32_t seed, float *out) {
   evenCells = 1;
+  if (!glowOk) makeGlow();
   for (uint32_t j = 0; j < np; j++, pts += 4, out += 24) {
     Vec p = V(pts[0], pts[1], pts[2]);
     Samp sm; sm.seed = mix32(seed ^ mix32(ihash((int)p.x, (int)p.y, (int)p.z)));
@@ -1679,6 +1821,17 @@ void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32
       const float g[3] = { c.x, c.y, c.z };
       gather(out, g, d);
     }
+    // What the strips light.
+    for (uint32_t t = 0, tries = nGlow ? (n + 1) / 2 : 0; t < tries; t++) {
+      float u, v, dl, k; Vec d, T;
+      sm.ridx = rev32(s0 / 2 + t);
+      pair(&sm, 59, &u, &v);
+      int at = pickGlow(p, 0, 0.0f, 1.0f, u, v, &d, &dl, &k);
+      if (at < 0 || !visible(p, d, dl - 1.0f, -1, &T)) continue;
+      k *= (float)n / (float)tries / (4.0f * PI);
+      const float g[3] = { T.x * glow[at].c[0] * k, T.y * glow[at].c[1] * k, T.z * glow[at].c[2] * k };
+      gather(out, g, d);
+    }
     // Lamps of other rooms, where they can be seen from here (through a door).
     for (uint32_t i = 0; i < S.nLamp; i++) {
       const Lamp *l = &S.lamp[i];
@@ -1691,9 +1844,9 @@ void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32
         if (l->type == 2) a = mad(a, V(l->ax[0], l->ax[1], l->ax[2]), 2.0f * u - 1.0f);
         Vec d = sub(a, p), T;
         float d2 = dot(d, d), dl = fsqrt(d2);
-        if (dl < 1.0f || (l->range > 0.0f && dl > l->range)) break;
+        if (dl < 1.0f || (l->type != 2 && l->range > 0.0f && dl > l->range)) break;
         d = scl(d, 1.0f / dl);
-        float k = l->type == 2 ? 1.0f / fmax2(d2, 1e4f) : lampFall(l, d2, -(d.x * l->ax[0] + d.y * l->ax[1] + d.z * l->ax[2]) * dl);
+        float k = l->type == 2 ? stripLobe(l, d) / fmax2(d2, 1e4f) : lampFall(l, d2, -(d.x * l->ax[0] + d.y * l->ax[1] + d.z * l->ax[2]) * dl);
         k *= (float)n / (float)tries / (4.0f * PI);
         if (k * (l->I[0] + l->I[1] + l->I[2]) < 1e-5f * (float)n) break;
         if (!visible(p, d, dl - 0.5f, l->obj, &T)) continue;
@@ -1707,19 +1860,23 @@ void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32
 
 /**
  * How far up it is open: the height at which each point (x, y, z) meets something above it that belongs to the building
- * itself (objects with flag 2; furniture and lamps are passed), or `none` when there is only sky.
+ * itself (objects with flag 2; furniture and lamps are passed), or `none` when there is only sky. Two numbers for each
+ * point: the first such thing, and the first that is not a lowered part of a ceiling (flag 4: the room goes on behind it).
  */
 void EXPORT(above)(const float *pts, uint32_t n, float none, float *out) {
   for (uint32_t j = 0; j < n; j++, pts += 3) {
     Vec o = V(pts[0], pts[1], pts[2]), d = V(1e-5f, 1e-5f, 1.0f);
-    out[j] = none;
+    out[2 * j] = out[2 * j + 1] = none;
     for (int k = 0; k < 48; k++) {
       RayP r; Hit h; h.t = FAR; h.inst = -1; h.tri = 0;
       prep(&r, o, d); closest(&r, S.root[0], &h, -1);
       if (h.t >= FAR) break;
       o.z += h.t;
       int32_t ob = h.inst >= 0 ? S.inst[h.inst].obj : S.tobj[h.tri];
-      if (S.objFlag && (S.objFlag[ob] & 2)) { out[j] = o.z; break; }
+      if (S.objFlag && (S.objFlag[ob] & 2)) {
+        if (out[2 * j] == none) out[2 * j] = o.z;
+        if (!(S.objFlag[ob] & 4)) { out[2 * j + 1] = o.z; break; }
+      }
       o.z += 0.5f;
     }
   }

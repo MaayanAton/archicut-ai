@@ -12,7 +12,8 @@ import { pointInPoly } from '../site/poly';
 export interface Viewpoint { pos: [number, number, number]; target: [number, number, number]; fov: number; score: number }
 
 interface Seg { ax: number; ay: number; bx: number; by: number; /** Parts of the wall that are glass, as shares of its length. */ glass: [number, number][] }
-interface Thing { poly: Vec2[]; c: Vec2; z0: number; z1: number; r: number }
+interface Thing { poly: Vec2[]; c: Vec2; z0: number; z1: number; r: number; /** Farthest corner from the middle. */ far: number }
+const farOf = (t: Omit<Thing, 'far'>): Thing => ({ ...t, far: t.poly.reduce((m, q) => Math.max(m, Math.hypot(q.x - t.c.x, q.y - t.c.y)), 0) + 1 });
 /** A spot that a picture should show, with the worth of the piece of furniture around it. */
 interface Spot { x: number; y: number; r: number; worth: number; /** Where its front looks, for what is best seen from the front. */ fx: number; fy: number }
 
@@ -62,9 +63,9 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
     return { ax: w.a.x, ay: w.a.y, bx: w.b.x, by: w.b.y, glass };
   });
   const items = d.furniture.filter((f) => f.levelId === lv && shownEl(d, f) && f.h > 40);
-  const things: Thing[] = items.map((f) => ({ poly: furnitureOutline(f), c: f.p, z0: f.elev, z1: f.elev + f.h, r: Math.hypot(f.w, f.d) / 2 }));
-  for (const c of d.columns.filter((x) => x.levelId === lv)) things.push({ poly: columnOutline(c), c: c.p, z0: 0, z1: 1e5, r: 0 });
-  for (const w of d.walls.filter((x) => x.levelId === lv && shownEl(d, x))) for (const o of d.openings.filter((x) => x.wallId === w.id && shownEl(d, x))) for (const poly of leaves(o, w)) things.push({ poly, c: v2((poly[0].x + poly[2].x) / 2, (poly[0].y + poly[2].y) / 2), z0: 0, z1: o.height, r: o.width / 2 });
+  const things: Thing[] = items.map((f) => farOf({ poly: furnitureOutline(f), c: f.p, z0: f.elev, z1: f.elev + f.h, r: Math.hypot(f.w, f.d) / 2 }));
+  for (const c of d.columns.filter((x) => x.levelId === lv)) things.push(farOf({ poly: columnOutline(c), c: c.p, z0: 0, z1: 1e5, r: 0 }));
+  for (const w of d.walls.filter((x) => x.levelId === lv && shownEl(d, x))) for (const o of d.openings.filter((x) => x.wallId === w.id && shownEl(d, x))) for (const poly of leaves(o, w)) things.push(farOf({ poly, c: v2((poly[0].x + poly[2].x) / 2, (poly[0].y + poly[2].y) / 2), z0: 0, z1: o.height, r: o.width / 2 }));
   // Long items are looked at in three places, so that a picture with half of a kitchen counts as half.
   const spots: Spot[] = items.filter((f) => pointInPoly(f.p, net)).flatMap((f) => {
     const q = worthOf(f.kind, f.w, f.d, f.h), long = Math.max(f.w, f.d) > 1200, a = ((f.rot + (f.d > f.w ? 90 : 0)) * Math.PI) / 180, L = Math.max(f.w, f.d), r = (f.rot * Math.PI) / 180, k0 = /^bed|^sofa|^kitchen|^armchair|^tv|^basin|^desk|^vanity/.test(f.kind) ? 0.4 : 0;
@@ -72,9 +73,10 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
   });
   const total = Math.max(1, spots.reduce((s, x) => s + x.worth, 0));
   // Only what stands (not lamps under the ceiling, nor pictures on a wall) can be in the way.
-  const bodies = things.filter((t) => t.z0 < eye + 250 && t.z1 > 600), tall = bodies.filter((t) => t.z1 > eye - 250);
+  const bodies = things.filter((t) => t.z0 < eye + 250 && t.z1 > 600);
   const xs = net.map((p) => p.x), ys = net.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const step = Math.max(250, Math.sqrt(((x1 - x0) * (y1 - y0)) / 380)), rays = 360 / STEP, half = Math.round(HALF / STEP);
+  const step = Math.max(250, Math.sqrt(((x1 - x0) * (y1 - y0)) / 380)), rays = 360 / STEP, half = Math.round(HALF / STEP), rad = Math.PI / 180;
+  const dirs = Array.from({ length: rays }, (_, i) => [Math.cos(i * STEP * rad), Math.sin(i * STEP * rad)]);
   const all: Viewpoint[] = [];
   for (let y = y0 + 380; y <= y1 - 380 + 1; y += step) for (let x = x0 + 380; x <= x1 - 380 + 1; x += step) {
     const p = v2(x, y);
@@ -82,17 +84,21 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
     if (bodies.some((t) => (t.z1 > 1000 || t.z0 > 300) && t.z1 > eye - 500 && (pointInPoly(p, t.poly) || edgeDist(x, y, t.poly) < 450))) continue;
     const on = bodies.some((t) => pointInPoly(p, t.poly)) ? 0.12 : 0;
     // How far every direction sees, and how near something stands that would fill the picture.
-    const far = new Float64Array(rays), near = new Float64Array(rays);
+    const far = new Float64Array(rays), near = new Float64Array(rays).fill(Infinity), block = new Float64Array(rays).fill(Infinity);
+    for (const b of bodies) {
+      // Only the directions that a circle around the thing covers can meet it.
+      const cx = b.c.x - x, cy = b.c.y - y, dist = Math.hypot(cx, cy), at = Math.atan2(cy, cx) / rad, wide = dist > b.far ? Math.asin(b.far / dist) / rad : 180;
+      const high = b.z1 > eye - 250, close = dist < b.r + 1100;
+      if (high || close) for (let i = Math.ceil((at - wide) / STEP), k = 0; i * STEP <= at + wide && k < rays; i++, k++) {
+        const j = ((i % rays) + rays) % rays, t = polyHit(x, y, dirs[j][0], dirs[j][1], b.poly);
+        if (high) block[j] = Math.min(block[j], t);
+        if (close) near[j] = Math.min(near[j], t + (b.z1 < eye - 350 ? 350 : 0));
+      }
+    }
     for (let i = 0; i < rays; i++) {
-      const a = (i * STEP * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
       let t = 9000, bonus = 0;
-      for (const w of walls) { const [q, s] = hit(x, y, dx, dy, w.ax, w.ay, w.bx, w.by); if (q < t) { t = q; bonus = w.glass.some(([g0, g1]) => s > g0 && s < g1) ? 1600 : 0; } }
-      let block = t;
-      for (const b of tall) block = Math.min(block, polyHit(x, y, dx, dy, b.poly));
-      far[i] = Math.min(7500, block < t ? block : t + bonus);
-      let n0 = Infinity;
-      for (const b of bodies) if (Math.hypot(b.c.x - x, b.c.y - y) < b.r + 1100) n0 = Math.min(n0, polyHit(x, y, dx, dy, b.poly) + (b.z1 < eye - 350 ? 350 : 0));
-      near[i] = n0;
+      for (const w of walls) { const [q, s] = hit(x, y, dirs[i][0], dirs[i][1], w.ax, w.ay, w.bx, w.by); if (q < t) { t = q; bonus = w.glass.some(([g0, g1]) => s > g0 && s < g1) ? 1600 : 0; } }
+      far[i] = Math.min(7500, block[i] < t ? block[i] : t + bonus);
     }
     // Near the lens an item is cut by the edge of the picture; behind a tall one it is not seen.
     const seen = spots.filter((t) => t.worth > 0).map((t) => { const dist = Math.hypot(t.x - x, t.y - y), a = Math.atan2(t.y - y, t.x - x), i = ((Math.round((a * 180) / Math.PI / STEP) % rays) + rays) % rays; return { a, v: far[i] + t.r + 200 < dist ? 0 : t.worth * Math.max(0, Math.min(1, (dist - 900) / 1300)) * (1 + (t.fx * (x - t.x) + t.fy * (y - t.y)) / (dist || 1)) }; });

@@ -95,7 +95,14 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  */
 export const LAMP_I = 5e6;
 /** A spot gathers its light in a cone; a strip spreads it along its length. */
-export const KIND_K = { point: 1, spot: 2.5, strip: 0.6 };
+const KIND_K = { point: 1, spot: 2.5, strip: 0.6 };
+/** Half the angle of a spot's light when a lamp says nothing about it (degrees), and where it shines. */
+const CONE = 60;
+export const DOWN: [number, number, number] = [0, 0, -1];
+/** Cosines of the edge of a spot's light, and of where it begins to fade. */
+export const coneOf = (deg = CONE): [number, number] => [Math.cos((deg * Math.PI) / 180), Math.cos((deg * Math.PI) / 450)];
+/** How strongly a lamp shines (k: how much of its strength now). The narrower a spot, the brighter. */
+export const lampI = (l: { type: LampDef['type']; k: number; cone?: number }) => LAMP_I * l.k * KIND_K[l.type] * (l.type === 'spot' && l.cone ? 0.5 / (1 - coneOf(l.cone)[0]) : 1);
 // The air over the land, as in land/view.ts: blue light is scattered most.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
 
@@ -121,7 +128,7 @@ const NIGHT_FILL = 0.25;
 /** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number }
 
 /** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
 export type LitLamp = LampDef & { rgb: [number, number, number] };
@@ -730,22 +737,22 @@ export class VizEngine {
     const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
     const s = Math.min(spots.length, Math.max(n - others.length, Math.round((n * spots.length) / Math.max(1, near.length))));
     const pick = [...spots.slice(0, s), ...others.slice(0, n - s)];
-    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.range ?? ''}`).join(';');
+    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.range ?? ''},${d.dir ?? ''},${d.cone ?? ''}`).join(';');
     if (key === this.lampKey) {
       // Same fittings: only colour and strength change (no new lights, no shader rebuild).
-      this.lamps.forEach((l, i) => { const d = pick[i]; l.color.setRGB(...d.rgb); l.intensity = LAMP_I * d.k * KIND_K[d.type]; });
+      this.lamps.forEach((l, i) => { const d = pick[i]; l.color.setRGB(...d.rgb); l.intensity = lampI(d); });
       return;
     }
     this.lampKey = key;
     for (const l of this.lamps) { this.scene.remove(l); if ((l as THREE.SpotLight).target) this.scene.remove((l as THREE.SpotLight).target); l.dispose(); }
     this.lamps = [];
     for (const d of pick) {
-      const I = LAMP_I * d.k * KIND_K[d.type];
+      const I = lampI(d);
       const col = new THREE.Color().setRGB(...d.rgb);
       if (d.type === 'spot') {
-        const sp = new THREE.SpotLight(col, I, 0, Math.PI / 3, 0.6, 2);
+        const sp = new THREE.SpotLight(col, I, 0, THREE.MathUtils.degToRad(d.cone ?? CONE), 0.6, 2), [x, y, z] = d.dir ?? DOWN;
         sp.position.set(d.x, d.y, d.z);
-        sp.target.position.set(d.x, d.y, d.z - 1000);
+        sp.target.position.set(d.x + 1000 * x, d.y + 1000 * y, d.z + 1000 * z);
         this.scene.add(sp, sp.target);
         this.lamps.push(sp);
       } else {

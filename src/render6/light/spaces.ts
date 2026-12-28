@@ -191,10 +191,11 @@ export interface Grid {
 }
 
 /**
- * Points of light in every space, about `gap` mm apart (more in a very large building: `most` in all).
+ * Points of light in every space, about `gap` mm apart (more in a very large building: `most` in all). uneven: spaces
+ * where the light changes quickly from the floor to the ceiling (light hidden in the ceiling) have them closer above each other.
  * pts: x, y, z and the space of each point. ok: 0 = the point has no place (it is outside its space).
  */
-export function gridsOf(m: SpaceMap, tops: Float32Array, gap = 650, most = 7000): { grids: Grid[]; pts: Float32Array; ok: Uint8Array } {
+export function gridsOf(m: SpaceMap, tops: Float32Array, gap = 650, most = 7000, uneven?: Set<number>): { grids: Grid[]; pts: Float32Array; ok: Uint8Array } {
   const N = m.w * m.h, high = new Float32Array(m.spaces.length + 1);
   for (let i = 0; i < m.id.length; i++) if (m.from[i] === i % N && tops[i] > high[m.id[i]]) high[m.id[i]] = tops[i];
   const EDGE = 110, FOOT = 100;
@@ -203,7 +204,7 @@ export function gridsOf(m: SpaceMap, tops: Float32Array, gap = 650, most = 7000)
     return m.spaces.map((s) => {
       const z = m.levels[s.level].z, H = Math.min(9000, Math.max(600, high[s.id] - 10 - z));
       const along = (len: number, d: number): [number, number] => { const n = Math.max(1, Math.round(len / d)); return [n + 1, len / n]; };
-      const [nx, sx] = along(Math.max(100, s.x1 - s.x0 - 2 * EDGE), gap * k), [ny, sy] = along(Math.max(100, s.y1 - s.y0 - 2 * EDGE), gap * k), [nz, sz] = along(H - 2 * FOOT, gap * 1.3 * Math.sqrt(k));
+      const [nx, sx] = along(Math.max(100, s.x1 - s.x0 - 2 * EDGE), gap * k), [ny, sy] = along(Math.max(100, s.y1 - s.y0 - 2 * EDGE), gap * k), [nz, sz] = along(H - 2 * FOOT, gap * (uneven?.has(s.id) ? 0.7 : 1.3) * Math.sqrt(k));
       const g: Grid = { space: s.id, n: [nx, ny, nz], o: [s.x0 + EDGE, s.y0 + EDGE, z + FOOT], step: [sx, sy, sz], at };
       at += nx * ny * nz;
       return g;

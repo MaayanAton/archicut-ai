@@ -19,6 +19,7 @@ import { faceRange } from '../wall4';
 import { openAmount, pocketOf } from '../doors61';
 import { wallLength } from '../openings';
 import { stairGeom } from '../stairs';
+import { coveShape } from '../cove61';
 
 export const SEL = '#e8590c';
 const RED = '#d02f2f', GREEN = '#2f8f4e';
@@ -277,6 +278,12 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     const ps = phaseStyle(f.phase, state, ren);
     const isSel = sel.has(f.id);
     nodes.push(<g key={`f${f.id}`} data-el={f.id}>{furnitureSymbol(f, ctx, { color: isSel ? SEL : ps === 'demolish' ? RED : ps === 'new' ? GREEN : undefined, dashed: ps === 'demolish' })}</g>);
+  }
+
+  // 6.1: the edge of a lowered ceiling with hidden light: above, so dashed like a beam.
+  if (showFurn) for (const r of lm.rooms) {
+    const c = r.room.ceiling?.cove && r.net ? coveShape(r.net, r.room.ceiling.cove) : null;
+    c?.edges.forEach((e, i) => nodes.push(<path key={`cv${r.room.id}-${i}`} data-cove={r.room.id} d={d(e, ctx)} fill="none" stroke={bw ? '#666' : '#8a8f96'} strokeWidth={pw(0.13)} strokeDasharray={`${pw(2)} ${pw(1)}`} pointerEvents="none" />));
   }
 
   // Columns and beams (beams are above: dashed).

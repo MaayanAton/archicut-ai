@@ -11,7 +11,10 @@ import { FinishThumb, MaterialPicker } from '../materials/MaterialPicker';
 import type { FinishLike } from '../../materials/finish';
 import { richFinish } from '../../materials/finish';
 import { mat } from '../../materials/catalog';
-import type { BuildingData, CeilingDesign, Finish, FloorFinish, Furniture, Room, Wall, WallZone } from '../../building/types';
+import type { Vec2 } from '../../geometry/vec';
+import { COVE_LIMITS, coveShape, NEW_COVE } from '../../building/cove61';
+import { withCeiling } from '../../building/place';
+import type { BuildingData, CeilingCove, CeilingDesign, Finish, FloorFinish, Furniture, Room, Wall, WallZone } from '../../building/types';
 import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { wallLength } from '../../building/openings';
@@ -246,6 +249,8 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
   const [wallF, setWallF] = useState<FinishLike>(richFinish('paint-satin', '#e9e3d6'));
   const [band, setBand] = useState<'face' | 'dado' | 'wet'>('face');
   const c = r.ceiling;
+  /** 6.1: the lamps that hang from the ceiling go with it. */
+  const setCeiling = (v: CeilingDesign | undefined, record = true) => setData((dd) => withCeiling(dd, model, r.id, v), record);
   const apply = async () => {
     const what = band === 'face' ? 'כל הפנים של קירות החדר' : band === 'dado' ? 'חיפוי עד 1.20 מ׳ בכל קירות החדר' : 'חיפוי עד 2.20 מ׳ בכל קירות החדר';
     if (!(await confirmDialog('החלה על קירות החדר', `${what} יקבלו את החומר "${mat(wallF.material).label}". רק החלק של כל קיר שפונה אל "${r.name}" ישתנה. אפשר לבטל עם "בטל".`, 'החלה'))) return;
@@ -256,12 +261,13 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
   return (
     <>
       <h3 style={{ marginTop: 6 }}>תקרה (להמחשה)</h3>
-      <Check checked={!!c} onChange={(v) => upd({ ceiling: v ? DEFAULT_CEILING : undefined })}>עיצוב תקרה לחדר</Check>
+      <Check checked={!!c} onChange={(v) => setCeiling(v ? DEFAULT_CEILING : undefined)}>עיצוב תקרה לחדר</Check>
+      <CoveProps r={r} net={model.levels.flatMap((l) => l.rooms).find((x) => x.room.id === r.id)?.net ?? null} onChange={setCeiling} />
       {c && (
         <>
           <MaterialPicker label="גימור התקרה" value={c.finish} use="ceiling" projectId={project.id} adv={adv} onChange={(f, rec) => upd({ ceiling: { ...c, finish: f as Finish } }, rec)} />
           <div className="grid2">
-            <MField label="תקרה מונמכת – הנמכה" value={c.drop} min={0} max={1500} onChange={(v) => upd({ ceiling: { ...c, drop: v } })} />
+            <MField label="תקרה מונמכת – הנמכה" value={c.drop} min={0} max={1500} onChange={(v) => setCeiling({ ...c, drop: v })} />
             <MField label="קורות דקורטיביות (מספר)" kind="n" integer value={c.beams} min={0} max={40} onChange={(v) => upd({ ceiling: { ...c, beams: v } })} />
             {c.beams > 0 && <MField label="רוחב קורה" value={c.beamW} min={20} onChange={(v) => upd({ ceiling: { ...c, beamW: v } })} />}
             {c.beams > 0 && <MField label="גובה קורה" value={c.beamH} min={20} onChange={(v) => upd({ ceiling: { ...c, beamH: v } })} />}
@@ -364,18 +370,56 @@ function WaterColour({ name, value, onChange }: { name: string; value: string; o
   );
 }
 
-function LightProps({ f, setData }: { f: Furniture; setData: SetB }) {
-  const it = furn(f.kind);
-  const l = f.light ?? { on: true, dim: 1, temp: it.light?.temp ?? 'warm' };
-  const upd = (patch: Partial<typeof l>, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, light: { ...l, ...patch } } : x)) }), record);
+interface Light { on: boolean; dim: number; temp: string }
+/** Lit or not, strength and tone of a light. */
+function LightFields({ l, onChange }: { l: Light; onChange: (patch: Partial<Light>, record?: boolean) => void }) {
   const custom = l.temp !== 'warm' && l.temp !== 'neutral' && l.temp !== 'cold';
   return (
     <>
+      <Check checked={l.on} onChange={(v) => onChange({ on: v })}>התאורה דולקת</Check>
+      <label className="field"><span>עוצמה</span><input type="range" min={0.1} max={1} step={0.05} value={l.dim} onChange={(e) => onChange({ dim: Number(e.target.value) }, false)} aria-label="עוצמת התאורה" /></label>
+      <Seg value={custom ? 'custom' : l.temp} options={[{ v: 'warm', label: 'חמה' }, { v: 'neutral', label: 'ניטרלית' }, { v: 'cold', label: 'קרה' }, { v: 'custom', label: 'צבע' }]} onChange={(v) => onChange({ temp: v === 'custom' ? '#ffb46b' : v })} ariaLabel="גוון האור" />
+      {custom && <input className="input color-input" type="color" value={l.temp} onChange={(e) => onChange({ temp: e.target.value }, false)} aria-label="צבע האור" />}
+    </>
+  );
+}
+
+/** 6.1: light hidden in the ceiling: the ceiling comes down along the walls, or a panel hangs in the middle, by itself as the room's shape asks for. */
+function CoveProps({ r, net, onChange }: { r: Room; net: Vec2[] | null; onChange: (c: CeilingDesign | undefined, record?: boolean) => void }) {
+  const c = r.ceiling, v = c?.cove, now = v && net ? coveShape(net, v) : null;
+  const set = (patch: Partial<CeilingCove>, record = true) => onChange({ ...c!, cove: { ...v!, ...patch } }, record);
+  const pick = (k: 'none' | CeilingCove['kind']) => {
+    if (k !== 'none') { onChange({ ...(c ?? DEFAULT_CEILING), cove: v ? { ...v, kind: k } : NEW_COVE[k] }); return; }
+    if (!c) return;
+    const { cove: _gone, ...rest } = c;
+    // (A ceiling design that was only there for the light goes with it.)
+    onChange(JSON.stringify(rest) === JSON.stringify(DEFAULT_CEILING) ? undefined : rest);
+  };
+  return (
+    <div data-testid="cove" style={{ display: 'grid', gap: 8 }}>
+      <b className="small">תאורה נסתרת בתקרה</b>
+      <Seg value={v?.kind ?? 'none'} options={[{ v: 'none', label: 'ללא' }, { v: 'border', label: 'הנמכה היקפית' }, { v: 'island', label: 'תקרה צפה' }]} onChange={pick} ariaLabel="תאורה נסתרת בתקרה" />
+      {v && (
+        <>
+          <div className="grid2">
+            <MField label={v.kind === 'border' ? 'רוחב ההנמכה' : 'מרחק מהקירות'} value={v.band} min={COVE_LIMITS.band[0]} max={COVE_LIMITS.band[1]} onChange={(x) => set({ band: x })} />
+            <MField label="גובה ההנמכה" value={v.depth} min={COVE_LIMITS.depth[0]} max={COVE_LIMITS.depth[1]} onChange={(x) => set({ depth: x })} />
+          </div>
+          <LightFields l={v} onChange={set} />
+          <span className="small muted">{!net ? 'החדר אינו סגור בקירות, ולכן התקרה לא מוצגת.' : !now ? 'החדר קטן מדי לתקרה עם תאורה נסתרת.' : `פס לד מוסתר מאיר את התקרה לאורך צורת החדר${now.band < v.band - 1 ? ` (בחדר הזה הרוחב הוא ${Math.round(now.band / 10)} ס״מ)` : ''}. רואים אותו היטב במצב לילה.`}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LightProps({ f, setData }: { f: Furniture; setData: SetB }) {
+  const it = furn(f.kind);
+  const l = f.light ?? { on: true, dim: 1, temp: it.light?.temp ?? 'warm' };
+  return (
+    <>
       <h3 style={{ marginTop: 6 }}>תאורה</h3>
-      <Check checked={l.on} onChange={(v) => upd({ on: v })}>התאורה דולקת</Check>
-      <label className="field"><span>עוצמה</span><input type="range" min={0.1} max={1} step={0.05} value={l.dim} onChange={(e) => upd({ dim: Number(e.target.value) }, false)} aria-label="עוצמת התאורה" /></label>
-      <Seg value={custom ? 'custom' : l.temp} options={[{ v: 'warm', label: 'חמה' }, { v: 'neutral', label: 'ניטרלית' }, { v: 'cold', label: 'קרה' }, { v: 'custom', label: 'צבע' }]} onChange={(v) => upd({ temp: v === 'custom' ? '#ffb46b' : v })} ariaLabel="גוון האור" />
-      {custom && <input className="input color-input" type="color" value={l.temp} onChange={(e) => upd({ temp: e.target.value }, false)} aria-label="צבע האור" />}
+      <LightFields l={l} onChange={(patch, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, light: { ...l, ...patch } } : x)) }), record)} />
       <span className="small muted">{it.light?.decorative ? 'גוף תאורה דקורטיבי: נראה דולק, אך אינו מאיר את הסצנה.' : 'במצב לילה בתלת־ממד גוף התאורה מאיר את סביבתו. להמחשה בלבד – לא חישוב תאורה הנדסי.'}</span>
     </>
   );

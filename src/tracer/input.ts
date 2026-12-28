@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import type { VizEngine } from '../render6/engine';
-import { KIND_K, LAMP_I } from '../render6/engine';
+import { coneOf, DOWN, lampI } from '../render6/engine';
 import type { GroundHole } from '../render6/groundHoles';
 import type { TraceCamera, TracePortal, TraceScene } from './core';
 import { rgb9e5 } from './core';
@@ -52,11 +52,11 @@ export function portalsOf(eng: VizEngine): TracePortal[] {
 /** The lamps that shine now, as the simulation takes them. id: the item that holds the lamp. */
 export function lampsOf(eng: VizEngine): TraceInput['lamps'] {
   return eng.shining.map((l) => {
-    const I = LAMP_I * l.k * KIND_K[l.type];
+    const I = lampI(l), [c0, c1] = coneOf(l.cone);
     return {
       id: l.id, p: [l.x, l.y, l.z], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
-      ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: [0, 0, -1] as [number, number, number], c0: Math.cos(Math.PI / 3), c1: Math.cos((Math.PI / 3) * 0.4) }
-        : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half } : { type: 'point' as const, r: 55 }),
+      ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: l.dir ?? DOWN, c0, c1 }
+        : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half, dir: l.dir } : { type: 'point' as const, r: 55 }),
     };
   });
 }

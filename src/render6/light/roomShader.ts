@@ -98,22 +98,28 @@ vec3 roomSeen( const in RoomSH s, const in vec3 d, const in float rough ) {
 	return mix( v, roomOn( s, d ), smoothstep( 0.35, 0.9, rough ) );
 }
 
-// A lamp: the light that arrives at p and its direction (a strip counts along its whole length).
+// A lamp: the light that arrives at p and its direction (a strip counts along its whole length). a.w tells what it is:
+// 0 a bulb; 1 to 1.8 a spot along h.xyz, its cone in the fraction; 2 a bare strip; from 2.1 a strip that shines to one
+// side only: across its length, towards (b.w, 2 h.w, (a.w - 3) / 0.9).
 void roomLamp( const in highp vec4 a, const in highp vec4 b, const in highp vec4 h, const in highp vec3 p, out vec3 color, out vec3 dir ) {
 	highp vec3 L = a.xyz - p;
 	float f;
-	if ( a.w > 1.5 ) {
+	if ( a.w > 1.9 ) {
 		highp float len = 2.0 * length( h.xyz );
 		highp vec3 u = 2.0 * h.xyz / len, A = L - h.xyz;
 		highp float t0 = - dot( A, u ), D2 = max( dot( A, A ) - t0 * t0, 900.0 ), x0 = - t0, x1 = len - t0, r0 = inversesqrt( D2 + x0 * x0 ), r1 = inversesqrt( D2 + x1 * x1 );
-		highp vec3 V = ( A + t0 * u ) * ( x1 * r1 - x0 * r0 ) / D2 - u * ( r1 - r0 );
+		highp vec3 C = A + t0 * u, V;
+		if ( a.w > 2.05 ) {
+			highp float D = sqrt( D2 ), to = max( 0.0, - dot( C, vec3( b.w, 2.0 * h.w, ( a.w - 3.0 ) / 0.9 ) ) );
+			V = 2.0 * to * ( C * ( ( x1 * r1 * r1 - x0 * r0 * r0 ) + ( atan( x1 / D ) - atan( x0 / D ) ) / D ) / D2 - u * ( r1 * r1 - r0 * r0 ) );
+		} else V = C * ( x1 * r1 - x0 * r0 ) / D2 - u * ( r1 - r0 );
 		highp float v = length( V );
 		dir = V / max( v, 1e-12 ); f = v / len;
 	} else {
 		highp float d2 = dot( L, L ), d = sqrt( d2 );
 		dir = L / max( d, 1e-3 ); f = 1.0 / ( d2 + 15000.0 );
 		if ( b.w > 0.0 ) { float q = d / b.w; q *= q; f *= pow2( saturate( 1.0 - q * q ) ); }
-		if ( a.w > 0.5 ) f *= smoothstep( 0.5, 0.9135, dir.z );
+		if ( a.w > 0.5 ) { float edge = ( a.w - 1.0 ) / 0.8; f *= smoothstep( edge, 1.0 - 0.17 * ( 1.0 - edge ), - dot( dir, h.xyz ) ); }
 	}
 	color = b.rgb * f;
 }

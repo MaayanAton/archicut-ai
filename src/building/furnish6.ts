@@ -7,12 +7,13 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, centroid, dot, mul, norm, pointInPoly, polyArea, rectAround, signedArea, sub } from '../site/poly';
-import type { BuildingData, Furniture, Opening } from './types';
+import type { BuildingData, CeilingDesign, Furniture, Opening } from './types';
 import type { BuildingModel } from './model';
 import { columnOutline, furnitureOutline, shownEl } from './model';
 import { furn } from './furniture';
 import { newFurniture } from './factories';
 import { surfaceTop } from './place';
+import { ceilingDown } from './cove61';
 import { roomUseOf, type RoomUse } from './roomUse';
 import { styleById, styleItem, STYLES6, type StyleDef } from './styles6';
 import { designPatch, designSize, type Design } from '../library/designs';
@@ -57,7 +58,7 @@ const SOFT = /^rug|^throw$/;
 const CURTAIN = /^curtain|^blind/;
 
 /** Everything the furnisher needs to know about one room. */
-interface RoomCtx { d: BuildingData; levelId: string; net: Vec2[]; edges: Edge[]; bodies: Body[]; zones: Zone[]; ceiling: number; area: number; center: Vec2 }
+interface RoomCtx { d: BuildingData; levelId: string; net: Vec2[]; edges: Edge[]; bodies: Body[]; zones: Zone[]; ceiling: number; /** 6.1: the ceiling design, for the height at a point. */ design?: CeilingDesign; area: number; center: Vec2 }
 
 function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: Furniture) => boolean): RoomCtx | null {
   const lm = m.levels.find((l) => l.rooms.some((r) => r.room.id === roomId));
@@ -95,7 +96,7 @@ function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: F
     const p0 = add(e.a, mul(e.u, s0 - (door ? 100 : 0))), p1 = add(e.a, mul(e.u, s1 + (door ? 100 : 0)));
     zones.push({ poly: [p0, p1, add(p1, mul(e.n, depth)), add(p0, mul(e.n, depth))], z0: door ? 0 : o.sill - 30, z1: door ? 2100 : o.sill + o.height, door });
   }
-  return { d, levelId: lm.level.id, net, edges, bodies, zones, ceiling: lm.level.ceilingHeight - (rm.room.ceiling?.drop ?? 0), area: polyArea(net), center: pointInPoly(rm.center, net) ? rm.center : centroid(net) };
+  return { d, levelId: lm.level.id, net, edges, bodies, zones, ceiling: lm.level.ceilingHeight - (rm.room.ceiling?.drop ?? 0), design: rm.room.ceiling, area: polyArea(net), center: pointInPoly(rm.center, net) ? rm.center : centroid(net) };
 }
 
 // ---------------------------------------------------------------- placing
@@ -257,9 +258,11 @@ class Furnisher {
   /** A ceiling light (pick of the style, or the given kind) at a point, if the room has none there. Over a table a hanging lamp comes down to about 85 cm above it. */
   lamp(at: Vec2, kind = this.s.pick.lamp, table?: Furniture) {
     if (this.ctx.bodies.some((b) => /lamp|pendant|chandelier|ceiling-|downlight|globe|spots/.test(b.kind) && b.z0 > 1500 && pointInPoly(at, b.poly))) return;
-    const sz = this.size(kind);
-    if (table && this.design(kind)?.hang) sz.h = Math.max(sz.h, Math.min(1500, Math.round(this.ctx.ceiling - table.h - 850)));
-    this.put(kind, { p: at, rot: 0, ...sz, elev: Math.max(0, this.ctx.ceiling - sz.h) });
+    const sz = this.size(kind), { design, net } = this.ctx;
+    // (Below the part of the ceiling that is lowered for hidden light.)
+    const top = this.ctx.ceiling - (design?.cove ? ceilingDown(design, net, at) - design.drop : 0);
+    if (table && this.design(kind)?.hang) sz.h = Math.max(sz.h, Math.min(1500, Math.round(top - table.h - 850)));
+    this.put(kind, { p: at, rot: 0, ...sz, elev: Math.max(0, top - sz.h) });
   }
 
   /** Curtains over the windows and glass doors of the room (none where one already hangs). */

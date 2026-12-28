@@ -71,7 +71,7 @@ export class Baker {
     const scene: TraceScene = { ...shape, portals: packPortals(portals), inside, ...light };
     for (const p of this.ports) p.postMessage({ t: 'scene', scene });
     // How high every cell is open: asked in rows, by all threads at once.
-    const N = map.w * map.h, tops = flatTops(map), cells: number[] = [];
+    const N = map.w * map.h, tops = flatTops(map), low = tops.slice(), cells: number[] = [];
     map.id.forEach((id, i) => { if (id && map.from[i] === i % N) cells.push(i); });
     const part = Math.ceil(cells.length / this.ports.length), gen = this.gen;
     let open = 0;
@@ -80,17 +80,20 @@ export class Baker {
       some.forEach((i, k) => { const j = i % N, x = j % map.w, l = map.levels[(i - j) / N]; pts[k * 3] = map.x + (x + 0.5) * map.cell; pts[k * 3 + 1] = map.y + ((j - x) / map.w + 0.5) * map.cell; pts[k * 3 + 2] = l.z + 150; });
       open++;
       this.ask(open - 1, (id) => ({ t: 'above', id, pts, none: -1e9 }), (out) => {
-        some.forEach((i, k) => { if (out[k] > -1e8) tops[i] = out[k] + 10; });
-        if (--open === 0 && gen === this.gen) this.begin(map, tops, near);
+        some.forEach((i, k) => { if (out[2 * k] > -1e8) low[i] = out[2 * k] + 10; if (out[2 * k + 1] > -1e8) tops[i] = out[2 * k + 1] + 10; });
+        if (--open === 0 && gen === this.gen) this.begin(map, tops, low, near);
       });
     }
   }
 
-  private begin(map: SpaceMap, tops: Float32Array, near: number) {
+  /** tops: up to where each cell belongs to its room; low: the lowered part of a ceiling that is in the way before that. */
+  private begin(map: SpaceMap, tops: Float32Array, low: Float32Array, near: number) {
     const N = map.w * map.h;
     // Cells in walls end where the free cell next to them does.
     for (let i = 0; i < tops.length; i++) { const j = i % N; if (map.from[i] !== j) tops[i] = tops[i - j + map.from[i]]; }
-    const { grids, pts, ok } = gridsOf(map, tops);
+    const uneven = new Set<number>();
+    for (let i = 0; i < tops.length; i++) if (map.from[i] === i % N && low[i] < tops[i] - 50) uneven.add(map.id[i]);
+    const { grids, pts, ok } = gridsOf(map, low, undefined, undefined, uneven);
     this.pts = pts; this.place = ok;
     this.raw = new Float32Array((pts.length / 4) * PROBE);
     this.light = { map, tops, grids, sh: new Float32Array((pts.length / 4) * SH) };
