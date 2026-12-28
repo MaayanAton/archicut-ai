@@ -3,12 +3,15 @@
 // be made again exactly; the quality mode belongs to the device (it depends on its graphics card).
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { VizData } from '../../building/types';
+import type { SavedCamera, VizData } from '../../building/types';
 import { LANDSCAPES, type LandscapeId } from '../../render6/landscape';
 import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, type QualityMode } from '../../render6/quality';
-import { TIME_PRESETS, fmtDay, fmtHour, presetHour, sunTimes } from '../../render6/sun';
+import { TIME_PRESETS, fmtDay, fmtHour, presetHour, sunAzAlt, sunTimes } from '../../render6/sun';
+import { CLOUD_KINDS, type CloudKind } from '../../render6/clouds';
 import type { EnvSettings } from '../../render6/engine';
+import { Seg } from '../common';
 import { Icons } from '../icons';
+import { SunDial, windName } from './SunDial';
 
 export interface VizState {
   landscape: LandscapeId;
@@ -23,9 +26,20 @@ export interface VizState {
   warmth: number;
   vignette: number;
   lampsDay: boolean;
+  /** 6.1: which clouds. */
+  cloudKind: CloudKind;
+  /** 6.1: the sun where it was put by hand (degrees clockwise from north, degrees above the horizon); undefined: by the hour. */
+  sunAz?: number;
+  sunAlt?: number;
+  /** 6.1: the lamps: lit inside, lit outside, how strong, and warmer (−1) or cooler (1). */
+  lampsIn: boolean;
+  lampsOut: boolean;
+  lampPower: number;
+  lampTone: number;
 }
 
 const LAND_IDS = new Set(LANDSCAPES.map((l) => l.id));
+const CLOUD_IDS = new Set<string>(CLOUD_KINDS.map((c) => c.id));
 const num = (x: unknown, d: number, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d);
 
 /** The view settings of a project (defaults for a project that has none: a sunny afternoon over hills). */
@@ -43,17 +57,42 @@ export function vizFrom(v: VizData | undefined, fallbackLand: LandscapeId = 'hil
     warmth: num(v?.warmth, 0, -1, 1),
     vignette: num(v?.vignette, 0.18, 0, 1),
     lampsDay: !!v?.lampsDay,
+    cloudKind: v?.cloudKind && CLOUD_IDS.has(v.cloudKind) ? (v.cloudKind as CloudKind) : 'cumulus',
+    ...(typeof v?.sunAz === 'number' && typeof v.sunAlt === 'number' ? { sunAz: num(v.sunAz, 180, 0, 360), sunAlt: num(v.sunAlt, 45, -10, 90) } : {}),
+    lampsIn: v?.lampsIn !== false,
+    lampsOut: v?.lampsOut !== false,
+    lampPower: num(v?.lampPower, 1, 0.1, 3),
+    lampTone: num(v?.lampTone, 0, -1, 1),
   };
 }
 
-const toData = (s: VizState): VizData => ({ ...s });
+/** What is stored: the settings, without those of 6.1 that are as they always were. */
+function toData(s: VizState): VizData {
+  const { cloudKind, sunAz, sunAlt, lampsIn, lampsOut, lampPower, lampTone, ...rest } = s;
+  return {
+    ...rest, ...(cloudKind !== 'cumulus' ? { cloudKind } : {}), ...(sunAz !== undefined && sunAlt !== undefined ? { sunAz, sunAlt } : {}),
+    ...(lampsIn ? {} : { lampsIn }), ...(lampsOut ? {} : { lampsOut }), ...(lampPower !== 1 ? { lampPower } : {}), ...(lampTone ? { lampTone } : {}),
+  };
+}
+/** The sun is where it was put by hand, not where the hour has it. */
+export const sunByHand = (s: Pick<VizState, 'sunAz' | 'sunAlt'>) => s.sunAz !== undefined && s.sunAlt !== undefined;
+export const BY_HOUR = { sunAz: undefined, sunAlt: undefined };
+
+/** The light of a view, kept with a saved camera, and back. */
+export const lightOf = (s: VizState, night: boolean): Pick<SavedCamera, 'hour' | 'landscape' | 'night' | 'sunAz' | 'sunAlt'> => ({ hour: s.hour, landscape: s.landscape, ...(night ? { night } : {}), ...(sunByHand(s) ? { sunAz: s.sunAz, sunAlt: s.sunAlt } : {}) });
+export function lightFrom(c: SavedCamera, now: VizState): Partial<VizState> {
+  if (c.hour === undefined && !c.landscape && c.sunAz === undefined) return {};
+  const v = vizFrom({ hour: c.hour ?? now.hour, landscape: c.landscape ?? now.landscape, sunAz: c.sunAz, sunAlt: c.sunAlt }, now.landscape);
+  return { hour: v.hour, landscape: v.landscape, sunAz: v.sunAz, sunAlt: v.sunAlt };
+}
 
 /** Night: two and a half hours after sunset. */
 export const nightHour = (s: Pick<VizState, 'day' | 'lat'>) => sunTimes(s.day, s.lat).set + 2.5;
 
 /** Engine settings from the view settings (night mode replaces the hour). */
 export function envOf(s: VizState, north: number, night: boolean): Partial<EnvSettings> {
-  return { landscape: s.landscape, viewDir: s.viewDir, hour: night ? nightHour(s) : s.hour, day: s.day, lat: s.lat, north, clouds: s.clouds, exposure: s.exposure, contrast: s.contrast, saturation: s.saturation, warmth: s.warmth, vignette: s.vignette };
+  const hand = !night && sunByHand(s);
+  return { landscape: s.landscape, viewDir: s.viewDir, hour: night ? nightHour(s) : s.hour, day: s.day, lat: s.lat, north, sunAz: hand ? s.sunAz : undefined, sunAlt: hand ? s.sunAlt : undefined, clouds: s.clouds, cloudKind: s.cloudKind, exposure: s.exposure, contrast: s.contrast, saturation: s.saturation, warmth: s.warmth, vignette: s.vignette };
 }
 
 /**
@@ -171,59 +210,100 @@ export function LandscapePick({ value, onChange, className = 'input level-pick' 
 /** The time of day over the 3D view: a slider with the hour, quick presets, night mode and the landscape. */
 export function VizHud({ s, set, night, setNight, compact = false }: { s: VizState; set: (p: Partial<VizState>) => void; night: boolean; setNight: (v: boolean) => void; compact?: boolean }) {
   const t = sunTimes(s.day, s.lat);
-  const hour = night ? nightHour(s) : s.hour;
+  const hour = night ? nightHour(s) : s.hour, hand = !night && sunByHand(s);
   return (
     <div className={`viz-hud ${compact ? 'compact' : ''}`} role="group" aria-label="שעה ונוף">
       <span className="hud-ic" aria-hidden="true">{night || hour < t.rise || hour > t.set ? Icons.moon : Icons.sun}</span>
       <input type="range" min={4.5} max={23.5} step={0.05} value={hour} aria-label="שעה ביום" aria-valuetext={fmtHour(hour)}
-        onChange={(e) => { if (night) setNight(false); set({ hour: Number(e.target.value) }); }} />
-      <output className="hud-time" aria-live="off">{fmtHour(hour)}</output>
+        onChange={(e) => { if (night) setNight(false); set({ hour: Number(e.target.value), ...BY_HOUR }); }} />
+      <output className="hud-time" aria-live="off" title={hand ? 'השמש הוצבה ידנית. הזזת השעון מחזירה אותה למקומה לפי השעה.' : undefined}>{hand ? 'ידני' : fmtHour(hour)}</output>
       {!compact && (
         <div className="hud-chips" role="group" aria-label="שעות מוכנות">
           {TIME_PRESETS.map((p) => {
             const h = presetHour(p.id, s.day, s.lat), dark = p.id === 'night';
-            const on = dark ? night : !night && Math.abs(s.hour - h) < 0.08;
-            return <button key={p.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} title={dark ? 'לילה עם תאורה מלאכותית. לחיצה נוספת מחזירה את השעה שנבחרה.' : undefined} onClick={() => { if (dark) { setNight(!night); return; } setNight(false); set({ hour: Math.round(h * 20) / 20 }); }}>{p.label}</button>;
+            const on = dark ? night : !night && !hand && Math.abs(s.hour - h) < 0.08;
+            return <button key={p.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} title={dark ? 'לילה עם תאורה מלאכותית. לחיצה נוספת מחזירה את השעה שנבחרה.' : undefined} onClick={() => { if (dark) { setNight(!night); return; } setNight(false); set({ hour: Math.round(h * 20) / 20, ...BY_HOUR }); }}>{p.label}</button>;
           })}
         </div>
       )}
       <LandscapePick value={s.landscape} className="input hud-land" onChange={(v) => {
         const def = LANDSCAPES.find((l) => l.id === v);
-        set({ landscape: v, ...(def?.hour ? { hour: Math.round(presetHour('sunset', s.day, s.lat) * 20) / 20 } : {}) });
+        set({ landscape: v, ...(def?.hour ? { hour: Math.round(presetHour('sunset', s.day, s.lat) * 20) / 20, ...BY_HOUR } : {}) });
       }} />
     </div>
   );
 }
 
-/** Advanced light and colour settings (a floating card over the view). */
-export function EnvPanel({ s, set, north, onClose, waterView }: { s: VizState; set: (p: Partial<VizState>) => void; north: number; onClose: () => void; waterView: boolean }) {
+/** The panel of the environment: the sun, the lamps, the landscape with its clouds, and the colours of the picture. */
+export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, site = false }: { s: VizState; set: (p: Partial<VizState>) => void; north: number; night: boolean; setNight: (v: boolean) => void; onClose: () => void; waterView: boolean; /** A site: it has no rooms. */ site?: boolean }) {
   const row = (label: string, el: React.ReactNode, val?: string) => (
     <label className="env-row"><span>{label}</span>{el}{val !== undefined && <output>{val}</output>}</label>
   );
   const rng = (k: keyof VizState, min: number, max: number, step: number, aria: string) => (
     <input type="range" min={min} max={max} step={step} value={s[k] as number} aria-label={aria} onChange={(e) => set({ [k]: Number(e.target.value) } as Partial<VizState>)} />
   );
-  const t = sunTimes(s.day, s.lat);
+  const tick = (k: 'lampsIn' | 'lampsOut' | 'lampsDay', label: string) => <label className="check"><input type="checkbox" checked={s[k]} onChange={(e) => set({ [k]: e.target.checked })} /><span>{label}</span></label>;
+  const t = sunTimes(s.day, s.lat), hand = sunByHand(s);
+  const sun = hand ? { az: s.sunAz!, alt: s.sunAlt! } : sunAzAlt({ hour: night ? nightHour(s) : s.hour, day: s.day, lat: s.lat });
+  const place = (v: { az: number; alt: number }) => { if (night) setNight(false); set({ sunAz: v.az, sunAlt: v.alt }); };
   return (
     <div className="env-panel" role="dialog" aria-label="סביבה ותאורה">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>סביבה ותאורה</strong>
         <button className="btn ghost icon sm" onClick={onClose} aria-label="סגירת לוח הסביבה">{Icons.close}</button>
       </div>
-      {row('נוף', <LandscapePick value={s.landscape} onChange={(v) => set({ landscape: v })} />)}
-      {waterView && row('כיוון הנוף', rng('viewDir', -180, 180, 5, 'כיוון הנוף במבט'), `${Math.round(s.viewDir)}°`)}
-      {row('תאריך', rng('day', 1, 365, 1, 'יום בשנה'), fmtDay(s.day))}
-      {row('קו רוחב', rng('lat', 25, 50, 0.5, 'קו רוחב'), `${s.lat.toFixed(1)}°`)}
-      <div className="small muted">זריחה {fmtHour(t.rise)} · שקיעה {fmtHour(t.set)} · צפון התוכנית {Math.round(north)}° (בהגדרות הפרויקט)</div>
-      {row('עננים', rng('clouds', 0, 1, 0.05, 'כמות עננים'), `${Math.round(s.clouds * 100)}%`)}
-      {row('חשיפה', rng('exposure', -2, 2, 0.05, 'חשיפה'), s.exposure.toFixed(2))}
-      {row('ניגודיות', rng('contrast', -0.4, 0.4, 0.02, 'ניגודיות'), s.contrast.toFixed(2))}
-      {row('רוויה', rng('saturation', -0.6, 0.6, 0.02, 'רוויית צבע'), s.saturation.toFixed(2))}
-      {row('חום הצבע', rng('warmth', -1, 1, 0.05, 'חום הצבע'), s.warmth.toFixed(2))}
-      {row('הכהיית שוליים', rng('vignette', 0, 0.8, 0.02, 'הכהיית שוליים'), s.vignette.toFixed(2))}
-      <label className="check"><input type="checkbox" checked={s.lampsDay} onChange={(e) => set({ lampsDay: e.target.checked })} /><span>גופי התאורה דולקים גם ביום</span></label>
+      <section className="env-group" aria-label="השמש">
+        <h4>השמש</h4>
+        <div className="sun-box">
+          <SunDial az={sun.az} alt={sun.alt} day={s.day} lat={s.lat} north={north} onChange={place} />
+          <div className="stack">
+            <Seg value={hand ? 'hand' : 'hour'} ariaLabel="מיקום השמש" options={[{ v: 'hour', label: 'לפי השעה' }, { v: 'hand', label: 'ידני' }]}
+              onChange={(v) => { if (v === 'hour') set(BY_HOUR); else place({ az: Math.round(sun.az), alt: Math.max(4, Math.round(sun.alt)) }); }} />
+            <p className="small muted">{hand ? 'גררו את השמש למקום הרצוי. באמצע היא מעל הראש, בשוליים היא באופק.' : 'השעה נבחרת בסרגל שבתחתית התצוגה. גרירה של השמש כאן מציבה אותה ידנית.'}</p>
+          </div>
+        </div>
+        {hand ? (
+          <>
+            {row('כיוון', <input type="range" min={0} max={360} step={1} value={sun.az} aria-label="כיוון השמש" aria-valuetext={`${windName(sun.az)}, ${Math.round(sun.az)}°`} onChange={(e) => place({ az: Number(e.target.value), alt: sun.alt })} />, windName(sun.az))}
+            {row('גובה', <input type="range" min={-8} max={90} step={1} value={sun.alt} aria-label="גובה השמש" aria-valuetext={`${Math.round(sun.alt)}° מעל האופק`} onChange={(e) => place({ az: sun.az, alt: Number(e.target.value) })} />, `${Math.round(sun.alt)}°`)}
+          </>
+        ) : (
+          <>
+            {row('תאריך', rng('day', 1, 365, 1, 'יום בשנה'), fmtDay(s.day))}
+            {row('קו רוחב', rng('lat', 25, 50, 0.5, 'קו רוחב'), `${s.lat.toFixed(1)}°`)}
+            <div className="small muted">זריחה {fmtHour(t.rise)} · שקיעה {fmtHour(t.set)} · צפון התוכנית {Math.round(north)}° (בהגדרות הפרויקט)</div>
+          </>
+        )}
+      </section>
+      <section className="env-group" aria-label="תאורה מלאכותית">
+        <h4>תאורה מלאכותית</h4>
+        <div className="row">{!site && tick('lampsIn', 'תאורת פנים')}{tick('lampsOut', 'תאורת חוץ')}</div>
+        {tick('lampsDay', 'גופי התאורה דולקים גם ביום')}
+        {row('עוצמה', rng('lampPower', 0.2, 2, 0.05, 'עוצמת התאורה'), `${Math.round(s.lampPower * 100)}%`)}
+        {row('גוון', <input type="range" className="tone" min={-1} max={1} step={0.05} value={s.lampTone} aria-label="גוון התאורה" aria-valuetext={toneName(s.lampTone)} onChange={(e) => set({ lampTone: Number(e.target.value) })} />, toneName(s.lampTone))}
+        <p className="small muted env-note">משפיע על כל המנורות יחד. לכל מנורה יש גם הגדרות משלה: בחרו אותה בתוכנית או בתלת־ממד.</p>
+      </section>
+      <section className="env-group" aria-label="נוף ועננים">
+        <h4>נוף ועננים</h4>
+        {row('נוף', <LandscapePick value={s.landscape} onChange={(v) => set({ landscape: v })} />)}
+        {waterView && row('כיוון הנוף', rng('viewDir', -180, 180, 5, 'כיוון הנוף במבט'), `${Math.round(s.viewDir)}°`)}
+        {row('עננים', rng('clouds', 0, 1, 0.05, 'כמות עננים'), `${Math.round(s.clouds * 100)}%`)}
+        {s.clouds > 0 && row('סוג עננים', <select className="input level-pick" value={s.cloudKind} aria-label="סוג עננים" onChange={(e) => set({ cloudKind: e.target.value as CloudKind })}>{CLOUD_KINDS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>)}
+      </section>
+      <details className="adv-box">
+        <summary>צבע התמונה</summary>
+        <div className="env-group">
+          {row('חשיפה', rng('exposure', -2, 2, 0.05, 'חשיפה'), s.exposure.toFixed(2))}
+          {row('ניגודיות', rng('contrast', -0.4, 0.4, 0.02, 'ניגודיות'), s.contrast.toFixed(2))}
+          {row('רוויה', rng('saturation', -0.6, 0.6, 0.02, 'רוויית צבע'), s.saturation.toFixed(2))}
+          {row('חום הצבע', rng('warmth', -1, 1, 0.05, 'חום הצבע'), s.warmth.toFixed(2))}
+          {row('הכהיית שוליים', rng('vignette', 0, 0.8, 0.02, 'הכהיית שוליים'), s.vignette.toFixed(2))}
+        </div>
+      </details>
+      <button className="btn sm" onClick={() => set({ exposure: 0, contrast: 0.08, saturation: 0.06, warmth: 0, vignette: 0.18, clouds: 0.25, cloudKind: 'cumulus', lampsIn: true, lampsOut: true, lampPower: 1, lampTone: 0, ...BY_HOUR })}>איפוס צבע ותאורה</button>
       <p className="small muted env-note">הדמיה חזותית בלבד: מיקום השמש מחושב לפי שעה סולארית, תאריך וקו רוחב, ללא שעון קיץ ותיקוני זמן. זה אינו ניתוח הצללה אדריכלי מדויק.</p>
-      <button className="btn sm" onClick={() => set({ exposure: 0, contrast: 0.08, saturation: 0.06, warmth: 0, vignette: 0.18, clouds: 0.25 })}>איפוס צבע ותאורה</button>
     </div>
   );
 }
+
+const toneName = (t: number) => (Math.abs(t) < 0.03 ? 'כמו במנורה' : t < 0 ? (t < -0.5 ? 'חם מאוד' : 'חם') : t > 0.5 ? 'קר מאוד' : 'קר');

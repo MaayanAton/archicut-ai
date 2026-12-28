@@ -26,19 +26,21 @@ export interface SceneOpts {
   fresh?: boolean;
   /** 6.1: the height of a cut view: what it passes through shows its section, the rest keeps its look. */
   cutZ?: number;
+  /** 6.1: lamps that are switched off as a group (see darkLamps): they are shown unlit. */
+  dark?: Set<string>;
 }
 
 /**
  * 6.1: the same solids for the professional render: detailed furniture, relief and fine textures, whatever the working
  * quality of the view is. The view itself is not touched. Works in short steps, so the page keeps answering.
  */
-export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: number): Promise<THREE.Object3D[]> {
+export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: number, dark?: Set<string>): Promise<THREE.Object3D[]> {
   const out: THREE.Object3D[] = [];
   // The models of the furniture with their finest pictures. What cannot come (no network) is drawn from its blocks.
   await Promise.all([loadModels(modelsIn(d, solids), 'full'), hasBed(d) ? linenReady() : null]);
   let mark = performance.now();
   for (const s of solids) {
-    out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true, cutZ })));
+    out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true, cutZ, dark })));
     if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
   }
   return out;
@@ -68,7 +70,8 @@ export const pictureSolid = (d: BuildingData) => (s: BSolid): THREE.Object3D | n
 /** One 3D group per solid. Furniture gets its detailed model when asked and possible; a design is always shown as it is. */
 export function solidObject(d: BuildingData, s: BSolid, o: SceneOpts): THREE.Object3D {
   if (s.type === 'furniture') {
-    const f = furnById(d, s.id);
+    const own = furnById(d, s.id), off = o.dark?.has(s.id), f = own && off ? unlit(own) : own;
+    if (off) s = unlitSolid(s);
     if (f && (o.detail || f.model)) {
       const lz = d.levels.find((l) => l.id === f.levelId)?.elevation ?? 0;
       const g = o.cutZ !== undefined && lz + f.elev + f.h > o.cutZ + 1 ? null : detailGroup(f, s, lz, { ...o, simple: !o.detail });
@@ -77,6 +80,11 @@ export function solidObject(d: BuildingData, s: BSolid, o: SceneOpts): THREE.Obj
   }
   return solidGroup(s);
 }
+
+const offItems = new WeakMap<Furniture, Furniture>(), offSolids = new WeakMap<BSolid, BSolid>();
+/** The same lamp, switched off. */
+function unlit(f: Furniture): Furniture { const have = offItems.get(f), x = have ?? { ...f, light: { dim: 1, temp: 'warm', ...f.light, on: false } }; if (!have) offItems.set(f, x); return x; }
+function unlitSolid(s: BSolid): BSolid { const have = offSolids.get(s), x: BSolid = have ?? { ...s, prims: s.prims.map((p) => (p.role === 'lamp' ? { ...p, role: 'furniture', color: '#d9d5cc' } : p)) }; if (!have) offSolids.set(s, x); return x; }
 
 const furnIndex = new WeakMap<BuildingData, Map<string, Furniture>>();
 function furnById(d: BuildingData, id: string): Furniture | undefined {
@@ -161,10 +169,22 @@ export function interiorAt(m: BuildingModel, p: THREE.Vector3): number {
   return 0;
 }
 
-/** The light fittings of the shown levels, for the engine. */
-export function lampDefs(m: BuildingModel, levels: Set<string> | null): LampDef[] {
+/** 6.1: the lamps that are off because all lamps inside the rooms, or all those outside, are switched off (fire burns on). */
+export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): Set<string> {
+  const off = new Set<string>();
+  if (inside && outside) return off;
+  for (const l of m.lights) {
+    if (l.fire) continue;
+    const lm = m.levels.find((x) => x.level.id === l.levelId), p = v2(l.x, l.y);
+    if (lm?.rooms.some((r) => r.net && r.net.length >= 3 && pointInPoly(p, r.net)) ? !inside : !outside) off.add(l.id);
+  }
+  return off;
+}
+
+/** The light fittings of the shown levels, for the engine. dark: those that are switched off as a group. */
+export function lampDefs(m: BuildingModel, levels: Set<string> | null, dark?: Set<string>): LampDef[] {
   return m.lights
-    .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)))
+    .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)) && !dark?.has(l.id))
     .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}) }));
 }
 

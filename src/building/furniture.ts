@@ -57,7 +57,7 @@ export const ROOM_TAGS: { id: RoomTag; label: string }[] = [
 export type Mount = 'floor' | 'wall' | 'surface' | 'ceiling';
 
 /** A light fitting (4.0). decorative = drawn only, does not light the 3D scene. z = height of the light point in the item, mm. */
-export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean; /** 6.1: colour of a new item's light (default: warm). */ temp?: string; /** 6.1: height of the light from the item's size and options, instead of z. */ at?: (w: number, d: number, h: number, opt: FurnOptValues) => number; /** 6.1: the light stays near (inside a tub): its reach as a share of the item's larger side. */ reach?: number }
+export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean; /** 6.1: colour of a new item's light (default: warm). */ temp?: string; /** 6.1: height of the light from the item's size and options, instead of z. */ at?: (w: number, d: number, h: number, opt: FurnOptValues) => number; /** 6.1: the light stays near (inside a tub): its reach as a share of the item's larger side. */ reach?: number; /** 6.1: a fire, not a lamp: it is lit by day too, and the switches for all lamps leave it alone. */ fire?: boolean }
 
 export interface FurnItem {
   kind: string;

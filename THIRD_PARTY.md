@@ -8,7 +8,7 @@ Written by `scripts/licences.mjs`; the full licence texts are in [src/credits/li
 |---|---|---|---|
 | [Intel Open Image Denoise](https://github.com/RenderKit/oidn-weights) | Intel Corporation | Apache License 2.0 | the numbers of the "rt_hdr_calb_cnrm" network were rounded to 10 bits and packed |
 | [Amazon Berkeley Objects (ABO)](https://amazon-berkeley-objects.s3.amazonaws.com/index.html) | 3D models and data: Amazon.com. Dataset built by Matthieu Guillaumin, Thomas Dideriksen, Kenan Deng, Himanshu Arora (Amazon.com), Jasmine Collins and Jitendra Malik (UC Berkeley) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | changed for this app: fewer triangles, smaller pictures, turned and set to the size of the item, split into parts by material, named by what they are; plan symbols and photos were made from the changed models; pictures of materials were cut, evened out, closed so that they repeat without a seam, and recoloured in the app |
-| [Poly Haven](https://polyhaven.com) | Poly Haven and its artists | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | fewer triangles, smaller pictures, split into parts by material; pictures of materials were evened out |
+| [Poly Haven](https://polyhaven.com) | Poly Haven and its artists | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | fewer triangles, smaller pictures, split into parts by material; pictures of materials were evened out; the shapes of the clouds were taken out of photographs of whole skies and are lit by the app |
 | [ambientCG](https://ambientcg.com) | Lennart Demes | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | cut, evened out and closed so that it repeats without a seam |
 
 ## Libraries

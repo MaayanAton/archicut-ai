@@ -190,9 +190,9 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
   const g = grow(start, light, step, (s.trunkD / 2) * 0.8, 7, [0, 0, k.hang]), sw = swayAt(s.h);
   // The foot of the trunk is wider.
   for (let i = 0; i <= m; i++) g.r[i] = (s.trunkD / 2) * (0.8 + 0.2 * (1 - i / m) + 0.28 * Math.max(0, 1 - i * 1.6));
-  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 9, 14][d] : r > 40 ? [4, 5, 8][d] : [3, 3, 5][d]), [30, 15, 8][d], own(k.bark), (z) => sw(z) * 0.5);
+  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 8, 14][d] : r > 40 ? [4, 4, 8][d] : [3, 3, 5][d]), [30, 24, 8][d], own(k.bark), (z) => sw(z) * 0.5);
   // As many cards as it takes to cover the crown: first on the ends of the twigs, then along them.
-  const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, want = Math.min([260, 1100, 2600][d], Math.round((k.layers * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)));
+  const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, want = Math.min([260, 1250, 2900][d], Math.round((k.layers * [1, 1.3, 1.25][d] * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)));
   const E = g.ends.length, T = g.twigs.length, nor = (v: V3) => unit([v[0] / rad, v[1] / rad, (v[2] - c[2]) / (H * 0.55) + 0.25]);
   for (let i = 0; i < want; i++) {
     const e = i < E || !T || R() < 0.55 ? g.ends[i % E] : g.twigs[(R() * T) | 0], from: V3 = [e.at[0] / rad, e.at[1] / rad, (e.at[2] - c[2]) / (H * 0.55)], out = unit(from), inside = Math.max(0, Math.min(1, Math.min(1, len(from)) * 0.85 + out[2] * 0.18));

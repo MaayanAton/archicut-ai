@@ -12,7 +12,7 @@ import type { SavedCamera } from '../../building/types';
 import { fmtHour } from '../../render6/sun';
 import { Check, Seg } from '../common';
 import { Icons } from '../icons';
-import type { VizState } from './viz';
+import { BY_HOUR, type VizState } from './viz';
 import { FINAL, FINAL_ORDER, expected, fmtSpan, startPro, type FinalLevel, type ProRequest } from './proStore';
 
 const SIZES = [{ v: 1920, label: 'Full HD' }, { v: 2560, label: '2K' }, { v: 3840, label: '4K' }];
@@ -119,9 +119,10 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     setRes(null);
     const t0 = performance.now();
     try {
+      setBusy({ done: 0, of: 1, what: 'יוצר תמונה…' });
+      await eng.skyReady();
       await withFrame(async () => {
         if (!samples) {
-          setBusy({ done: 0, of: 1, what: 'יוצר תמונה…' });
           await new Promise((r) => setTimeout(r, 30));
           await finish(await drawnFully(() => eng.still(w, h)), 'still', t0, 1);
         } else {
@@ -145,6 +146,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     setRes(null);
     const t0 = performance.now();
     setBusy({ done: 0, of: 1, what: 'יוצר פנורמה 360°…' });
+    await eng.skyReady();
     await new Promise((r) => setTimeout(r, 30));
     try {
       const face = size >= 3840 ? 2048 : size >= 2560 ? 1280 : 1024;
@@ -199,7 +201,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
         driver.set(pos.getPoint(t), tgt.getPoint(t), cams[i].fov + (cams[i + 1].fov - cams[i].fov) * f);
         cam.aspect = W / H;
         cam.updateProjectionMatrix();
-        if (hours) eng.setEnv({ hour: hourAt(t) });
+        if (hours) eng.setEnv({ hour: hourAt(t), ...BY_HOUR });
         eng.render();
         setBusy({ done: Math.round((k * dur) / 100), of: Math.round(dur / 100), what: 'מקליט סרטון' });
         if (k >= 1 || stop.current) break;
@@ -218,7 +220,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
       if (rec.state !== 'inactive') rec.stop();
     } finally {
       stream.getTracks().forEach((tr) => tr.stop());
-      if (hours) eng.setEnv({ hour: viz.hour });
+      if (hours) eng.setEnv({ hour: viz.hour, sunAz: viz.sunAz, sunAlt: viz.sunAlt });
       eng.renderer.setPixelRatio(oldPR);
       eng.resize(oldW, oldH);
       cam.aspect = oldAspect;

@@ -9,6 +9,8 @@ import type { Level } from '../surface/pack';
 import type { Done } from '../surface/paint';
 import { finalPicture, type Surface } from '../surface/store';
 import { LEAF, LEAF_TOP, leavesHere } from '../render6/plants/leaves';
+import { isLampGlow } from '../render6/light/glow';
+import { GLOW } from '../render6/wind';
 import { MAT, octNormal, packInst, packLamps, packMats, packPortals, type TraceInst, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 
 export interface TraceInput {
@@ -221,7 +223,7 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   const src = m.map ?? m.normalMap ?? m.roughnessMap;
   if (src) { if (src.matrixAutoUpdate) src.updateMatrix(); const e = src.matrix.elements; out.uvm = [e[0], e[3], e[6], e[1], e[4], e[7]]; }
   const ei = m.emissiveIntensity * Math.max(m.emissive.r, m.emissive.g, m.emissive.b);
-  if (ei > 0.001) { out.emis = rgb(m.emissive, m.emissiveIntensity); if (lampObj && lampK > 0) out.lamp = 1; flags |= MAT.GLOW; if (lampObj) flags |= MAT.NOSHADOW; }
+  if (ei > 0.001) { out.emis = rgb(m.emissive, m.emissiveIntensity); if (isLampGlow(m)) out.emis = out.emis.map((v, i) => v * GLOW.value[i]) as [number, number, number]; if (lampObj && lampK > 0) out.lamp = 1; flags |= MAT.GLOW; if (lampObj) flags |= MAT.NOSHADOW; }
   if (m.vertexColors) flags |= MAT.VCOL;
   if (u.foliage) { flags |= MAT.FOLIAGE; out.trans = 0.25; }
   if (u.leaf) out.trans = 0.35;

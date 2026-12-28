@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import type { VizEngine } from '../render6/engine';
-import { LAMP_I } from '../render6/engine';
+import { KIND_K, LAMP_I } from '../render6/engine';
 import type { GroundHole } from '../render6/groundHoles';
 import type { TraceCamera, TracePortal, TraceScene } from './core';
 import { rgb9e5 } from './core';
@@ -54,16 +54,14 @@ export interface InputOpts { roots: THREE.Object3D[]; holes: GroundHole[]; envWi
 export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
   const L = eng.lightState, box = L.box, k = L.lampK;
   const portals = portalsOf(eng);
-  const col = new THREE.Color();
   const cloud = eng.env.clouds;
   return {
     roots: [...o.roots, ...(eng.landscape ? [eng.landscape.near] : [])],
     lampK: k,
     lamps: k <= 0.001 ? [] : L.lamps.map((l) => {
-      col.set(l.color);
-      const I = LAMP_I * l.power * k * (l.type === 'spot' ? 2.5 : l.type === 'strip' ? 0.6 : 1);
+      const I = LAMP_I * k * KIND_K[l.type];
       return {
-        id: l.id, p: [l.x, l.y, l.z] as [number, number, number], i: [col.r * I, col.g * I, col.b * I] as [number, number, number], range: l.range,
+        id: l.id, p: [l.x, l.y, l.z] as [number, number, number], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
         ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: [0, 0, -1] as [number, number, number], c0: Math.cos(Math.PI / 3), c1: Math.cos((Math.PI / 3) * 0.4) }
           : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half } : { type: 'point' as const, r: 55 }),
       };

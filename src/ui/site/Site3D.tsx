@@ -41,7 +41,7 @@ import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
-import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 
 type SProject = Extract<Project, { type: 'site' }>;
@@ -402,18 +402,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     setGroundHoles(holes);
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
-    s.eng.setLamps(siteLamps(model));
+    s.eng.setLamps(viz.lampsOut ? siteLamps(model) : []);
     s.eng.windy = windy;
     if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
     s.render();
-  }, [model, d, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, d, qKey, viz.lampsOut]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment ----------
   useEffect(() => {
     const s = st.current;
     if (!s) return;
     s.eng.setEnv(envOf(viz, d.north ?? 0, night));
-    s.eng.setLampsDay(viz.lampsDay);
+    s.eng.setLampsDay(viz.lampsDay, viz.lampPower, viz.lampTone);
     s.render();
   }, [viz, night, d.north, qKey]);
   useEffect(() => { st.current?.eng.setShadows(shadows); st.current?.render(); }, [shadows, qKey]);
@@ -566,7 +566,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const r = (x: number) => Math.round(x);
     let n = cams.length + 1;
     while (cams.some((c) => c.name === `מבט ${n}`)) n++;
-    const cam: SavedCamera = { id: uid(), name: `מבט ${n}`, pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), hour: viz.hour, landscape: viz.landscape, ...(walkRef.current.on ? { eye: true } : {}) };
+    const cam: SavedCamera = { id: uid(), name: `מבט ${n}`, pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(walkRef.current.on ? { eye: true } : {}) };
     setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), cam] }));
     toast(`המבט נשמר בשם "${cam.name}"`);
   };
@@ -574,8 +574,9 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
-    if (c.hour !== undefined || c.landscape) setViz({ ...(c.hour !== undefined ? { hour: c.hour } : {}), ...(c.landscape ? { landscape: c.landscape as typeof viz.landscape } : {}) });
-    setNight(false);
+    const light = lightFrom(c, viz);
+    if ('hour' in light) setViz(light);
+    setNight(!!c.night);
     if (c.eye) { startWalk({ pos, target }); setPreset('cam'); return; }
     if (walk) stopWalk();
     setProj('persp');
@@ -658,7 +659,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           </div>
         )}
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
             <div className="row" style={{ justifyContent: 'space-between' }}>

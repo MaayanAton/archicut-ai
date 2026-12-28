@@ -10,6 +10,7 @@ import { mat } from '../../materials/catalog';
 import { finishMaterial, finishRepeat } from '../../materials/three';
 import { richFinish, type FinishLike } from '../../materials/finish';
 import { thinGlass } from '../pbr';
+import { lampGlow } from '../light/glow';
 
 const cache = new Map<string, THREE.Material>();
 const repOf = new WeakMap<THREE.Material, { w: number; h: number }>();
@@ -30,8 +31,10 @@ export const ceramicMat = (color = '#f7f7f5') => phys(`cer|${color}`, () => new 
 const thin = <T extends THREE.Material>(m: T, kind: 'leaf' | 'shade'): T => { m.userData[kind] = true; return m; };
 export const leafMat = (color = '#4f7d3a') => phys(`leaf|${color}`, () => thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, sheen: 0.3, sheenColor: new THREE.Color('#d8f0b0'), sheenRoughness: 0.5 }), 'leaf'));
 export const soilMat = () => matteMat('#4a3828', 1);
-export const glowMat = (color: string, power = 1) => phys(`glow|${color}|${power}`, () => new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 2.2 * power, roughness: 0.4, transmission: 0 }));
-export const shadeMat = (color: string, lit: boolean) => phys(`shade|${color}|${lit}`, () => thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color('#ffffff'), emissive: new THREE.Color(lit ? '#ffcf8a' : '#000000'), emissiveIntensity: lit ? 0.55 : 0, side: THREE.DoubleSide }), 'shade'));
+export const glowMat = (color: string, power = 1) => phys(`glow|${color}|${power}`, () => lampGlow(new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 2.2 * power, roughness: 0.4, transmission: 0 })));
+/** 6.1: fire and embers: they glow whenever they burn, whatever the lamps do. */
+export const emberMat = (color: string, power = 1) => phys(`ember|${color}|${power}`, () => new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 2.2 * power, roughness: 0.4 }));
+export const shadeMat = (color: string, lit: boolean) => phys(`shade|${color}|${lit}`, () => lampGlow(thin(new THREE.MeshPhysicalMaterial({ color, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color('#ffffff'), emissive: new THREE.Color(lit ? '#ffcf8a' : '#000000'), emissiveIntensity: lit ? 0.55 : 0, side: THREE.DoubleSide }), 'shade')));
 export const screenMat = () => phys('screen', () => new THREE.MeshPhysicalMaterial({ color: '#0b0d10', roughness: 0.08, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.02 }));
 export const mirrorMat = () => phys('mirror', () => new THREE.MeshPhysicalMaterial({ color: '#dfe5e8', roughness: 0.02, metalness: 1 }));
 export const waterMat = () => phys('water', () => new THREE.MeshPhysicalMaterial({ color: '#7fb6d9', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, depthWrite: false }));
@@ -131,7 +134,7 @@ export function itemMats(f: Furniture): ItemMats {
         case 'leaf': return leafMat();
         case 'soil': return soilMat();
         case 'water': return waterMat();
-        case 'lamp': return lampOn ? glowMat(itemLightColor(f)) : matteMat('#e8e4da', 0.5);
+        case 'lamp': return lampOn ? (item.light?.fire ? emberMat : glowMat)(itemLightColor(f)) : matteMat('#e8e4da', 0.5);
         default: return this.slot(c as 1 | 2 | 3);
       }
     },

@@ -15,6 +15,7 @@ import { surfacesOf } from '../surface/store';
 import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
+import { lampGlow } from '../render6/light/glow';
 import { lawnOf, type Lawn } from '../render6/land/lawn';
 import { roofTiles, tileDetail } from '../render6/roof';
 
@@ -52,7 +53,7 @@ function v6Material(color: string, role: string, gt?: string): THREE.Material {
   if (role === 'railing') return thinGlass('clear', color);
   if (role === 'screen') return screenMaterial(color);
   if (role === 'water') return waterMaterial(color, 0.5, false);
-  if (role === 'lamp') return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.4 });
+  if (role === 'lamp') return lampGlow(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.4 }));
   if (role === 'metal') return new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.9 });
   if (role === 'wall' || role === 'ceiling' || role === 'column' || role === 'beam' || role === 'slab') return finishMaterial(painted(color));
   const m = new THREE.MeshPhysicalMaterial({
@@ -77,7 +78,7 @@ export function bMaterial(color: string, role: string, gt?: string, smooth = fal
       m = new THREE.MeshStandardMaterial({ color, roughness: 0.1, metalness: 0.1, transparent: true, opacity: role === 'glass' ? 0.32 : 0.45, depthWrite: false, side: THREE.DoubleSide });
     else if (role === 'water') m = new THREE.MeshStandardMaterial({ color, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.72, depthWrite: false });
     else if (role === 'metal') m = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.6 });
-    else if (role === 'lamp') m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 });
+    else if (role === 'lamp') m = lampGlow(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 }));
     else m = new THREE.MeshStandardMaterial({ color, roughness: role === 'roof' ? 0.9 : 0.8, metalness: 0, flatShading: !smooth });
     matCache.set(key, m);
   }

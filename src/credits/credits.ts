@@ -23,9 +23,9 @@ export const CREDITS: Credit[] = [
     changes: 'changed for this app: fewer triangles, smaller pictures, turned and set to the size of the item, split into parts by material, named by what they are; plan symbols and photos were made from the changed models; pictures of materials were cut, evened out, closed so that they repeat without a seam, and recoloured in the app',
   },
   {
-    name: 'Poly Haven', by: 'Poly Haven and its artists', use: '14 דגמים בספרייה: אגרטלים, ספרים, צמחים, תמונות ממוסגרות, ספריות, מנורה ופינת קפה לגינה; וגם צילומי טיח, בטון, אבן חול ואדמה',
+    name: 'Poly Haven', by: 'Poly Haven and its artists', use: '14 דגמים בספרייה: אגרטלים, ספרים, צמחים, תמונות ממוסגרות, ספריות, מנורה ופינת קפה לגינה; וגם צילומי טיח, בטון, אבן חול, אדמה וקליפת עץ, וצילומי שמיים שמהם נלקחו צורות העננים',
     licence: 'CC0 1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', url: 'https://polyhaven.com',
-    changes: 'fewer triangles, smaller pictures, split into parts by material; pictures of materials were evened out',
+    changes: 'fewer triangles, smaller pictures, split into parts by material; pictures of materials were evened out; the shapes of the clouds were taken out of photographs of whole skies and are lit by the app',
   },
   {
     name: 'ambientCG', by: 'Lennart Demes', use: 'צילום המתכת המוברשת',

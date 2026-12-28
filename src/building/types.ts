@@ -616,6 +616,16 @@ export interface VizData {
   vignette?: number;
   /** Lamps on in daylight too. */
   lampsDay?: boolean;
+  /** 6.1: which clouds (absent = fluffy ones). */
+  cloudKind?: string;
+  /** 6.1: the sun placed by hand: degrees clockwise from north, and above the horizon (absent: where the hour puts it). */
+  sunAz?: number;
+  sunAlt?: number;
+  /** 6.1: the lamps inside and outside (absent = lit), how strong all of them are (1 = as set in each lamp), and warmer (−1) or cooler (1). */
+  lampsIn?: boolean;
+  lampsOut?: boolean;
+  lampPower?: number;
+  lampTone?: number;
 }
 
 /** 6.0: a saved camera: position, target and lens (mm, degrees). */
@@ -628,6 +638,10 @@ export interface SavedCamera {
   /** The time of day and landscape of the view, when saved with it. */
   hour?: number;
   landscape?: string;
+  /** 6.1: the night view, or a sun that was placed by hand (as in VizData). */
+  night?: boolean;
+  sunAz?: number;
+  sunAlt?: number;
   /** Eye-level (walk) view. */
   eye?: boolean;
 }

@@ -32,7 +32,7 @@ import * as sThree from '../site/three';
 import type { BuildingData, VizData } from '../building/types';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
-import { finalObjects, modelsIn, solidObject, windowLights } from './buildingScene';
+import { darkLamps, finalObjects, lampDefs, modelsIn, solidObject, windowLights } from './buildingScene';
 import * as designs from '../library/designs';
 import { mat } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
@@ -58,6 +58,8 @@ import { loadWeights } from '../tracer/denoise';
 import TraceWorker from '../tracer/worker?worker&inline';
 
 export interface Shot {
+  /** Any setting of the view (6.1: the sun by hand, lamps…). */
+  viz?: VizData;
   pos?: [number, number, number]; target?: [number, number, number]; fov?: number; w?: number; h?: number;
   q?: QualityMode; hour?: number; day?: number; land?: LandscapeId; samples?: number; look?: 'v5' | 'v6'; detail?: boolean;
   roofs?: boolean; ceilings?: boolean; night?: boolean; interior?: boolean; /** Bring the models of the furniture first (default), and with which pictures. */ models?: boolean; pics?: 'low' | 'view' | 'full'; /** The objects of the final render. */ final?: boolean; levels?: string[]; exposure?: number;
@@ -143,7 +145,7 @@ async function land(o: { ids: string[]; hour?: number; day?: number; w?: number;
 function clear(e: VizEngine) { for (const o of e.scene.children.slice()) if (o.userData.lab) e.scene.remove(o); }
 
 const envFor = (v: VizData | undefined, north: number, s: Shot) =>
-  envOf({ ...vizFrom({ ...v, ...(s.land ? { landscape: s.land } : {}), ...(s.hour !== undefined ? { hour: s.hour } : {}), ...(s.day !== undefined ? { day: s.day } : {}), ...(s.exposure !== undefined ? { exposure: s.exposure } : {}) }, 'park') }, north, !!s.night);
+  envOf({ ...vizFrom({ ...v, ...s.viz, ...(s.land ? { landscape: s.land } : {}), ...(s.hour !== undefined ? { hour: s.hour } : {}), ...(s.day !== undefined ? { day: s.day } : {}), ...(s.exposure !== undefined ? { exposure: s.exposure } : {}) }, 'park') }, north, !!s.night);
 
 async function building(d: BuildingData, s: Shot = {}) {
   const W = s.w ?? 960, H = s.h ?? 640;
@@ -163,10 +165,12 @@ async function building(d: BuildingData, s: Shot = {}) {
   e.setEnv(envFor(d.viz, d.north, s));
   e.interior = s.interior ? 1 : 0;
   setGroundHoles(holes = holesOf(d));
-  if (s.final) for (const g of await finalObjects(d, solids)) { g.userData.lab = true; e.scene.add(g); }
-  else for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx) }); g.userData.lab = true; e.scene.add(g); }
+  const dark = darkLamps(m, s.viz?.lampsIn !== false, s.viz?.lampsOut !== false);
+  if (s.final) for (const g of await finalObjects(d, solids, undefined, dark)) { g.userData.lab = true; e.scene.add(g); }
+  else for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx), dark }); g.userData.lab = true; e.scene.add(g); }
   e.setWindows(windowLights(m, null));
-  e.setLamps(m.lights.filter((l) => !l.decorative));
+  e.setLamps(lampDefs(m, null, dark));
+  e.setLampsDay(!!s.viz?.lampsDay, s.viz?.lampPower, s.viz?.lampTone);
   return finish(e, s, W, H);
 }
 

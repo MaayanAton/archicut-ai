@@ -16,6 +16,8 @@ import { SurfaceMaterial } from '../../surface/material';
 import { bedMeshes } from './bedding';
 import { mirrorMat } from './mats';
 import { thinGlass } from '../pbr';
+import { withLight } from '../light/attach';
+import { lampGlow } from '../light/glow';
 
 export interface DesignOpts {
   /** Which pictures of the model. */
@@ -70,6 +72,7 @@ function patch(m: THREE.Material, dye: { k: number; keep: number } | null, relie
   const u = { value: new THREE.Vector4(dye?.k ?? 1, dye?.keep ?? 1, dye ? 1 : 0, 0) };
   m.userData.uDye = u;
   m.onBeforeCompile = (sh) => {
+    withLight(sh);
     sh.uniforms.uDye = u;
     sh.fragmentShader = sh.fragmentShader
       .replace('void main() {', 'uniform vec4 uDye;\nvoid main() {')
@@ -139,7 +142,7 @@ function slotMaterial(x: Design, i: number, f: Furniture, m: Model, look: Look, 
   const cloth = rich && (s.family === 'fabric' || s.family === 'bedding');
   const out = cloth ? new THREE.MeshPhysicalMaterial({ ...o, sheen: 0.35, sheenRoughness: 0.6, sheenColor: lin(color).lerp(new THREE.Color('#ffffff'), 0.4) }) : new THREE.MeshStandardMaterial(o);
   // The shade of a lamp lights up with it; a shade of a floor or table lamp is lit through, a globe shines.
-  if (glow && lit) { out.emissive.set(lit); out.emissiveIntensity = /כדור|נורות/.test(s.label) ? 1.7 : 0.95; }
+  if (glow && lit) { lampGlow(out).emissive.set(lit); out.emissiveIntensity = /כדור|נורות/.test(s.label) ? 1.7 : 0.95; }
   if (glow) out.userData.shade = true;
   if (s.family === 'leaf') out.userData.leaf = true;
   const dye = dyed && maps.map ? dyeOf(own, color) : null;

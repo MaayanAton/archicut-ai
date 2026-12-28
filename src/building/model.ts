@@ -35,7 +35,7 @@ export type BPrim =
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
-export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number] }
+export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean }
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
@@ -504,7 +504,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         const lz = own ? own[2] : it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
         const c = rotatePt(v2(f.p.x + (own ? own[0] : 0), f.p.y + (own ? own[1] : 0)), f.rot, f.p);
         const ra = (f.rot * Math.PI) / 180;
-        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative, ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
+        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative, ...(it.light.fire ? { fire: true } : {}), ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
       }
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);

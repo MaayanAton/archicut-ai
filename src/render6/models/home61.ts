@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { BOARD, GAP } from '../../building/kitchen61';
 import { ball, bendPath, block, cushion, cyl, lathe, loft, rbox, rod, slab, sweep, tube } from './kit';
-import { fabricMat, glowMat, ironMat, lacquerMat, matteMat, metalMat, polishedMat, screenMat } from './mats';
+import { emberMat, fabricMat, glowMat, ironMat, lacquerMat, matteMat, metalMat, polishedMat, screenMat } from './mats';
 import { dishes, frontBoard, type Adds } from './kitchen61';
 import { artMaterial, books, tone, type Model } from './living';
 import { thinGlass } from '../pbr';
@@ -40,7 +40,7 @@ const sofaU: Model = (c) => {
 
 /** Flames: tongues of light that stand among the logs, brighter inside. */
 function flames(b: Adds, x0: number, x1: number, y: number, z: number, H: number, r: () => number) {
-  const n = Math.max(4, Math.round((x1 - x0) / 62)), out = glowMat('#ff7a1f', 0.75), inn = glowMat('#ffc766', 1.7);
+  const n = Math.max(4, Math.round((x1 - x0) / 62)), out = emberMat('#ff7a1f', 0.75), inn = emberMat('#ffc766', 1.7);
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t + (r() - 0.5) * 26, hh = H * (0.42 + 0.58 * Math.sin(Math.PI * t)) * (0.72 + r() * 0.5), R = 17 + r() * 13, a = r() * 6.28, lean = (r() - 0.5) * 34, yy = y + (r() - 0.5) * 70;
     const tongue = (k: number, up: number) => sweep(Array.from({ length: 9 }, (_, j) => { const s = j / 8; return V(x + Math.sin(a + s * 4.2) * 11 * s + lean * s * s, yy + Math.cos(a + s * 3.4) * 9 * s, z + hh * up * s); }), Array.from({ length: 9 }, (_, j) => { const s = j / 8; return Math.max(0.4, R * k * Math.pow(Math.sin(Math.PI * Math.pow(Math.min(1, s + 0.06), 0.62)), 0.9)); }), 10);
@@ -61,7 +61,7 @@ const fireplace: Model = (c) => {
   const L = Math.min(xi * 1.25, w * 0.32), yc = (f + y1) / 2 + 6, g = ironMat(); for (let i = 0; i < 7; i++) b.add(g, rbox(-L / 2 + (L * i) / 6 - 5, yc - 82, z0 + 34, -L / 2 + (L * i) / 6 + 5, yc + 82, z0 + 46, 3, 1)); for (const s of [-1, 1]) b.add(g, rbox(-L / 2 - 14, yc + s * 74 - 6, z0 + 24, L / 2 + 14, yc + s * 74 + 6, z0 + 36, 3, 1), ...[-1, 1].map((q) => cyl(q * (L / 2 - 6), yc + s * 74, 6, z0, z0 + 28, 10)));
   const bark = matteMat('#3a2a1f', 0.95), cut = matteMat('#b48a5c', 0.85), log = (x: number, y: number, z: number, l: number, R: number, a: number, up: number) => { const u = V(Math.cos(a) * Math.cos(up), Math.sin(a) * Math.cos(up), Math.sin(up)), p = V(x, y, z).addScaledVector(u, -l / 2), q = V(x, y, z).addScaledVector(u, l / 2); b.add(bark, sweep(Array.from({ length: 6 }, (_, i) => p.clone().lerp(q, i / 5).add(V(0, (r() - 0.5) * 5, (r() - 0.5) * 5))), Array.from({ length: 6 }, () => R * (0.92 + r() * 0.14)), 12)); b.add(cut, rod(p.clone().addScaledVector(u, -1.5), p, R * 0.9, 14), rod(q, q.clone().addScaledVector(u, 1.5), R * 0.9, 14)); };
   log(0, yc - 38, z0 + 78, L * 0.92, 33, 0.05, 0.01); log(8, yc + 36, z0 + 76, L * 0.86, 31, -0.07, 0); log(-20, yc, z0 + 134, L * 0.72, 28, 0.26, 0.05);
-  if (m.lampOn) { flames(b, -L * 0.36, L * 0.36, yc, z0 + 96, Math.min(330, zt - z0 - 170), r); b.add(glowMat('#ff5a1a', 0.8), rbox(-L * 0.4, yc - 60, z0 + 6, L * 0.4, yc + 60, z0 + 20, 6, 1)); }
+  if (m.lampOn) { flames(b, -L * 0.36, L * 0.36, yc, z0 + 96, Math.min(330, zt - z0 - 170), r); b.add(emberMat('#ff5a1a', 0.8), rbox(-L * 0.4, yc - 60, z0 + 6, L * 0.4, yc + 60, z0 + 20, 6, 1)); }
   else b.add(matteMat('#4b4643', 1), rbox(-L * 0.42, yc - 62, z0, L * 0.42, yc + 62, z0 + 16, 6, 1));
 };
 

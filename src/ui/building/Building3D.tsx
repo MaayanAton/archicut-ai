@@ -34,8 +34,8 @@ import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
-import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
 import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
@@ -462,12 +462,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
 
   // ---------- content ----------
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
+  // 6.1: lamps that are off because all lamps inside, or all outside, are switched off.
+  const dark = useMemo(() => darkLamps(model, viz.lampsIn, viz.lampsOut), [model, viz.lampsIn, viz.lampsOut]);
   useEffect(() => {
     const s = st.current;
     if (!s || !qKey) return;
     const solids = visibleSolids(model, opts);
     const q6 = s.eng.q;
-    const so = { detail: q6.detail, wind: q6.wind, texKey: String(q6.texPx), cutZ: opts.cutZ };
+    const so = { detail: q6.detail, wind: q6.wind, texKey: String(q6.texPx), cutZ: opts.cutZ, dark };
     const keep = new Set<THREE.Object3D>();
     for (const x of solids) {
       const g = solidObject(d, x, so);
@@ -492,7 +494,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setGroundHoles(holesOf(d));
     s.eng.setBounds(b.c, b.R, d.groundLevel, b.box);
     s.eng.setWindows(windowLights(model, opts.levels));
-    s.eng.setLamps(lampDefs(model, opts.levels));
+    s.eng.setLamps(lampDefs(model, opts.levels, dark));
     segsRef.current = wallSegments(model, levelId);
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
@@ -500,14 +502,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const used = modelsIn(d, all), now = modelsLeft(modelsIn(d, solids));
     tidyDesigns(used);
     setLeft((o) => (o.coming === now.coming && o.failed === now.failed ? o : now));
-  }, [model, optsKey, d.groundLevel, levelId, arrived]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, optsKey, d.groundLevel, levelId, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
     const s = st.current;
     if (!s) return;
     s.eng.setEnv(envOf(viz, d.north ?? 0, night));
-    s.eng.setLampsDay(viz.lampsDay);
+    s.eng.setLampsDay(viz.lampsDay, viz.lampPower, viz.lampTone);
     s.render();
   }, [viz, night, d.north, qKey]);
   useEffect(() => { st.current?.eng.setShadows(shadows); st.current?.render(); }, [shadows, qKey]);
@@ -674,7 +676,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const p = s.persp.position;
     const tg = walkRef.current.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
     const r = (x: number) => Math.round(x);
-    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), hour: viz.hour, landscape: viz.landscape, ...(walkRef.current.on ? { eye: true } : {}) };
+    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(walkRef.current.on ? { eye: true } : {}) };
   };
   const saveCam = () => {
     const v = currentView();
@@ -688,8 +690,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
-    if (c.hour !== undefined || c.landscape) setViz({ ...(c.hour !== undefined ? { hour: c.hour } : {}), ...(c.landscape ? { landscape: c.landscape as typeof viz.landscape } : {}) });
-    setNight(false);
+    const light = lightFrom(c, viz);
+    if ('hour' in light) setViz(light);
+    setNight(!!c.night);
     if (c.eye) { startWalk({ pos, target }); if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); } setPreset('cam'); return; }
     if (walk) stopWalk();
     // A view without the roof is kept as it was saved (dollhouse).
@@ -805,7 +808,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
         {!compact && measuring && (
           <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -842,7 +845,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && (
           <div className="three-hint small top">

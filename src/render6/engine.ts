@@ -22,6 +22,8 @@ import { cloudsReady, type CloudKind } from './clouds';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
 import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
+import { setGlow, toneTint } from './light/glow';
+import './light/attach';
 import { halfTable } from '../tracer/half';
 import { FinishPass } from './finish';
 import { Programs } from './programs';
@@ -38,6 +40,8 @@ export interface EnvSettings {
   clouds: number;
   /** 6.1: which clouds. */
   cloudKind?: CloudKind;
+  /** 6.1: the sun placed by hand (degrees clockwise from north, degrees above the horizon); undefined: by the hour. */
+  sunAz?: number; sunAlt?: number;
   /** Exposure in stops (-2..2), brightness, contrast, saturation (-1..1), warmth (-1..1), vignette (0..1). */
   exposure: number;
   brightness: number;
@@ -84,6 +88,8 @@ export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h:
  * night exposure gives a warm, readable room without burning out the surfaces near the fitting.
  */
 export const LAMP_I = 5e6;
+/** A spot gathers its light in a cone; a strip spreads it along its length. */
+export const KIND_K = { point: 1, spot: 2.5, strip: 0.6 };
 // The air over the land, as in land/view.ts: blue light is scattered most.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
 
@@ -93,6 +99,9 @@ const NIGHT_FILL = 0.25;
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number] }
+
+/** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
+export type LitLamp = LampDef & { rgb: [number, number, number] };
 
 export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
@@ -272,8 +281,13 @@ export class VizEngine {
     this.updateLamps();
   }
 
-  /** Lamps on in daylight too. */
-  setLampsDay(on: boolean) { if (on !== this.lampsDay) { this.lampsDay = on; this.updateLamps(); } }
+  /** Lamps on in daylight too. 6.1: how strong all the lamps are, and warmer (−1) or cooler (1). */
+  setLampsDay(on: boolean, power = 1, tone = 0) {
+    if (on === this.lampsDay && power === this.lampPower && tone === this.lampTone) return;
+    this.lampsDay = on; this.lampPower = power; this.lampTone = tone;
+    this.lightLamps();
+  }
+  private lampPower = 1; private lampTone = 0;
 
   // ------------------------------------------------------------ size, camera
 
@@ -308,13 +322,26 @@ export class VizEngine {
   // ------------------------------------------------------------ environment
 
   /** Resolves when the clouds of the chosen sky are here (for pictures that are made once). */
-  async skyReady() { if (this.env.clouds >= 0.01) await cloudsReady(this.env.cloudKind ?? 'cumulus'); }
+  async skyReady() {
+    if (this.quickSky) this.fineSky();
+    if (this.env.clouds >= 0.01) await cloudsReady(this.env.cloudKind ?? 'cumulus');
+  }
+
+  /** 6.1: while the sun is being moved its sky is worked out in half the steps; the exact one follows when it rests. */
+  private quickSky = false; private sunAt = 0; private sunRest: ReturnType<typeof setTimeout> | undefined;
+  private fineSky = () => { clearTimeout(this.sunRest); this.quickSky = false; this.envDirty = true; this.placeSun(); this.onChange?.(); };
 
   setEnv(e: Partial<EnvSettings>) {
     const prev = this.env;
     this.env = { ...this.env, ...e };
     if (prev.landscape !== this.env.landscape || prev.viewDir !== this.env.viewDir) this.landKey = '';
-    if (prev.hour !== this.env.hour || prev.day !== this.env.day || prev.lat !== this.env.lat || prev.north !== this.env.north || prev.clouds !== this.env.clouds || prev.cloudKind !== this.env.cloudKind || prev.skyPower !== this.env.skyPower) this.envDirty = true;
+    if (prev.hour !== this.env.hour || prev.day !== this.env.day || prev.lat !== this.env.lat || prev.north !== this.env.north || prev.clouds !== this.env.clouds || prev.cloudKind !== this.env.cloudKind || prev.sunAz !== this.env.sunAz || prev.sunAlt !== this.env.sunAlt || prev.skyPower !== this.env.skyPower) {
+      this.envDirty = true;
+      const now = performance.now();
+      clearTimeout(this.sunRest);
+      this.quickSky = now - this.sunAt < 250; this.sunAt = now;
+      if (this.quickSky) this.sunRest = setTimeout(this.fineSky, 300);
+    }
     this.placeSun();
   }
 
@@ -325,10 +352,10 @@ export class VizEngine {
 
   private placeSun() {
     const e = this.env;
-    const { az, alt } = sunAzAlt({ hour: e.hour, day: e.day, lat: e.lat });
+    const { az, alt } = e.sunAz !== undefined && e.sunAlt !== undefined ? { az: e.sunAz, alt: e.sunAlt } : sunAzAlt({ hour: e.hour, day: e.day, lat: e.lat });
     const v = sunVector(az, alt, e.north);
     this.sunDir.set(v[0], v[1], v[2]).normalize();
-    this.air.set({ dir: this.sunDir, alt, amount: e.clouds, kind: e.cloudKind ?? 'cumulus', power: e.skyPower, ground: this.landscape?.groundColor ?? GROUND });
+    this.air.set({ dir: this.sunDir, alt, amount: e.clouds, kind: e.cloudKind ?? 'cumulus', power: e.skyPower, ground: this.landscape?.groundColor ?? GROUND, fine: !this.quickSky });
     const L = this.air.light;
     this.night = L.night;
     const { c, R } = this.bounds;
@@ -426,7 +453,7 @@ export class VizEngine {
   // ------------------------------------------------------------ 6.1: what the professional render needs from the view
 
   /** The lights of the scene as the live view uses them. */
-  get lightState() { return { lamps: this.lampDefs, lampK: this.lampK, windows: this.windows, sun: this.sun, sunDir: this.sunDir.clone(), box: this.box }; }
+  get lightState() { return { lamps: this.lit, lampK: this.lampK, windows: this.windows, sun: this.sun, sunDir: this.sunDir.clone(), box: this.box }; }
 
   /**
    * The grass around the camera of a final picture (w × h px, pano: all around), as shapes; roots: everything that is in
@@ -558,40 +585,49 @@ export class VizEngine {
   // ------------------------------------------------------------ light fittings
 
   /** The project's light fittings; the nearest to the camera light the scene (as many as the quality allows). */
-  setLamps(list: LampDef[]) { this.lampDefs = list; this.updateLamps(); }
+  setLamps(list: LampDef[]) { this.lampDefs = list; this.lightLamps(); }
+
+  /** 6.1: the lamps with the project's settings for all of them (strength, tone): what they give off, as linear light. */
+  private lit: LitLamp[] = [];
+  private lightLamps() {
+    const t = toneTint(this.lampTone), c = new THREE.Color(), p = this.lampPower;
+    this.lit = this.lampDefs.map((d) => { c.set(d.color); return { ...d, rgb: [c.r * t[0] * d.power * p, c.g * t[1] * d.power * p, c.b * t[2] * d.power * p] }; });
+    this.updateLamps();
+  }
 
   /** How strongly the lamps shine now: 0 by day … 1 when it is dark (or always, when they are lit by day too). */
   private get lampK() { return this.lampsDay ? 1 : Math.max(0, Math.min(1, (this.night - 0.1) / 0.5)); }
 
   private updateLamps() {
     const k = this.lampK;
+    setGlow(k, this.lampPower, toneTint(this.lampTone));
     const n = k > 0 ? this.q.maxLamps : 0;
     const cam = this.camera.position;
-    const near = this.lampDefs.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
+    const near = this.lit.slice().sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
     // 6.1: always the same number of each kind, wherever the camera is: another number means new programs for everything.
     const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
     const s = Math.min(spots.length, Math.max(n - others.length, Math.round((n * spots.length) / Math.max(1, near.length))));
     const pick = [...spots.slice(0, s), ...others.slice(0, n - s)];
-    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.color},${d.power},${d.range ?? ''}`).join(';');
+    const key = pick.map((d) => `${d.x},${d.y},${d.z},${d.type},${d.range ?? ''}`).join(';');
     if (key === this.lampKey) {
-      // Same fittings: only the strength follows the time of day (no new lights, no shader rebuild).
-      this.lamps.forEach((l, i) => { const d = pick[i]; const I = LAMP_I * d.power * k; l.intensity = d.type === 'spot' ? I * 2.5 : d.type === 'strip' ? I * 0.6 : I; });
+      // Same fittings: only colour and strength change (no new lights, no shader rebuild).
+      this.lamps.forEach((l, i) => { const d = pick[i]; l.color.setRGB(...d.rgb); l.intensity = LAMP_I * k * KIND_K[d.type]; });
       return;
     }
     this.lampKey = key;
     for (const l of this.lamps) { this.scene.remove(l); if ((l as THREE.SpotLight).target) this.scene.remove((l as THREE.SpotLight).target); l.dispose(); }
     this.lamps = [];
     for (const d of pick) {
-      const I = LAMP_I * d.power * k;
-      const col = new THREE.Color(d.color);
+      const I = LAMP_I * k * KIND_K[d.type];
+      const col = new THREE.Color().setRGB(...d.rgb);
       if (d.type === 'spot') {
-        const sp = new THREE.SpotLight(col, I * 2.5, 0, Math.PI / 3, 0.6, 2);
+        const sp = new THREE.SpotLight(col, I, 0, Math.PI / 3, 0.6, 2);
         sp.position.set(d.x, d.y, d.z);
         sp.target.position.set(d.x, d.y, d.z - 1000);
         this.scene.add(sp, sp.target);
         this.lamps.push(sp);
       } else {
-        const pl = new THREE.PointLight(col, d.type === 'strip' ? I * 0.6 : I, d.range ?? 0, 2);
+        const pl = new THREE.PointLight(col, I, d.range ?? 0, 2);
         pl.position.set(d.x, d.y, d.z);
         this.scene.add(pl);
         this.lamps.push(pl);
@@ -938,6 +974,7 @@ export class VizEngine {
   }
 
   dispose() {
+    clearTimeout(this.sunRest);
     this.landscape?.dispose();
     this.meadow?.dispose();
     this.envRT?.dispose();
@@ -946,6 +983,8 @@ export class VizEngine {
     this.canvas.removeEventListener('webglcontextrestored', this.restored);
     this.freePasses();
     this.finish.dispose();
+    // (Pictures drawn without an engine show lamps as they are set.)
+    setGlow(1, 1, [1, 1, 1]);
     for (const l of this.windowLights) l.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
