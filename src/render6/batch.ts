@@ -50,6 +50,8 @@ export class Batcher {
   private stale = new Set<string>();
   /** Everything joinable now, by key. */
   private wanted = new Map<string, THREE.Mesh[]>();
+  /** Elements that are not shown for a while, with their part of the joined meshes. */
+  private lent = new Map<THREE.Object3D, { mesh: THREE.Mesh; place: Place | undefined; part: Uint32Array | null }[]>();
 
   /** content: a group of elements (their meshes may lie deeper). */
   constructor(content: THREE.Object3D) {
@@ -63,6 +65,7 @@ export class Batcher {
   sync() {
     this.content.updateMatrixWorld();
     const wanted = new Map<string, THREE.Mesh[]>(), here = new Set<THREE.Mesh>();
+    for (const g of this.lent.keys()) if (g.parent !== this.content) this.lent.delete(g);
     this.content.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -83,10 +86,47 @@ export class Batcher {
   /** Elements with nothing left to draw by themselves are skipped as a whole. */
   private fold() {
     for (const g of this.content.children) {
+      if (this.lent.has(g)) { g.visible = false; continue; }
       if ((g as THREE.Mesh).isMesh) continue;
       let any = false;
       g.traverse((o) => { if (o !== g && o.visible && !(o as THREE.Group).isGroup) any = true; });
       g.visible = any || !g.children.length;
+    }
+  }
+
+  /**
+   * Takes an element out of the picture for a while (a door that is drawn while it opens) without making anything anew.
+   * It is still there for the pointer.
+   */
+  lend(g: THREE.Object3D) {
+    if (this.lent.has(g)) return;
+    const l: { mesh: THREE.Mesh; place: Place | undefined; part: Uint32Array | null }[] = [];
+    g.traverse((o) => { if ((o as THREE.Mesh).isMesh) l.push({ mesh: o as THREE.Mesh, place: undefined, part: null }); });
+    this.lent.set(g, l);
+    this.hide(l);
+    g.visible = false;
+  }
+  private hide(l: { mesh: THREE.Mesh; place: Place | undefined; part: Uint32Array | null }[], of?: Batch) {
+    for (const e of l) {
+      const p = this.places.get(e.mesh);
+      if (!p || (of && p.batch !== of)) continue;
+      e.place = p; e.part = p.batch.index.slice(p.from, p.from + p.count);
+      this.blank(p);
+    }
+  }
+
+  /** Shows it again. */
+  back(g: THREE.Object3D) {
+    const l = this.lent.get(g);
+    if (!l) return;
+    this.lent.delete(g);
+    g.visible = true;
+    for (const { mesh, place: p, part } of l) {
+      if (!p || !part || this.places.get(mesh) !== p) continue;
+      p.batch.index.set(part, p.from);
+      const ix = p.batch.mesh.geometry.index!;
+      ix.addUpdateRange(p.from, p.count);
+      ix.needsUpdate = true;
     }
   }
 
@@ -180,6 +220,7 @@ export class Batcher {
     }
     this.batches.set(key, batch);
     this.group.add(mesh);
+    for (const l of this.lent.values()) this.hide(l, batch);
   }
 
   /** Shows the elements' own meshes again and forgets the joined ones. */

@@ -37,7 +37,7 @@ const P = 'bld-plan';
   // ---- a new stair ----
   check(await panel.count() === 1 && await panel.locator('.stair-looks .on').getAttribute('data-testid') === 'look-classic', 'a new stair has its panel, and the wood and iron look');
   check(await inPlan('[data-break]').count() === 1 && await inPlan('[data-rail]').count() === 2, 'the plan shows it cut by a break line, with a railing on both sides');
-  check(await page.getByText(/אינם מאושרים/).count() === 1, 'the panel says that stairs and railings are not approved');
+  check(await page.getByText(/אינן מאושרות/).count() === 1, 'the panel says that stairs and railings are not approved');
 
   // ---- types ----
   for (const [t, what] of [['L', 'an L-shaped'], ['U', 'a U-shaped'], ['curved', 'a curved'], ['spiral', 'a spiral'], ['straight', 'a straight']]) {

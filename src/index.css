@@ -497,6 +497,9 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .three-stage.v6 { background: #dfe6ee; }
 .three-hint.top { top: 10px; bottom: auto; z-index: 2; }
 .three-stage.v6 .walk-pad { bottom: 76px; }
+/* 6.1: beside the card of the walk, not under it. (An open panel moves it aside.) */
+.three-wrap:has(> .walk-card) > .walk-pad { left: 14px; right: auto; }
+.three-wrap:has(> .walk-card):has(> .env-panel) > .walk-pad { left: 356px; }
 .viz-hud { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; justify-content: center; width: max-content;
   background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(6px); border: 1px solid rgba(20, 24, 33, 0.08); border-radius: 16px; padding: 6px 12px; box-shadow: 0 6px 24px rgba(20, 24, 33, 0.16); max-width: calc(100% - 24px); }
 .viz-hud input[type='range'] { width: 190px; accent-color: #e08a1e; }
@@ -533,7 +536,45 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .sun-dial text { font-size: 12px; text-anchor: middle; fill: var(--ink-2); }
 .sun-dial text.north { font-weight: 700; fill: var(--accent); }
 .env-row input.tone { accent-color: #e08a1e; }
-.walk-opts { position: absolute; top: 52px; inset-inline-start: 12px; z-index: 3; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(255, 255, 255, 0.92); border-radius: 10px; padding: 6px 10px; box-shadow: var(--shadow); }
+/* 6.1: the card of a walk: where one is, a small map, rooms to go to, the guided tour. */
+.walk-card { position: absolute; top: 10px; inset-inline-start: 12px; z-index: 4; width: 272px; max-width: calc(100% - 24px); max-height: calc(100% - 90px); overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 10px 10px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); font-size: 13px; }
+.walk-card header { display: flex; align-items: center; gap: 4px; }
+.walk-card.shut { padding-bottom: 8px; width: auto; min-width: 220px; }
+.walk-place { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.walk-place b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.walk-place span { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.walk-task { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 10px; background: var(--accent-2); }
+.walk-task > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.walk-task b { font-variant-numeric: tabular-nums; margin-inline-end: 4px; }
+.walk-keys { display: flex; gap: 4px; direction: ltr; flex: none; }
+.walk-keys .btn.icon { width: 32px; min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.walk-map { display: grid; justify-items: center; gap: 6px; padding: 6px 0; border-radius: 10px; background: var(--surface-2); }
+.walk-map svg { direction: ltr; overflow: visible; }
+.walk-map .seg { max-width: 100%; overflow-x: auto; }
+.walk-map .seg button { min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.m-floor { fill: var(--surface); }
+.m-room { fill: transparent; cursor: pointer; transition: fill 0.12s; }
+.m-room:hover { fill: rgba(224, 138, 30, 0.16); }
+.m-room.on { fill: rgba(31, 79, 168, 0.13); }
+.m-stair { fill: none; stroke: var(--ink-3, #8a94a0); pointer-events: none; }
+.m-wall { fill: var(--ink-2); pointer-events: none; }
+.m-name { fill: var(--ink-2); text-anchor: middle; dominant-baseline: central; pointer-events: none; font-weight: 500; }
+.m-me { fill: #d9480f; pointer-events: none; }
+.m-me circle { stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.m-view { fill: rgba(217, 72, 15, 0.34); }
+.walk-go { display: flex; gap: 6px; }
+.walk-go .input { flex: 1; min-width: 0; min-height: 34px; }
+.walk-go .btn { white-space: nowrap; }
+.walk-more summary { cursor: pointer; color: var(--ink-2); padding: 2px 0; }
+/* How one walks: said for a while at the start of every walk. */
+.three-hint.walk-tip { inset-inline-start: auto; inset-inline-end: 12px; max-width: calc(100% - 312px); animation: walk-tip 0.6s ease 11s forwards; }
+@keyframes walk-tip { to { opacity: 0; visibility: hidden; } }
+.walk-mark { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.walk-mark polygon { fill: rgba(255, 255, 255, 0.35); stroke: #d9480f; stroke-width: 3; stroke-linejoin: round; }
+.walk-fade { position: absolute; inset: 0; z-index: 2; background: #10141a; opacity: 0; pointer-events: none; transition: opacity 0.18s ease; }
+.walk-fade.on { opacity: 1; }
+.walk-opts { display: grid; gap: 6px; padding-top: 6px; }
+.three-wrap > .walk-opts { position: absolute; top: 52px; inset-inline-start: 12px; z-index: 3; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(255, 255, 255, 0.92); border-radius: 10px; padding: 6px 10px; box-shadow: var(--shadow); }
 .walk-opts .seg button { min-height: 30px; padding: 0 8px; font-size: 13px; }
 .ruler3d { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: hidden; direction: ltr; }
 .ruler3d line.main { stroke-width: 2; }
@@ -659,7 +700,7 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 [data-theme='dark'] .canvas-wrap { background: var(--paper); color: #1b2230; }
 [data-theme='dark'] .preview-wrap { background: #0c0e11; }
 [data-theme='dark'] .empty-stage, [data-theme='dark'] .bld-tables { background: var(--bg); }
-[data-theme='dark'] .canvas-label, [data-theme='dark'] .three-hint, [data-theme='dark'] .walk-opts, [data-theme='dark'] .viz-hud { background: var(--glass); color: var(--ink-2); border-color: rgba(255, 255, 255, 0.08); }
+[data-theme='dark'] .canvas-label, [data-theme='dark'] .three-hint, [data-theme='dark'] .walk-card, [data-theme='dark'] .three-wrap > .walk-opts, [data-theme='dark'] .viz-hud { background: var(--glass); color: var(--ink-2); border-color: rgba(255, 255, 255, 0.08); }
 [data-theme='dark'] .room-tag { background: var(--glass); color: var(--ink); }
 [data-theme='dark'] .three-stage, [data-theme='dark'] .three-stage.v6 { background: #1d232b; }
 [data-theme='dark'] .lg-tri { border-bottom-color: var(--ink); }

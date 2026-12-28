@@ -27,14 +27,14 @@ import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
 import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
-import { wallLength } from '../../building/openings';
+import { openingDef, wallLength } from '../../building/openings';
 import { VizEngine } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
@@ -43,6 +43,12 @@ import { fmtHour } from '../../render6/sun';
 import { UnitsToggle, Values } from '../measure/MeasurePanel';
 import { fmtLenU } from '../../site/units';
 import { Ruler3D, snap3, spanSizes } from './ruler3d';
+import { WalkControl, type WalkNews } from '../view3d/walkControl';
+import type { Move } from '../../building/walker';
+import { moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
+import { WalkDoors } from '../../render6/walkDoors';
+import { walkWorld, whereAt } from '../../building/walk';
+import { type Goal, goals, planTour, standAt } from '../../building/tour';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -60,7 +66,9 @@ interface St {
   surfMarks: THREE.Group | null;
   render: () => void;
   bounds: { c: THREE.Vector3; R: number };
-  updateWalk?: () => void;
+  /** 6.1: who walks through the house, and the doors that open on the way. */
+  walk: WalkControl;
+  doors: WalkDoors;
   tween: Tween | null;
   /** 6.1: the elements joined by material, and what is drawn when. */
   batcher: Batcher;
@@ -80,9 +88,6 @@ export type LevelShow = 'all' | 'upto' | 'only';
 
 /** Elements that can be dragged in 3D (on the floor plane). */
 const DRAGGABLE = new Set(['furniture', 'column', 'stair']);
-
-/** Walking speeds, m/s. */
-const SPEEDS = [{ v: 0.7, label: 'איטי' }, { v: 1.4, label: 'רגיל' }, { v: 3, label: 'מהיר' }];
 
 type Panel = null | 'env' | 'cams' | 'studio' | 'ruler';
 
@@ -108,9 +113,11 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [night, setNight] = useState(false);
   const [labels, setLabels] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [fly, setFly] = useState(false);
-  const [speed, setSpeed] = useState(1.4);
-  const [eyeH, setEyeH] = useState(1600);
+  const [how, setHow] = useState<WalkSettings>({ speed: 1.4, eye: 1600, fly: false, things: true });
+  const [news, setNews] = useState<WalkNews>({ levelId: null, roomId: null, task: null });
+  const arrowRef = useRef<SVGGElement>(null);
+  const fadeRef = useRef<HTMLDivElement>(null);
+  const markRef = useRef<SVGSVGElement>(null);
   const [q, chooseQ, autoMove] = useQualityChoice();
   const qRef = useRef({ q, autoMove });
   qRef.current = { q, autoMove };
@@ -127,20 +134,19 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   /** The first content of a new 3D view frames the camera (also after the view is set up again). */
   const fitted = useRef(false);
   const joinedFor = useRef(-1);
-  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), z: 0, fly: false, speed: 1.4, last: 0 });
-  walkRef.current.fly = fly;
-  walkRef.current.speed = speed;
-  const segsRef = useRef<ReturnType<typeof wallSegments>>([]);
+  /** What the elements of the view are made with (for the doors that move while one walks). */
+  const madeRef = useRef<SceneOpts>({ detail: true, wind: false, texKey: '' });
   const tagList = useRef<ReturnType<typeof roomLabels>>([]);
   const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   const level = levelOf(d, levelId);
   const sorted = sortedLevels(d);
-  const shownLevels = levelShow === 'all' ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
+  const shownLevels = levelShow === 'all' || walk ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
   // With a horizontal cut, the levels above the active one are hidden (their floors would cover the cut).
-  const levelsForView = cut ? new Set(sorted.filter((l) => l.elevation <= level.elevation + 1 && (levelShow !== 'only' || l.id === levelId)).map((l) => l.id)) : shownLevels;
-  // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality.
-  const opts = { levels: levelsForView, roofs: (roofs || walk) && !cut, ceilings: (ceilings || walk) && !cut, furniture, cutZ: cut ? level.elevation + 1200 : undefined };
+  const cutNow = cut && !walk;
+  const levelsForView = cutNow ? new Set(sorted.filter((l) => l.elevation <= level.elevation + 1 && (levelShow !== 'only' || l.id === levelId)).map((l) => l.id)) : shownLevels;
+  // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality. 6.1: and all floors are there.
+  const opts = { levels: levelsForView, roofs: (roofs || walk) && !cutNow, ceilings: (ceilings || walk) && !cutNow, furniture, cutZ: cutNow ? level.elevation + 1200 : undefined };
 
   // ---------- renderer, once ----------
   useEffect(() => {
@@ -158,8 +164,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
-    const content = new THREE.Group(), batcher = new Batcher(content);
-    eng.scene.add(content, batcher.group, batcher.first);
+    const content = new THREE.Group(), batcher = new Batcher(content), doors = new WalkDoors(batcher, content);
+    eng.scene.add(content, batcher.group, batcher.first, doors.group);
     eng.depthFirst = batcher.first;
     // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
     // tap flicker and vanish into the worktop when seen from a few metres away). 6.0: it reaches the edge of the
@@ -172,8 +178,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (cam === persp) {
         const groundZ = (dataRef.current.groundLevel ?? 0) - 30;
         const dn = Math.min(Math.max(0, dist - R), Math.abs(cam.position.z - groundZ));
-        const dT = walkRef.current.on ? 0 : cam.position.distanceTo(s.controls.target);
-        persp.near = walkRef.current.on ? 25 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
+        const dT = s.walk.on ? 0 : cam.position.distanceTo(s.controls.target);
+        persp.near = s.walk.on ? 25 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
         persp.far = Math.max(persp.near * 10, dist + reach);
         persp.updateProjectionMatrix();
       } else {
@@ -192,6 +198,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       },
       after() {
         placeTags();
+        placeMark();
         if (ruler.on) ruler.draw();
         // Where the picture was taken from, for the browser tests: the view-projection matrix.
         canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
@@ -205,7 +212,19 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     });
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live };
+    const walker = new WalkControl({
+      camera: persp, draw: () => live.request(), news: setNews, fade,
+      moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
+      arrive: () => eng.arrive(),
+      doors: (dt, world, ahead) => doors.frame(dt, dataRef.current, modelRef.current, world.doors, ahead, madeRef.current),
+    });
+    walker.source = {
+      world: () => walkWorld(dataRef.current, modelRef.current),
+      stand: (g) => standAt(dataRef.current, modelRef.current, walkWorld(dataRef.current, modelRef.current), g),
+      tour: () => planTour(dataRef.current, modelRef.current, walkWorld(dataRef.current, modelRef.current)),
+      where: (p) => whereAt(modelRef.current, p),
+    };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, walk: walker, doors, tween: null, batcher, live };
     st.current = s;
 
     // Room names and areas over the dollhouse view.
@@ -223,6 +242,23 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         kids[i].style.display = vis ? '' : 'none';
         if (vis) kids[i].style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
       }
+    };
+
+    // 6.1: a ring on the floor shows for a moment where one walks to.
+    let mark: { p: THREE.Vector3; at: number } | null = null;
+    const placeMark = () => {
+      const box = markRef.current;
+      if (!box) return;
+      const old = !mark || !walker.on || performance.now() - mark.at > 900;
+      box.style.display = old ? 'none' : '';
+      if (old || !mark) { mark = null; return; }
+      const v = new THREE.Vector3(), w = el.clientWidth, h = el.clientHeight, pts: string[] = [];
+      for (let i = 0; i < 28; i++) {
+        v.set(mark.p.x + 240 * Math.cos((i * Math.PI) / 14), mark.p.y + 240 * Math.sin((i * Math.PI) / 14), mark.p.z + 15).project(persp);
+        if (v.z > 1) { box.style.display = 'none'; return; }
+        pts.push(`${(((v.x + 1) / 2) * w).toFixed(1)},${(((1 - v.y) / 2) * h).toFixed(1)}`);
+      }
+      box.firstElementChild!.setAttribute('points', pts.join(' '));
     };
 
     const ray = new THREE.Raycaster();
@@ -255,13 +291,36 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       };
       return snap3(so.view ?? so.prims, h.point, pointer, { x: ev.clientX - r.left, y: ev.clientY - r.top }, ruler.screen, seen);
     };
+    /** 6.1: the place on the floor that a click means: a door leads through it, in front of a wall or a piece of furniture one stops. */
+    const placeAt = (ev: PointerEvent) => {
+      ray.setFromCamera(ndc(ev), s.camera);
+      const { origin: o, direction: dir } = ray.ray, flat = Math.hypot(dir.x, dir.y) || 1, w = walker.who.world!;
+      const hit = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id || x.object.parent?.userData.id);
+      const ground = dataRef.current.groundLevel, down = dir.z < -0.002 ? (ground - o.z) / dir.z : Infinity, [x0, y0, x1, y1] = w.bounds;
+      if (!hit || hit.distance > down) {
+        if (!Number.isFinite(down)) return null;
+        return { x: Math.max(x0 + 500, Math.min(x1 - 500, o.x + dir.x * down)), y: Math.max(y0 + 500, Math.min(y1 - 500, o.y + dir.y * down)), z: ground };
+      }
+      const id = (hit.object.userData.id ?? hit.object.parent?.userData.id) as string, p = hit.point, so = modelRef.current.solids.find((x) => x.id === id);
+      const om = so?.type === 'opening' ? modelRef.current.levels.flatMap((l) => l.walls).flatMap((x) => x.openings).find((x) => x.o.id === id) : undefined;
+      if (om && om.o.sill < 150 && (openingDef(om.o.kind).door || om.o.kind === 'vitrine')) {
+        const mid = (om.s0 + om.s1) / 2, c = v2(om.wall.a.x + om.u.x * mid, om.wall.a.y + om.u.y * mid), side = (o.x - c.x) * om.n.x + (o.y - c.y) * om.n.y > 0 ? -1 : 1, far = om.wall.thickness / 2 + 900;
+        const z = modelRef.current.levels.find((l) => l.level.id === so!.levelId)?.level.elevation ?? p.z;
+        return { x: c.x + om.n.x * side * far, y: c.y + om.n.y * side * far, z };
+      }
+      const up = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).z : 0, back = up > 0.6 && so?.type !== 'furniture' ? 0 : 650;
+      const x = p.x - (dir.x / flat) * back, y = p.y - (dir.y / flat) * back;
+      return { x, y, z: back ? w.below(x, y, Math.max(p.z, walker.who.feet.z) + 150) : p.z };
+    };
     let hoverAt = 0;
     /** A second click at the same spot selects the next element under it (the floor under a rug, a wall behind a lamp). */
     let lastClick: { x: number; y: number } | null = null;
+    /** Where the pointer was last while it turns the head of the walker. */
+    let turned: { x: number; y: number } | null = null;
     let down: { x: number; y: number; id: string | null; ids: string[]; hits: THREE.Intersection[]; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: BuildingData; ids: string[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
       s.tween = null;
-      if (walkRef.current.on || ruler.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
+      if (walker.on || ruler.on) { down = { x: ev.clientX, y: ev.clientY, id: null, ids: [], hits: [], drag: null }; return; }
       const { ids, hits } = pickAll(ev);
       const id = ids[0] ?? null;
       down = { x: ev.clientX, y: ev.clientY, id, ids, hits, drag: null };
@@ -281,13 +340,15 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       }
     };
     const onMove = (ev: PointerEvent) => {
-      const w = walkRef.current;
       live.touch();
       if (ruler.on && !ev.buttons) { const t = performance.now(); if (t - hoverAt > 30) { ruler.move(measureAt(ev), ev.shiftKey); hoverAt = performance.now(); } return; }
-      if (w.on && down && ev.buttons) {
-        w.yaw -= (ev.movementX || 0) * 0.004;
-        w.pitch = Math.max(-1.2, Math.min(1.2, w.pitch - (ev.movementY || 0) * 0.004));
-        s.updateWalk?.();
+      if (walker.on && down && ev.buttons) {
+        // (The first few pixels may still be a click.)
+        if (!turned && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5) return;
+        const from = turned ?? down;
+        walker.who.look(-(ev.clientX - from.x) * 0.0036, -(ev.clientY - from.y) * 0.0036);
+        turned = { x: ev.clientX, y: ev.clientY };
+        walker.show();
         return;
       }
       if (!down?.drag) return;
@@ -305,9 +366,17 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (!down) return;
       const wasDrag = down.drag?.moved;
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
-      s.controls.enabled = !walkRef.current.on;
+      s.controls.enabled = !walker.on;
       if (ruler.on) { if (click && ev.type === 'pointerup' && ev.button === 0) { ruler.move(measureAt(ev), ev.shiftKey); ruler.click(); } down = null; return; }
-      if (!wasDrag && click && !walkRef.current.on) {
+      if (walker.on) {
+        if (!turned && click && ev.type === 'pointerup' && ev.button === 0) {
+          const p = placeAt(ev);
+          if (p && walker.goTo(p)) { mark = { p: new THREE.Vector3(p.x, p.y, p.z), at: performance.now() }; s.render(); } else if (p) toast('אין דרך ללכת לשם. אפשר לבחור יעד מתוך "מעבר אל…".');
+        }
+        turned = null; down = null;
+        return;
+      }
+      if (!wasDrag && click) {
         let id = down.id;
         const ui = useBldUi.getState();
         const again = !!lastClick && Math.hypot(ev.clientX - lastClick.x, ev.clientY - lastClick.y) < 6;
@@ -338,42 +407,11 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     controls.addEventListener('start', () => { s.tween = null; });
     s.controls = controls;
 
-    s.updateWalk = () => {
-      const w = walkRef.current;
-      const cam = s.persp;
-      cam.position.copy(w.pos);
-      const dir = new THREE.Vector3(Math.cos(w.pitch) * Math.cos(w.yaw), Math.cos(w.pitch) * Math.sin(w.yaw), Math.sin(w.pitch));
-      cam.lookAt(w.pos.clone().add(dir));
-      s.render();
-    };
-
-    let raf = 0;
+    let raf = 0, lastTick = 0;
     const tick = (now: number) => {
-      const w = walkRef.current;
-      const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
-      w.last = now;
-      if (w.on && w.keys.size) {
-        const step = w.speed * 1000 * dt;
-        const f = new THREE.Vector3(Math.cos(w.yaw), Math.sin(w.yaw), 0), r = new THREE.Vector3(Math.sin(w.yaw), -Math.cos(w.yaw), 0);
-        const mv = new THREE.Vector3();
-        if (w.keys.has('f')) mv.addScaledVector(f, step);
-        if (w.keys.has('b')) mv.addScaledVector(f, -step);
-        if (w.keys.has('r')) mv.addScaledVector(r, step);
-        if (w.keys.has('l')) mv.addScaledVector(r, -step);
-        if (w.keys.has('tl')) w.yaw += 1.8 * dt;
-        if (w.keys.has('tr')) w.yaw -= 1.8 * dt;
-        if (w.fly) {
-          w.pos.add(mv);
-          if (w.keys.has('u')) w.z += step;
-          if (w.keys.has('d')) w.z -= step;
-        } else if (mv.lengthSq() > 0) {
-          // Walls stop the walker; it slides along them and passes through doorways.
-          const p = walkStep(segsRef.current, new THREE.Vector2(w.pos.x, w.pos.y), mv.x, mv.y);
-          w.pos.x = p.x; w.pos.y = p.y;
-        }
-        w.pos.z = w.z;
-        s.updateWalk?.();
-      }
+      const dt = Math.min(0.1, lastTick ? (now - lastTick) / 1000 : 0);
+      lastTick = now;
+      walker.frame(dt, now);
       // Smooth camera moves (presets, saved cameras, the dollhouse view).
       const tw = s.tween;
       if (tw) {
@@ -388,9 +426,22 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const keyMap: Record<string, string> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', KeyR: 'u', PageUp: 'u', KeyF: 'd', PageDown: 'd' };
-    const kd = (e: KeyboardEvent) => { if (!walkRef.current.on) return; const k = keyMap[e.code]; if (k) { walkRef.current.keys.add(k); e.preventDefault(); e.stopPropagation(); } };
-    const ku = (e: KeyboardEvent) => { const k = keyMap[e.code]; if (k) walkRef.current.keys.delete(k); };
+    const keyMap: Record<string, Move> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', KeyR: 'u', PageUp: 'u', KeyF: 'd', PageDown: 'd', ShiftLeft: 'run', ShiftRight: 'run' };
+    const kd = (e: KeyboardEvent) => {
+      if (!walker.on || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLInputElement | null, tag = t?.tagName, range = tag === 'INPUT' && t!.type === 'range';
+      // A slider keeps the arrows, a text field all keys.
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !range && t!.type !== 'checkbox') || (range && !e.code.startsWith('Key'))) return;
+      if (e.code === 'Space' && tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'SUMMARY' && walker.task?.kind === 'tour') { walker.pause(); e.preventDefault(); e.stopPropagation(); return; }
+      const k = keyMap[e.code];
+      if (!k) return;
+      if (k !== 'run' && walker.who.path) walker.stop();
+      walker.who.keys.add(k); e.preventDefault(); e.stopPropagation();
+    };
+    const ku = (e: KeyboardEvent) => { const k = keyMap[e.code]; if (k) walker.who.keys.delete(k); };
+    // Keys that are held while the window loses the focus are let go.
+    const quiet = () => walker.who.keys.clear();
+    window.addEventListener('blur', quiet);
     window.addEventListener('keydown', kd, true);
     window.addEventListener('keyup', ku);
 
@@ -413,6 +464,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       ro.disconnect();
       window.removeEventListener('keydown', kd, true);
       window.removeEventListener('keyup', ku);
+      window.removeEventListener('blur', quiet);
+      walker.end(); doors.reset();
       controls.dispose();
       batcher.clear();
       eng.scene.remove(content);
@@ -469,7 +522,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (!s || !qKey) return;
     const solids = visibleSolids(model, opts);
     const q6 = s.eng.q;
-    const so = { detail: q6.detail, wind: q6.wind, texKey: String(q6.texPx), cutZ: opts.cutZ, dark };
+    const so = (madeRef.current = { detail: q6.detail, wind: q6.wind, texKey: String(q6.texPx), cutZ: opts.cutZ, dark });
+    s.doors.clear();
+    s.walk.renew();
     const keep = new Set<THREE.Object3D>();
     for (const x of solids) {
       const g = solidObject(d, x, so);
@@ -496,14 +551,13 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setWindows(windowLights(model, opts.levels));
     s.eng.setLamps(lampDefs(model, opts.levels, dark));
     s.eng.setRooms(roomsSource(d, model, solids, opts.levels));
-    segsRef.current = wallSegments(model, levelId);
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();
     const used = modelsIn(d, all), now = modelsLeft(modelsIn(d, solids));
     tidyDesigns(used);
     setLeft((o) => (o.coming === now.coming && o.failed === now.failed ? o : now));
-  }, [model, optsKey, d.groundLevel, levelId, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, optsKey, d.groundLevel, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
@@ -607,52 +661,51 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setPreset('doll');
   };
 
-  const stopWalk = () => { walkRef.current.on = false; walkRef.current.keys.clear(); setWalk(false); if (st.current) st.current.controls.enabled = true; };
+  const stopWalk = () => {
+    const s = st.current;
+    s?.walk.end();
+    s?.doors.reset();
+    if (s) s.controls.enabled = true;
+    setWalk(false); setNews({ levelId: null, roomId: null, task: null });
+  };
   const startWalk = (at?: { pos: THREE.Vector3; target: THREE.Vector3 }) => {
     const s = st.current;
     if (!s) return;
-    const w = walkRef.current;
     if (walk && !at) { stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
     s.camera = s.persp;
     s.controls.object = s.persp;
     s.controls.enabled = false;
-    w.on = true;
     if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
-    if (at) {
-      w.pos.copy(at.pos);
-      w.z = at.pos.z;
-      const dv = at.target.clone().sub(at.pos);
-      w.yaw = Math.atan2(dv.y, dv.x);
-      w.pitch = Math.atan2(dv.z, Math.hypot(dv.x, dv.y));
-    } else {
-      // Start in the largest room of the active level (else the middle of the level), eyes 1.60 m above its floor.
-      const lm = model.levels.find((l) => l.level.id === levelId);
-      const room = lm?.rooms.filter((r) => r.net).sort((a, b) => b.area - a.area)[0];
-      const c = room ? room.center : v2(s.bounds.c.x, s.bounds.c.y);
-      w.z = level.elevation + eyeH;
-      w.pos.set(c.x, c.y, w.z);
-      w.yaw = Math.PI / 2;
-      w.pitch = -0.08;
-    }
+    if (panel === 'ruler') setPanel(null);
+    // Start in the largest room of the active level, where it is seen best; without rooms, in front of the house.
+    const all = goals(d, model);
+    s.walk.begin(at ?? [...all.filter((l) => l.levelId === levelId), ...all.filter((l) => l.levelId !== levelId)].flatMap((l) => l.list));
     setWalk(true);
     setLabels(false);
-    s.updateWalk?.();
   };
-  // A new eye height moves the walker at once.
+  // 6.1: the map is there now: its arrow too.
+  useEffect(() => { if (walk) st.current?.walk.show(); }, [walk, model]);
+  // How one walks.
   useEffect(() => {
-    const w = walkRef.current;
-    if (!w.on || w.fly) return;
-    w.z = level.elevation + eyeH;
-    w.pos.z = w.z;
-    st.current?.updateWalk?.();
-  }, [eyeH]); // eslint-disable-line react-hooks/exhaustive-deps
-  const hold = (k: string) => ({
-    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); walkRef.current.keys.add(k); },
-    onPointerUp: () => walkRef.current.keys.delete(k),
-    onPointerLeave: () => walkRef.current.keys.delete(k),
-  });
+    const who = st.current?.walk.who;
+    if (!who) return;
+    who.speed = how.speed * 1000; who.things = how.things;
+    who.grow(how.eye);
+    if (how.fly !== who.fly) { if (how.fly) { st.current!.walk.stop(); who.fly = true; } else who.land(); }
+  }, [how, project.id]);
+  const hold = (k: Move) => {
+    const go = () => { const w = st.current?.walk; if (!w) return; if (w.who.path) w.stop(); w.who.keys.add(k); }, stop = () => st.current?.walk.who.keys.delete(k);
+    return { onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); go(); }, onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop, onContextMenu: (e: React.MouseEvent) => e.preventDefault() };
+  };
+  /** Darkens the picture for a moment: a jump from one place to another is not seen. */
+  function fade(fn: () => void) {
+    const el = fadeRef.current;
+    if (!el) { fn(); return; }
+    el.classList.add('on');
+    window.setTimeout(() => { fn(); window.setTimeout(() => el.classList.remove('on'), 60); }, 190);
+  }
 
   // 6.0: keyboard: T = top view, Esc leaves the walkthrough (only in the full 3D tab).
   useEffect(() => {
@@ -663,8 +716,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyM') { setPanel(panel === 'ruler' ? null : 'ruler'); return; }
       if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
-      if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
-      if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
+      const w = st.current?.walk;
+      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else stopWalk(); return; }
+      if (e.code === 'KeyT' && !w?.on) { setProj('persp'); applyPreset('top', 'persp'); }
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -676,9 +730,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s || s.camera !== s.persp) return null;
     const p = s.persp.position;
-    const tg = walkRef.current.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const tg = s.walk.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
     const r = (x: number) => Math.round(x);
-    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(walkRef.current.on ? { eye: true } : {}) };
+    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(s.walk.on ? { eye: true } : {}) };
   };
   const saveCam = () => {
     const v = currentView();
@@ -737,11 +791,16 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       s.camera = sv.cam;
       s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
       s.controls.target.copy(sv.target);
-      if (!walkRef.current.on) s.controls.update(); else s.updateWalk?.();
+      if (!s.walk.on) s.controls.update(); else s.walk.show();
       saved.current = null;
       s.render();
     },
   };
+
+  // 6.1: where one can walk to, and the name of the place where one is.
+  const places = useMemo(() => (walk ? goals(d, model) : []), [walk, model]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placeName = news.roomId ? d.rooms.find((r) => r.id === news.roomId)?.name || 'חדר' : news.levelId ? levelOf(d, news.levelId).name : 'בחוץ';
+  const goTo = (g: Goal) => { if (!st.current?.walk.go(g)) toast('אין כרגע מקום לעמוד בו שם.'); };
 
   const selEl = sel.length === 1 ? findEl(d, sel[0]) : null;
   const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
@@ -796,19 +855,21 @@ export function Building3D({ project, model, setData, levelId, compact = false }
             <button className="btn icon" aria-label="צעד שמאלה" {...hold('l')}>◀</button>
             <button className="btn icon" aria-label="אחורה" {...hold('b')}>▼</button>
             <button className="btn icon" aria-label="צעד ימינה" {...hold('r')}>▶</button>
-            {fly && <><button className="btn icon" aria-label="למעלה" {...hold('u')}>⤒</button><span /><button className="btn icon" aria-label="למטה" {...hold('d')}>⤓</button></>}
+            {how.fly && <><button className="btn icon" aria-label="למעלה" {...hold('u')}>⤒</button><span /><button className="btn icon" aria-label="למטה" {...hold('d')}>⤓</button></>}
           </div>
         )}
+        {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
         {walk && !compact && (
-          <div className="walk-opts" role="group" aria-label="הגדרות הסיור">
-            <Seg value={speed} options={SPEEDS.map((x) => ({ v: x.v, label: x.label }))} onChange={setSpeed} ariaLabel="מהירות הליכה" />
-            <label className="env-row tight"><span>גובה העיניים</span>
-              <input type="range" min={900} max={2000} step={10} value={eyeH} aria-label="גובה העיניים" onChange={(e) => setEyeH(Number(e.target.value))} />
-              <output>{(eyeH / 1000).toFixed(2)} מ׳</output>
-            </label>
-            <Check checked={fly} onChange={(v) => { setFly(v); if (!v) { const w = walkRef.current; w.z = level.elevation + eyeH; w.pos.z = w.z; st.current?.updateWalk?.(); } }}>מצב מעוף</Check>
-          </div>
+          <WalkCard
+            place={{ title: placeName, sub: news.roomId && news.levelId ? levelOf(d, news.levelId).name : '' }}
+            goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
+            map={<WalkMap m={model} here={news} arrow={arrowRef} onGo={goTo} />}
+            onGo={goTo}
+            onTour={() => { if (!st.current?.walk.startTour()) toast('אין עדיין חדרים לסיור. סיירו בחופשיות בעזרת החיצים.'); }}
+            onPause={() => st.current?.walk.pause()} onSkip={(by) => st.current?.walk.skip(by)} onStop={() => st.current?.walk.stop()} onClose={() => startWalk()}
+          />
         )}
+        <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
         {!compact && measuring && (
@@ -849,10 +910,11 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         {!compact && panel === 'studio' && st.current && (
           <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
-        {!compact && (
-          <div className="three-hint small top">
-            {walk ? `סיור ב${level.name}: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות${fly ? ', R/F למעלה ולמטה' : ''}. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הרצפה. ${fly ? 'במצב מעוף אין התנגשות.' : 'הקירות עוצרים את ההליכה; דלתות ופתחים עד הרצפה פתוחים למעבר.'} Esc ליציאה.` : 'גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה · T: מבט על'}
-            {selEl && !walk && <> · נבחר: {EL_LABELS[selEl.type]}</>}
+        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם · חיצים או W/A/S/D: הליכה · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''} · Esc: סיום</div>}
+        {!compact && !walk && (
+          <div className="three-hint small top" key="hint">
+            גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה · T: מבט על
+            {selEl && <> · נבחר: {EL_LABELS[selEl.type]}</>}
           </div>
         )}
       </div>

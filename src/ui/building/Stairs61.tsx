@@ -196,7 +196,7 @@ export function StairPanel({ s, project, setData, adv }: { s: Stair; project: BP
         </div>
       </details>
       {!build && <ColorField label="צבע" value={s.color} projectId={project.id} onChange={(c, rec) => upd({ color: c }, rec)} />}
-      <span className="small muted">החישוב גאומטרי בלבד. המדרגות והמעקה אינם מאושרים מבחינת תקנים או בטיחות ללא בדיקה של איש מקצוע מוסמך.</span>
+      <span className="small muted">החישוב גאומטרי בלבד. המדרגות אינן מאושרות מבחינת תקנים או בטיחות, וגם המעקה לא, ללא בדיקה של איש מקצוע מוסמך.</span>
     </div>
   );
 }

@@ -158,7 +158,7 @@ export class VizEngine {
   private inRooms: Rooms | null = null;
   private roomSource: RoomsSource | null = null;
   /** 6.1: how the camera is used to the room it is in: how much brighter than outside it sees (as a power of e), the tint of the light it takes out, how much it evens out bright and dark places; when that changed last, and whether it still changes. */
-  private seen = { gain: 0, tint: 0, green: 0, even: 0 }; private seenAt = 0;
+  private seen = { gain: 0, tint: 0, green: 0, even: 0 }; private seenAt = 0; private knew = false;
   settling = false;
   private landKey = '';
   /** 6.1: blades of grass around the camera (null: the level has none). */
@@ -529,7 +529,9 @@ export class VizEngine {
     const to = c ? { gain: Math.log(eyeIn(c, this.air.light).gain), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
     const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
     this.seenAt = now;
-    const slow = smooth && dt < 0.6 && way > 0.03;
+    // (At once also when the light of the rooms has just come.)
+    const known = !!this.inRooms?.known, slow = smooth && dt < 0.6 && way > 0.03 && known === this.knew;
+    this.knew = known;
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
     const k = slow ? 1 - Math.exp(-dt / 0.3) : 1;
     S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
@@ -539,6 +541,9 @@ export class VizEngine {
     else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, g / n, b / n] };
     return Math.min(1, Math.exp(-S.gain * OUTSIDE));
   }
+
+  /** The camera is all at once somewhere else: the new place is seen as it looks to someone who has been there for a while. */
+  arrive() { this.seenAt = 0; }
 
   /** How a place is seen here: the exposure, apart from the project's own setting; whether it is in a room; how dark it looks (1: not at all). Undefined: the light of the rooms is not known yet. */
   seenFrom(at: THREE.Vector3): { exposure: number; inside: boolean; dim: number } | undefined {

@@ -179,6 +179,8 @@ export class Rooms {
     return id ? this.lightIn(id) : null;
   }
 
+  /** Is the light of the rooms worked out? */
+  get known() { return !!this.light; }
   private lightIn(id: number): [number, number, number] { const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k]; return [c(0), c(1), c(2)]; }
 
   /** The same for any point, without going there (undefined: the light is not worked out yet). */
