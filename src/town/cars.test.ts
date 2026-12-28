@@ -7,7 +7,7 @@ import { fillParking, furnishStreet, parkCars } from '../site/urban';
 import type { SiteData } from '../site/types';
 import { localToWorld, pointInPoly, polyArea } from '../site/poly';
 import { type Vec2, v2 } from '../geometry/vec';
-import { CAR_BODIES, type Car, carBody, carKind, carMesh, carOf, carParts, carPlan, CARS } from './cars';
+import { CAR_BODIES, type Car, carBody, carFar, carKind, carMesh, carOf, carParts, carPlan, CARS } from './cars';
 import type { Detail } from './mesh';
 
 const usual = (body: (typeof CAR_BODIES)[number]): Car => ({ body, color: '#c6c9cb', w: CARS[body].W, d: CARS[body].L, h: CARS[body].H });
@@ -16,6 +16,24 @@ let n = 0;
 const id = () => `c${++n}`;
 
 describe('cars', () => {
+  it('are only a simple shape from far away, of the same size and colour', () => {
+    for (const body of CAR_BODIES) {
+      const car = { ...usual(body), color: '#8a1f1f' }, m = carFar(car), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      let count = 0;
+      for (const s of Object.values(m)) {
+        count += s.idx.length / 3;
+        expect(s.pos.length).toBe(s.nor.length); expect(s.pos.length).toBe(s.col.length);
+        for (let i = 0; i < s.pos.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], s.pos[i + k]); hi[k] = Math.max(hi[k], s.pos[i + k]); }
+        // Every side looks outwards: away from the middle line of the car.
+        for (let i = 0; i < s.idx.length; i += 3) { const [a, b, c] = [0, 1, 2].map((k) => s.idx[i + k] * 3), x = (s.pos[a] + s.pos[b] + s.pos[c]) / 3; if (Math.abs(s.nor[a]) > 0.7) expect(Math.sign(s.nor[a]), body).toBe(Math.sign(x)); }
+      }
+      expect(count, body).toBeLessThan(130); expect(lo[2], body).toBeGreaterThan(-1); expect(lo[2], body).toBeLessThan(15);
+      expect(hi[2] / CARS[body].H, body).toBeGreaterThan(0.93); expect(hi[2] / CARS[body].H, body).toBeLessThan(1.04);
+      expect((hi[1] - lo[1]) / CARS[body].L, body).toBeGreaterThan(0.93); expect((hi[1] - lo[1]) / CARS[body].L, body).toBeLessThan(1.01);
+      expect((hi[0] - lo[0]) / CARS[body].W, body).toBeGreaterThan(0.97); expect((hi[0] - lo[0]) / CARS[body].W, body).toBeLessThan(1.03);
+    }
+  });
+
   it('stand on their wheels and fill the size they say, without their mirrors', () => {
     for (const body of CAR_BODIES) for (const detail of [0, 1, 2] as Detail[]) {
       const car = usual(body), m = carMesh(car, detail), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];

@@ -27,6 +27,8 @@ import { NIGHT, WIND_TIME } from './wind';
 import { setGlow, toneTint } from './light/glow';
 import { eyeIn, lightOf } from './light/eye';
 import './light/attach';
+import { AROUND, WideShadow, type WideArea } from './wideShadow';
+import { LEAF } from './plants/leaves';
 import { rooms as roomSwitch } from './light/roomShader';
 import { Rooms, type RoomsSource } from './light/rooms';
 import { LampShades } from './light/shades';
@@ -145,6 +147,10 @@ export class VizEngine {
   readonly farSun = new THREE.DirectionalLight(0xffffff, 3);
   readonly farHemi = new THREE.HemisphereLight(0xbfd4ff, 0x5a5242, 0.9);
   readonly fill = new THREE.HemisphereLight(0xdfe8ff, 0x8a7a66, 0);
+  /** 6.1: the shadows of what stands around the project. */
+  private readonly wide = new WideShadow();
+  /** The shadows were drawn with the leaves of the plants (their pictures arrive later than their shapes). */
+  private leaves = false;
   mode: QualityMode = 'balanced';
   q: QualitySpec = QUALITY.balanced;
   env: EnvSettings = { ...DEFAULT_ENV };
@@ -225,7 +231,8 @@ export class VizEngine {
     this.farHemi.up.set(0, 0, 1);
     this.fill.up.set(0, 0, 1);
     this.sun.castShadow = true;
-    this.scene.add(this.sun, this.sun.target, this.fill);
+    WideShadow.alone(this.sun);
+    this.scene.add(this.sun, this.sun.target, this.fill, this.wide.light, this.wide.light.target);
     if (!areaInit) { RectAreaLightUniformsLib.init(); areaInit = true; }
     this.buildPasses();
     this.canvas.addEventListener('webglcontextrestored', this.restored);
@@ -237,6 +244,7 @@ export class VizEngine {
     this.landKey = '';
     this.envDirty = true;
     this.touchShadows();
+    this.wide.redraw();
     this.programs.clear(); this.extras.clear();
     this.inRooms?.restored();
     this.asked = { far: '', lights: '', effects: '', finish: '' };
@@ -264,6 +272,7 @@ export class VizEngine {
     this.sun.shadow.radius = this.q.shadowRadius;
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+    this.widen();
     this.landKey = '';
     this.envDirty = true;
     this.touchShadows();
@@ -305,6 +314,7 @@ export class VizEngine {
     this.shadowsWanted = on;
     this.renderer.shadowMap.enabled = this.q.shadows && on;
     this.sun.castShadow = this.q.shadows && on;
+    this.widen();
     this.touchShadows();
     this.inRooms?.setShades(this.q.shadows && on ? this.q.maxLamps : 0);
     this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true)); });
@@ -343,19 +353,44 @@ export class VizEngine {
   }
 
   setCamera(cam: THREE.Camera) {
+    cam.layers.enable(AROUND);
     this.camera = cam;
     if (this.gtao) this.gtao.camera = cam;
     if (this.bokeh) (this.bokeh as unknown as { camera: THREE.Camera }).camera = cam;
   }
 
-  /** Size of the project: centre, radius and ground level (mm), and its box. Fits the sun's shadow and the near ground. */
-  setBounds(c: THREE.Vector3, R: number, groundZ: number, box?: THREE.Box3) {
+  /**
+   * Size of the project: centre, radius and ground level (mm), and its box. Fits the sun's shadow and the near ground.
+   * shade: what else must have clear shadows (the garden of a house), centre and radius of both together.
+   */
+  setBounds(c: THREE.Vector3, R: number, groundZ: number, box?: THREE.Box3, shade?: { c: THREE.Vector3; R: number }) {
     const moved = c.distanceTo(this.bounds.c) > 200 || Math.abs(R - this.bounds.R) > 200 || Math.abs(groundZ - this.bounds.groundZ) > 10;
     this.bounds = { c: c.clone(), R, groundZ };
+    this.shade = shade ? { c: shade.c.clone(), R: shade.R } : null;
     if (box) this.box = box.clone();
     if (moved) { this.landKey = ''; this.envDirty = true; }
     this.placeSun();
   }
+  private shade: { c: THREE.Vector3; R: number } | null = null;
+
+  /**
+   * 6.1: what stands around the project (null: only the landscape): the flat ground reaches beyond it, the landscape's own
+   * trees and houses begin behind it, and it has shadows of its own. Its meshes are on the layer AROUND.
+   */
+  setAround(a: WideArea | null) {
+    if (a === this.around6) return;
+    this.around6 = a; this.arounds++;
+    this.landKey = '';
+    this.widen();
+    this.placeSun();
+  }
+  private around6: WideArea | null = null; private arounds = 0;
+  /** How far the neighbourhood reaches from the middle of the project, mm (0: there is none). */
+  get aroundR() { const { c } = this.bounds; return this.around6 ? Math.max(...this.around6.hull.map((p) => Math.hypot(p.x - c.x, p.y - c.y))) : 0; }
+  /** Radius of the flat ground, mm. */
+  get groundR() { return Math.max(nearRadius(this.bounds.R), this.around6 ? this.aroundR + 9000 : 0); }
+
+  private widen() { this.wide.set(this.around6, this.q.shadows && this.shadowsWanted, this.q.shadowMap, Math.min(2.5, this.q.shadowRadius)); }
 
   // ------------------------------------------------------------ environment
 
@@ -398,7 +433,7 @@ export class VizEngine {
     const L = this.air.light;
     this.night = L.night;
     this.fillIn(this.early);
-    const { c, R } = this.bounds;
+    const { c, R } = this.shade ?? this.bounds;
     // The sun: a directional light whose shadow covers the project.
     const dir = this.sunDir.clone();
     if (dir.z < 0.02) dir.z = 0.02;
@@ -415,6 +450,7 @@ export class VizEngine {
     sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = Math.max(8, R * 0.0006);
+    this.wide.aim(moon ? MOON.clone().normalize() : dir, this.bounds.groundZ);
     // The land takes the same light as the project: sun or moon, and the sky with a camera's white balance.
     const u = this.sky, sky = 0.2126 * L.sky[0] + 0.7152 * L.sky[1] + 0.0722 * L.sky[2], dim = 0.35 + 0.65 * (1 - L.night);
     u.landDir.value.copy(moon ? MOON : dir);
@@ -498,6 +534,7 @@ export class VizEngine {
   /** What another camera sees of the place, as light, without the effects. */
   private glimpse(cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget, side = 0) {
     const r = this.renderer, view = this.camera, auto = r.autoClear, k = this.outsideNow, marks = this.scene.children.filter((o) => o.visible && o.userData.mark);
+    cam.layers.enable(AROUND);
     this.camera = cam;
     for (const o of marks) o.visible = false;
     try {
@@ -585,23 +622,23 @@ export class VizEngine {
   /** Builds the landscape again when its kind, direction, the project's size or the quality changed. */
   private ensureLandscape() {
     const { c, R, groundZ } = this.bounds;
-    const key = `${this.env.landscape}|${this.env.viewDir}|${Math.round(c.x / 500)}|${Math.round(c.y / 500)}|${Math.round(R / 500)}|${groundZ}|${this.q.landscapeDensity}`;
+    const key = `${this.env.landscape}|${this.env.viewDir}|${Math.round(c.x / 500)}|${Math.round(c.y / 500)}|${Math.round(R / 500)}|${groundZ}|${this.q.landscapeDensity}|${this.around6 ? this.arounds : ''}`;
     if (key === this.landKey) return;
     this.landKey = key;
     if (this.landscape) { this.far.remove(this.landscape.far); this.scene.remove(this.landscape.near); this.landscape.dispose(); }
     // The flat area ends a few metres beyond the project in the direction of the view (water views open up there).
     const a = (this.env.viewDir * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
     const b = this.box;
-    const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y]].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
-    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: (R * 1.45 + 8000) / 1000, renderer: this.renderer, sunBox: this.sun.shadow.matrix }, this.sky);
-    this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.placeSun(); this.onChange?.(); };
+    const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y], ...(this.around6?.hull ?? []).map((p) => [p.x, p.y])].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: this.groundR, plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: Math.max(R * 1.45 + 8000, this.around6 ? this.aroundR + 4000 : 0) / 1000, renderer: this.renderer, sunBox: (this.wide.on ? this.wide.light : this.sun).shadow.matrix }, this.sky);
+    this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.wide.redraw(); this.placeSun(); this.onChange?.(); };
     this.cutLand();
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;
     this.far.fog = new THREE.FogExp2(0xb9c6d2, 1.6 / fogFar);
     // Over a whole neighbourhood there is air enough to be seen.
-    this.scene.fog = R > 90000 ? this.far.fog : null;
+    this.scene.fog = R > 90000 || this.around6 ? this.far.fog : null;
     this.landscape.setLight(this.night);
     this.meadow?.touch();
     this.envDirty = true;
@@ -891,7 +928,7 @@ export class VizEngine {
     if (!p.ready) return false;
     this.updateEnvironment(kind === 'quick');
     const spots = this.lamps.filter((l) => (l as THREE.SpotLight).isSpotLight).length;
-    const lights = [this.mode, this.renderer.shadowMap.enabled, spots, this.lamps.length, this.windowLights.length, !!this.inRooms].join();
+    const lights = [this.mode, this.renderer.shadowMap.enabled, this.wide.on, !!this.scene.fog, spots, this.lamps.length, this.windowLights.length, !!this.inRooms].join();
     if (kind !== 'quick' || a.lights !== lights) p.ask(this.scene, this.scene, this.camera, this.sceneRT, a.lights !== lights);
     a.lights = lights;
     this.finish.rooms = !!this.inRooms;
@@ -929,7 +966,8 @@ export class VizEngine {
 
   /** Runs fn with the camera moved by point k of an even spread within one pixel (and the sun within its disc), in a part of a W × H picture. */
   private moved(k: number, W: number, H: number, x: number, y: number, w: number, h: number, fn: () => void) {
-    const cam = this.camera as THREE.PerspectiveCamera, { c, R } = this.bounds, at = this.sun.position.clone();
+    const cam = this.camera as THREE.PerspectiveCamera, { c, R } = this.shade ?? this.bounds, at = this.sun.position.clone();
+    this.wide.light.shadow.intensity = halton(k, 11);
     cam.setViewOffset(W, H, x + halton(k, 2) - 0.5, y + halton(k, 3) - 0.5, w, h);
     cam.updateProjectionMatrix();
     if (this.sun.castShadow) {
@@ -943,6 +981,7 @@ export class VizEngine {
       cam.clearViewOffset();
       cam.updateProjectionMatrix();
       this.sun.position.copy(at);
+      this.wide.light.shadow.intensity = 0;
       if (this.sun.castShadow) this.touchShadows();
     }
   }
@@ -970,6 +1009,7 @@ export class VizEngine {
     const r = this.renderer, A = this.sceneRT, cam = this.camera;
     r.info.reset();
     this.ensureLandscape();
+    if (this.leaves !== !!LEAF.levels) { this.leaves = !this.leaves; this.wide.redraw(); this.touchShadows(); }
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
     const quick = !o.sum && o.scale !== undefined, outside = this.outsideNow = this.look(quick);
@@ -1247,6 +1287,7 @@ export class VizEngine {
     // (Pictures drawn without an engine show lamps as they are set.)
     setGlow(1, 1, [1, 1, 1]);
     for (const l of this.windowLights) l.dispose();
+    this.wide.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }

@@ -120,6 +120,9 @@ void main() {
   crownShade = 1.0;
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   { vec3 q = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; if ( min( q.x, q.y ) < 0.0 || max( q.x, q.y ) > 1.0 ) crownShade = 0.0; }
+#endif
+#ifdef WIDE_SHADOW
+  { vec3 q = vDirectionalShadowCoord[ 1 ].xyz / vDirectionalShadowCoord[ 1 ].w; if ( min( q.x, q.y ) > 0.0 && max( q.x, q.y ) < 1.0 ) crownShade = 1.0; }
 #endif`)
       // Seen from the side of the crown's round light, leaves do not turn into mirrors.
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularF90 = 0.2;')

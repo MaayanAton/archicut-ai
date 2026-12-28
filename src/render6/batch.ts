@@ -14,7 +14,7 @@ interface Batch { key: string; mesh: THREE.Mesh; first: THREE.Mesh | null; sourc
 const FEWEST = 2;
 
 /** Can this mesh be joined with others of its material? See-through ones are sorted one by one; moving ones move. */
-function joins(m: THREE.Mesh): boolean {
+export function joins(m: THREE.Mesh): boolean {
   const mat = m.material as THREE.Material;
   if (!m.isMesh || Array.isArray(m.material) || (m as unknown as { isInstancedMesh?: boolean }).isInstancedMesh || (m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) return false;
   // Curtains sway in their own frame, so their place must stay outside the geometry. Lawns are looked for by their marks.
@@ -28,7 +28,7 @@ const keys = new WeakMap<THREE.Mesh, string>();
 /** Meshes with the same key can be one mesh ('' = this one stays by itself). The elements' meshes never change after they were made. */
 function keyOf(m: THREE.Mesh): string {
   let k = keys.get(m);
-  if (k === undefined) { k = joins(m) ? `${(m.material as THREE.Material).uuid}|${m.castShadow ? 1 : 0}${m.receiveShadow ? 1 : 0}|${m.renderOrder}|${names(m.geometry).map((n) => `${n}${m.geometry.getAttribute(n).itemSize}`).join(',')}` : ''; keys.set(m, k); }
+  if (k === undefined) { k = joins(m) ? `${(m.material as THREE.Material).uuid}|${kindOf(m)}` : ''; keys.set(m, k); }
   return k;
 }
 
@@ -164,48 +164,14 @@ export class Batcher {
     const old = this.batches.get(key), list = this.wanted.get(key) ?? [];
     if (old) this.drop(old);
     if (list.length < FEWEST) return;
-    const first = list[0].geometry, attrs = names(first), mat = list[0].material as THREE.Material;
-    let nv = 0, ni = 0;
-    for (const m of list) { const n = m.geometry.getAttribute('position').count; nv += n; ni += m.geometry.index ? m.geometry.index.count : n; }
-    const out = attrs.map((a) => { const s = first.getAttribute(a) as THREE.BufferAttribute; return { a, size: s.itemSize, norm: s.normalized, data: new (s.array.constructor as Float32ArrayConstructor)(nv * s.itemSize) }; });
-    const index = new Uint32Array(ni);
+    const mat = list[0].material as THREE.Material, { g, index, from } = joined(list);
     const batch: Batch = { key, mesh: null as unknown as THREE.Mesh, first: null, sources: new Set(list), index };
-    let v = 0, i = 0;
-    for (const m of list) {
-      const g = m.geometry, n = g.getAttribute('position').count, e = m.matrixWorld.elements;
-      const flat = e[0] === 1 && e[5] === 1 && e[10] === 1 && !e[1] && !e[2] && !e[4] && !e[6] && !e[8] && !e[9] && !e[12] && !e[13] && !e[14];
-      for (const o of out) {
-        const src = g.getAttribute(o.a) as THREE.BufferAttribute, arr = src.array as Float32Array, at = v * o.size;
-        if (flat || (o.a !== 'position' && o.a !== 'normal' && o.a !== 'tangent')) { o.data.set((src as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ? plain(src) : arr.length === n * o.size ? arr : arr.subarray(0, n * o.size), at); continue; }
-        if (o.a === 'position') for (let k = 0, q = at; k < n; k++, q += 3) { const x = arr[k * 3], y = arr[k * 3 + 1], z = arr[k * 3 + 2]; o.data[q] = e[0] * x + e[4] * y + e[8] * z + e[12]; o.data[q + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; o.data[q + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]; }
-        else {
-          const N = new THREE.Matrix3().getNormalMatrix(m.matrixWorld).elements, s = o.size;
-          for (let k = 0, q = at; k < n; k++, q += s) {
-            const x = arr[k * s], y = arr[k * s + 1], z = arr[k * s + 2], a = N[0] * x + N[3] * y + N[6] * z, b = N[1] * x + N[4] * y + N[7] * z, c = N[2] * x + N[5] * y + N[8] * z, l = 1 / (Math.hypot(a, b, c) || 1);
-            o.data[q] = a * l; o.data[q + 1] = b * l; o.data[q + 2] = c * l;
-            if (s === 4) o.data[q + 3] = arr[k * 4 + 3];
-          }
-        }
-      }
-      const src = g.index?.array, cnt = src ? g.index!.count : n, turned = m.matrixWorld.determinant() < 0;
-      if (src) for (let k = 0; k < cnt; k++) index[i + k] = src[k] + v; else for (let k = 0; k < cnt; k++) index[i + k] = k + v;
-      if (turned) for (let k = 0; k + 2 < cnt; k += 3) { const t = index[i + k]; index[i + k] = index[i + k + 1]; index[i + k + 1] = t; }
-      this.places.set(m, { batch, from: i, count: cnt });
+    list.forEach((m, n) => {
+      this.places.set(m, { batch, from: from[n], count: from[n + 1] - from[n] });
       m.visible = false;
       // The card no longer needs the element's own copy (it is sent again if the element is drawn by itself).
-      g.dispose();
-      v += n; i += cnt;
-    }
-    const g = new THREE.BufferGeometry();
-    for (const o of out) {
-      const a = new THREE.BufferAttribute(o.data, o.size, o.norm);
-      // Once the card has them, the numbers are not kept here a second time.
-      a.onUpload(freed);
-      g.setAttribute(o.a, a);
-    }
-    g.setIndex(new THREE.BufferAttribute(index, 1));
-    const p = out[attrs.indexOf('position')].data;
-    g.boundingSphere = around(p);
+      m.geometry.dispose();
+    });
     const mesh = new THREE.Mesh(g, mat);
     mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.renderOrder = list[0].renderOrder;
     mesh.matrixAutoUpdate = false;
@@ -232,6 +198,55 @@ export class Batcher {
 
   /** Numbers for tests and for the performance report: joined meshes, elements' meshes inside them. */
   get stats() { return { joined: this.batches.size, inside: this.places.size, stale: this.stale.size }; }
+}
+
+/** What meshes must have in common to be one (their material aside): shadows, order, and the numbers of their corners. */
+export const kindOf = (m: THREE.Mesh) => `${m.castShadow ? 1 : 0}${m.receiveShadow ? 1 : 0}|${m.renderOrder}|${names(m.geometry).map((n) => `${n}${m.geometry.getAttribute(n).itemSize}`).join(',')}`;
+
+/**
+ * One geometry, in the coordinates of the world, of meshes that have the same numbers at their corners. from: where each
+ * of them begins in the index (and last, its end). What the graphics card has got is not kept a second time, except the index.
+ */
+export function joined(list: THREE.Mesh[]): { g: THREE.BufferGeometry; index: Uint32Array; from: number[] } {
+  const first = list[0].geometry, attrs = names(first), from: number[] = [];
+  let nv = 0, ni = 0;
+  for (const m of list) { const n = m.geometry.getAttribute('position').count; nv += n; ni += m.geometry.index ? m.geometry.index.count : n; }
+  const out = attrs.map((a) => { const s = first.getAttribute(a) as THREE.BufferAttribute; return { a, size: s.itemSize, norm: s.normalized, data: new (s.array.constructor as Float32ArrayConstructor)(nv * s.itemSize) }; });
+  const index = new Uint32Array(ni);
+  let v = 0, i = 0;
+  for (const m of list) {
+    const g = m.geometry, n = g.getAttribute('position').count, e = m.matrixWorld.elements;
+    const flat = e[0] === 1 && e[5] === 1 && e[10] === 1 && !e[1] && !e[2] && !e[4] && !e[6] && !e[8] && !e[9] && !e[12] && !e[13] && !e[14];
+    for (const o of out) {
+      const src = g.getAttribute(o.a) as THREE.BufferAttribute, arr = src.array as Float32Array, at = v * o.size;
+      if (flat || (o.a !== 'position' && o.a !== 'normal' && o.a !== 'tangent')) { o.data.set((src as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ? plain(src) : arr.length === n * o.size ? arr : arr.subarray(0, n * o.size), at); continue; }
+      if (o.a === 'position') for (let k = 0, q = at; k < n; k++, q += 3) { const x = arr[k * 3], y = arr[k * 3 + 1], z = arr[k * 3 + 2]; o.data[q] = e[0] * x + e[4] * y + e[8] * z + e[12]; o.data[q + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; o.data[q + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]; }
+      else {
+        const N = new THREE.Matrix3().getNormalMatrix(m.matrixWorld).elements, s = o.size;
+        for (let k = 0, q = at; k < n; k++, q += s) {
+          const x = arr[k * s], y = arr[k * s + 1], z = arr[k * s + 2], a = N[0] * x + N[3] * y + N[6] * z, b = N[1] * x + N[4] * y + N[7] * z, c = N[2] * x + N[5] * y + N[8] * z, l = 1 / (Math.hypot(a, b, c) || 1);
+          o.data[q] = a * l; o.data[q + 1] = b * l; o.data[q + 2] = c * l;
+          if (s === 4) o.data[q + 3] = arr[k * 4 + 3];
+        }
+      }
+    }
+    const src = g.index?.array, cnt = src ? g.index!.count : n, turned = m.matrixWorld.determinant() < 0;
+    if (src) for (let k = 0; k < cnt; k++) index[i + k] = src[k] + v; else for (let k = 0; k < cnt; k++) index[i + k] = k + v;
+    if (turned) for (let k = 0; k + 2 < cnt; k += 3) { const t = index[i + k]; index[i + k] = index[i + k + 1]; index[i + k + 1] = t; }
+    from.push(i);
+    v += n; i += cnt;
+  }
+  from.push(i);
+  const g = new THREE.BufferGeometry();
+  for (const o of out) {
+    const a = new THREE.BufferAttribute(o.data, o.size, o.norm);
+    // Once the card has them, the numbers are not kept here a second time.
+    a.onUpload(freed);
+    g.setAttribute(o.a, a);
+  }
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.boundingSphere = around(out[attrs.indexOf('position')].data);
+  return { g, index, from };
 }
 
 function freed(this: THREE.BufferAttribute) { (this as unknown as { array: unknown }).array = new (this.array.constructor as Float32ArrayConstructor)(0); }

@@ -245,6 +245,32 @@ export function carMesh(car: Car, detail: Detail): HouseMesh {
   return k.build();
 }
 
+/** A car far down the street, in about a hundred triangles: its body, its windows and its wheels. */
+export function carFar(car: Car): HouseMesh {
+  const c = CARS[car.body], k = new Skin([car.w / c.W, car.d / c.L, car.h / c.H]), paint = rgb(car.color), half = c.W / 2, [r0, , , r1] = c.roof, tail = Math.min(c.tail[0], c.L - 110);
+  const at = [70, c.cowl[0], r0, r1, tail, c.L - 60].filter((s, i, l) => !i || s - l[i - 1] > 40), low = c.sill + 40;
+  const rows = at.map((s, i): V3[] => {
+    const top = topOf(c, s), end = i === 0 || i === at.length - 1, roof = s >= r0 && s <= r1, w = half * (end ? 0.86 : 1), belt = Math.min(lerp(c.belt[0], c.belt[1], s / c.L), top - 40), y = s - c.L / 2;
+    return [[w * 0.94, y, low], [w, y, belt], [half * (roof ? 0.74 : 0.86), y, top], [0, y, top + (roof ? 20 : 6)]];
+  });
+  for (let i = 0; i + 1 < at.length; i++) {
+    const a = rows[i], b = rows[i + 1], m = (at[i] + at[i + 1]) / 2, cabin = m > c.cowl[0] && m < tail, roof = m > r0 && m < r1;
+    k.both([a[0], b[0], b[1], a[1]], paint, 'gloss', 1);
+    k.both([a[1], b[1], b[2], a[2]], cabin ? GLASS : paint, 'gloss', cabin ? 2 : 1);
+    k.both([a[2], b[2], b[3], a[3]], cabin && !roof ? GLASS : paint, 'gloss', cabin && !roof ? 3 : 1);
+  }
+  for (const [r, front] of [[rows[0], true], [rows[rows.length - 1], false]] as const) {
+    const mid = (v: V3): V3 => [0, v[1], v[2]], q: V3[] = [r[0], r[1], r[2], r[3], mid(r[0])];
+    k.both(front ? [...q].reverse() : q, paint, 'gloss', 4);
+    const y = r[0][1] + (front ? -6 : 6), z = lerp(r[0][2], r[2][2], 0.68), lamp: V3[] = [[r[1][0] * 0.98, y, z - 60], [r[1][0] * 0.98, y, z + 60], [r[1][0] * 0.62, y, z + 60], [r[1][0] * 0.62, y, z - 60]];
+    k.both(front ? [...lamp].reverse() : lamp, front ? LAMP : RED, 'gloss', 5);
+  }
+  // (Wheels of eight sides that stand on one of them.)
+  const r = c.R * 1.08;
+  for (const a of c.axles) k.both(Array.from({ length: 8 }, (_, i): V3 => { const t = (i / 8) * 2 * Math.PI + 0.39; return [half + 4, a - c.L / 2 + Math.cos(t) * r, c.R + Math.sin(t) * r]; }), RUBBER, 'flat', 6);
+  return k.build();
+}
+
 // ------------------------------------------------------------------ in the drawings
 
 /** The car from above: its outline, its windows and a few lines. */

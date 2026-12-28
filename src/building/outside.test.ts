@@ -35,7 +35,8 @@ describe('6.1 what lies outside a house', () => {
       for (const e of els) if (e.kind.startsWith('house') && e.geom.type === 'point') { const q = e.geom.p, w = e.params.w / 2, h = e.params.d / 2, c = Math.cos((e.geom.rot * Math.PI) / 180), s = Math.sin((e.geom.rot * Math.PI) / 180);
         for (const [x, y] of [[-w, -h], [w, -h], [w, h], [-w, h]]) { const p = { x: q.x + c * x - s * y, y: q.y + s * x + c * y }; expect(inAny(p, seen.walls)).toBe(false); expect(pointInPoly(p, o.lot)).toBe(false); } }
       // The street runs on its side of the plot.
-      expect(o.around!.model.items.length).toBe(els.length); expect(new Set(els.map((e) => e.id)).size).toBe(els.length);
+      const ramps = o.garden.filter((e) => e.kind === 'curb-ramp').length;
+      expect(o.around!.model.items.length).toBe(els.length + ramps); if (ramps) expect([...o.around!.model.terrain.streets!.streets.values()].flatMap((s) => s.ramps).length).toBeGreaterThan(0); expect(new Set(els.map((e) => e.id)).size).toBe(els.length);
     }
   }, 30000);
 
@@ -82,7 +83,7 @@ describe('6.1 what lies outside a house', () => {
 describe('6.1 saving what lies outside', () => {
   const back = (d: unknown) => { let n = 0; return migrateBuilding(JSON.parse(JSON.stringify(d)), () => `n${n++}`).data; };
   it('comes back as it was saved', () => {
-    const d = emptyBuilding('l'), tree = makeElement('tree-oak', { type: 'point', p: { x: 1, y: 2 }, rot: 0 }, 'a'), path = makeElement('path', { type: 'line', pts: [{ x: 0, y: 0 }, { x: 5, y: 5 }], curved: true }, 'b', { width: 1500 });
+    const d = emptyBuilding('l'), tree = makeElement('tree-oak', { type: 'point', p: { x: 1, y: 2 }, rot: 0 }, 'a'), path = makeElement('path', { type: 'line', pts: [{ x: 0, y: 0 }, { x: 5, y: 5 }], curved: true }, 'b', { params: { width: 1500 } });
     const x = back({ ...d, around: { ...AROUND_USUAL, kind: 'city', size: 3, side: 180, seed: 77, plan: false }, yard: [tree, path] });
     expect(x.around).toEqual({ on: true, kind: 'city', size: 3, side: -180, seed: 77, garden: true, plan: false }); expect(x.yard).toEqual([tree, { ...path, params: { ...makeElement('path', path.geom, 'b').params, ...path.params } }]);
   });

@@ -11,6 +11,7 @@ import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
 import type { Land } from './land';
 import { landMatrix, type FarLand, type LandPlace } from './view';
+import { AROUND } from '../wideShadow';
 
 const size = (dia: number, h: number, trunkH: number, trunkD: number): PlantSize => ({ dia, h, trunkH, trunkD });
 /** Usual sizes of grown trees, mm. */
@@ -319,7 +320,8 @@ export class Trees {
           x.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(t.u, t.v, t.h).applyMatrix4(M), new THREE.Quaternion().setFromAxisAngle(z, t.turn + dir), new THREE.Vector3(t.size, t.size, t.size)));
           x.setColorAt(i, new THREE.Color(t.bright * (1 + t.warm), t.bright * (1 + t.warm * 0.25), t.bright * (1 - t.warm * 0.6)));
         });
-        x.castShadow = true; x.receiveShadow = true; x.name = 'near-tree';
+        // (Their shadows belong to both maps: whichever the place is in.)
+        x.castShadow = true; x.receiveShadow = true; x.name = 'near-tree'; x.layers.enable(AROUND);
         this.near.add(x); this.bin.push(x);
       }
     }

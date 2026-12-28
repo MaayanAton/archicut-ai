@@ -172,11 +172,11 @@ const meet = (a: Bx, b: Bx) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1]
 /**
  * 6.1: the stacking of the surfaces that lie on the ground, in the plan's drawing order. Each surface gets the outlines
  * of the surfaces above it (and of the ponds and pools dug in the ground), which are cut out of it, so a lawn never
- * shows through a path.
+ * shows through a path. covered: ground under a building, where none of them is drawn.
  */
-export function surfaceLayers(model: SiteModel): Map<ElementSolids, SurfaceLayer> {
+export function surfaceLayers(model: SiteModel, covered: Vec2[][] = []): Map<ElementSolids, SurfaceLayer> {
   const list: { s: ElementSolids; order: number; poly: Vec2[]; box: Bx }[] = [];
-  const dug: { poly: Vec2[]; box: Bx }[] = [];
+  const dug: { poly: Vec2[]; box: Bx }[] = covered.map((poly) => ({ poly, box: boxOf(poly) }));
   for (const it of model.items) {
     const hole = dugOutline(it.e);
     if (hole && hole.length >= 3) dug.push({ poly: hole, box: boxOf(hole) });
@@ -229,7 +229,7 @@ const groupCache = new WeakMap<ElementSolids, THREE.Group>();
 const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>();
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
-export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean; /** 6.1: how detailed the neighbours' houses are. */ houses?: HouseDetail }
+export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean; /** 6.1: how detailed the neighbours' houses, the cars and the garden pieces are (-1: far away). */ houses?: HouseDetail | -1 }
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
@@ -307,8 +307,9 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   const byMat = new Map<string, { color: string; role: string; geos: THREE.BufferGeometry[] }>();
   const byTex = new Map<string, { f: FinishLike; geos: THREE.BufferGeometry[] }>();
   // 6.1: a house of the neighbourhood has a shape of its own; only the foundation under it comes from its solids.
+  const fine = Math.max(0, veg?.houses ?? 1) as HouseDetail;
   if (s.house) {
-    const h = houseGroup(s.house.house, veg?.houses ?? 1);
+    const h = houseGroup(s.house.house, fine);
     h.position.set(s.house.p.x, s.house.p.y, s.house.z); h.rotation.z = (s.house.rot * Math.PI) / 180;
     for (const m of h.children) m.userData.id = id;
     g.add(h);
@@ -322,7 +323,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     g.add(c);
   }
   // Fences, gates, lamps and seats are drawn with their bars, boards and shades; the drawings keep the plain solids.
-  const yard = veg?.e && inYard(veg.kind) ? yardMesh(veg.e, s, heightsOf(s), veg.houses ?? 1) : null;
+  const yard = veg?.e && inYard(veg.kind) ? yardMesh(veg.e, s, heightsOf(s), fine) : null;
   if (yard) {
     const y = new THREE.Group();
     y.add(...townMeshes(yard.mesh, 'marseille'));

@@ -33,6 +33,9 @@ import * as sThree from '../site/three';
 import * as sPlan from '../site/render/plan';
 import * as sSecDraw from '../site/render/section';
 import type { BuildingData, VizData } from '../building/types';
+import { outsideOf } from '../building/outside';
+import { OutsideView } from './outside';
+import { siteLamps } from './siteLamps';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
 import { darkLamps, finalObjects, lampDefs, modelsIn, roomsSource, solidObject, windowLights } from './buildingScene';
@@ -150,6 +153,8 @@ function clear(e: VizEngine) { for (const o of e.scene.children.slice()) if (o.u
 const envFor = (v: VizData | undefined, north: number, s: Shot) =>
   envOf({ ...vizFrom({ ...v, ...s.viz, ...(s.land ? { landscape: s.land } : {}), ...(s.hour !== undefined ? { hour: s.hour } : {}), ...(s.day !== undefined ? { day: s.day } : {}), ...(s.exposure !== undefined ? { exposure: s.exposure } : {}) }, 'park') }, north, !!s.night);
 
+/** How long the last neighbourhood took to be made, ms. */
+let outsideMs = 0;
 async function building(d: BuildingData, s: Shot = {}) {
   const W = s.w ?? 960, H = s.h ?? 640;
   const m = bModel.buildModel(d);
@@ -164,6 +169,14 @@ async function building(d: BuildingData, s: Shot = {}) {
   await linenReady();
   if (s.models !== false) await loadModels(modelsIn(d, solids), s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
   e.setCamera(camera(s, b.box, W / H));
+  const out = outsideOf(d, m), lamps = lampDefs(m, null, darkLamps(m, s.viz?.lampsIn !== false, s.viz?.lampsOut !== false));
+  if (out) {
+    const v = new OutsideView(), t0 = performance.now();
+    v.set(out, { mode: s.q ?? 'high', wind: false, key: '' });
+    v.finish(); outsideMs = performance.now() - t0;
+    v.group.userData.lab = true; e.scene.add(v.group);
+    e.setAround(v.now?.area ?? null); e.setGroundCuts(v.now?.cuts ?? []); lamps.push(...(v.now?.lamps ?? []), ...(out.own ? siteLamps(out.own) : []));
+  } else { e.setAround(null); e.setGroundCuts([]); }
   e.setBounds(b.c, b.R, d.groundLevel, b.box);
   e.setEnv(envFor(d.viz, d.north, s));
   e.interior = s.interior ? 1 : 0;
@@ -172,7 +185,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   if (s.final) for (const g of await finalObjects(d, solids, undefined, dark)) { g.userData.lab = true; e.scene.add(g); }
   else for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx), dark }); g.userData.lab = true; e.scene.add(g); }
   e.setWindows(windowLights(m, null));
-  e.setLamps(lampDefs(m, null, dark));
+  e.setLamps(lamps);
   e.setLampsDay(!!s.viz?.lampsDay, s.viz?.lampPower, s.viz?.lampTone);
   e.setRooms(s.rooms === false ? null : roomsSource(d, m, solids, null));
   return finish(e, s, W, H);
@@ -411,7 +424,7 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky, land,
-  THREE, building, site, plants, show, draw, drawSite, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, plants, show, draw, drawSite, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng, outsideMs: () => outsideMs,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },

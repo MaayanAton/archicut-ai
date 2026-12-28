@@ -34,7 +34,8 @@ import type { GroundHole } from '../../render6/groundHoles';
 import { setBuildingLook } from '../../building/three';
 import { onTextureLoaded, setTextureQuality } from '../../materials/three';
 import { setSurfaceDetail } from '../../surface/store';
-import { VizEngine, type LampDef } from '../../render6/engine';
+import { VizEngine } from '../../render6/engine';
+import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
@@ -78,19 +79,6 @@ const PRESETS: { v: ViewPreset; label: string }[] = [
 const SPEEDS = [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }];
 
 type Panel = null | 'env' | 'cams' | 'studio';
-
-/** Light fittings of the site (street lamps): a light at the top of each, for dusk and night. */
-function siteLamps(model: SiteModel): LampDef[] {
-  const out: LampDef[] = [];
-  for (const it of model.items) {
-    if (!/lamp|light/.test(it.e.kind)) continue;
-    const g = it.e.geom;
-    if (g.type !== 'point') continue;
-    const h = it.e.params.h ?? 4000;
-    out.push({ x: g.p.x, y: g.p.y, z: baseLevel(it.e, model.terrain) + h - 150, color: '#ffd9a0', power: h > 2000 ? 1.6 : 0.5, type: 'point' });
-  }
-  return out;
-}
 
 export function Site3D({ project, model, setData, compact = false }: { project: SProject; model: SiteModel; setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void; compact?: boolean }) {
   const d = project.data;

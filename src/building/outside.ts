@@ -29,6 +29,8 @@ export interface Outside {
   own: SiteModel | null;
   /** The plot, and the ground that the house covers there: no lawn or path is drawn in it. */
   lot: Vec2[]; covered: Vec2[][];
+  /** The middle of the house and how far it reaches from there. */
+  house: { c: Vec2; r: number };
 }
 
 /** A site of these elements on level ground. */
@@ -76,7 +78,7 @@ function memo<T>(most: number) {
     return v;
   };
 }
-const arounds = memo<{ made: Around; model: SiteModel }>(3), gardens = memo<SiteElement[]>(6);
+const arounds = memo<Around>(3), towns = memo<{ made: Around; model: SiteModel }>(3), gardens = memo<SiteElement[]>(6);
 /** The last models of own elements: the same elements on the same ground are the same model. */
 const owns: { garden: SiteElement[]; yard: SiteElement[]; ground: number; model: SiteModel }[] = [];
 const NONE: SiteElement[] = [];
@@ -91,12 +93,16 @@ export function outsideOf(d: BuildingData, m: BuildingModel): Outside | null {
   const box = pts.length ? [v2(Math.floor(Math.min(...xs) / M) * M, Math.floor(Math.min(...ys) / M) * M), v2(Math.ceil(Math.max(...xs) / M) * M, Math.floor(Math.min(...ys) / M) * M), v2(Math.ceil(Math.max(...xs) / M) * M, Math.ceil(Math.max(...ys) / M) * M), v2(Math.floor(Math.min(...xs) / M) * M, Math.ceil(Math.max(...ys) / M) * M)] : [];
   const place: AroundPlace = { lot, house: lot.length ? lot : box, open: WATER_VIEWS.includes(view) ? [d.viz?.viewDir ?? -90] : [] };
   const key = JSON.stringify([place, spec.kind, spec.size, Math.round(spec.side), spec.seed, ground]);
-  const around = a?.on ? arounds(key, () => { let n = 0; const made = neighbourhoodAround(place, { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed }, () => `~n${n++}`); return { made, model: site(made.elements, ground) }; }) : null;
-  const plot: OwnPlot = around ? around.made.plot : plotAlone(place, { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed });
-  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([key, !!around, house.walls.map((w) => w.map((p) => round(p, 50))), house.things.map((w) => w.map((p) => round(p, 50))), house.door, house.glass]), () => { let n = 0; return ownGarden(plot, house, spec.kind, spec.seed, () => `~g${n++}`); }) : NONE;
+  const wish = { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed }, made = a?.on ? arounds(key, () => { let n = 0; return neighbourhoodAround(place, wish, () => `~n${n++}`); }) : null, plot: OwnPlot = made ? made.plot : plotAlone(place, wish);
+  const near = (l: Vec2[][]) => l.map((w) => w.map((p) => round(p, 50)));
+  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([key, !!made, near(house.walls), near(house.things), house.door, house.glass]), () => { let n = 0; return ownGarden(plot, house, spec.kind, spec.seed, () => `~g${n++}`); }) : NONE;
+  // The kerb of the street is lowered where a driveway of the plot meets it.
+  const ramps = made ? [...garden, ...yard].filter((e) => e.kind === 'curb-ramp') : NONE;
+  const around = made && towns(`${key}|${JSON.stringify(ramps.map((r) => [r.geom, r.params]))}`, () => ({ made, model: site([...made.elements, ...ramps], ground) }));
   let own = garden.length || yard.length ? owns.find((o) => o.garden === garden && o.yard === yard && o.ground === ground) : undefined;
   if (!own && (garden.length || yard.length)) { own = { garden, yard, ground, model: site(garden.length ? garden : yard, ground) }; owns.unshift(own); owns.length = Math.min(owns.length, 4); }
-  return { around, garden, yard, own: own?.model ?? null, lot: plot.lot, covered: covers(d, m, house) };
+  const [a0, , a1] = box.length ? box : [v2(0, 0), v2(0, 0), v2(0, 0)];
+  return { around, garden, yard, own: own?.model ?? null, lot: plot.lot, covered: covers(d, m, house), house: { c: v2((a0.x + a1.x) / 2, (a0.y + a1.y) / 2), r: Math.hypot(a1.x - a0.x, a1.y - a0.y) / 2 } };
 }
 
 /** Ground that is covered by the house, its terraces and its pools. */
