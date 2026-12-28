@@ -329,7 +329,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    setBuildingLook(q.mode !== 'performance');
+    setBuildingLook(q.mode !== 'performance', true);
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
     setSurfaceDetail(QUALITY[q.mode].surfaces);
     s.batcher.clear();

@@ -193,7 +193,7 @@ export function roomsSource(d: BuildingData, m: BuildingModel, solids: BSolid[],
   for (const l of list) for (const w of l.walls) for (const p of w.poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
   if (!(x1 > x0)) x0 = y0 = x1 = y1 = 0;
   return {
-    solids, levels: list, lamps: new Set(m.lights.map((l) => l.id)), soft: (id) => cloth.has(id),
+    solids, levels: list, lamps: new Set(m.lights.flatMap((l) => (l.shaded ? [] : [l.item ?? l.id]))), soft: (id) => cloth.has(id),
     ground: { z: d.groundLevel, x0, y0, x1, y1, below: list.some((l) => l.z < d.groundLevel - 500), holes: holesOf(d) },
   };
 }
@@ -205,7 +205,7 @@ export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): 
   for (const l of m.lights) {
     if (l.fire) continue;
     const lm = m.levels.find((x) => x.level.id === l.levelId), p = v2(l.x, l.y);
-    if (lm?.rooms.some((r) => r.net && r.net.length >= 3 && pointInPoly(p, r.net)) ? !inside : !outside) off.add(l.id);
+    if (lm?.rooms.some((r) => r.net && r.net.length >= 3 && pointInPoly(p, r.net)) ? !inside : !outside) off.add(l.item ?? l.id);
   }
   return off;
 }
@@ -213,8 +213,8 @@ export function darkLamps(m: BuildingModel, inside: boolean, outside: boolean): 
 /** The light fittings of the shown levels, for the engine. dark: those that are switched off as a group. */
 export function lampDefs(m: BuildingModel, levels: Set<string> | null, dark?: Set<string>): LampDef[] {
   return m.lights
-    .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)) && !dark?.has(l.id))
-    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}), ...(l.fire ? { fire: true } : {}), ...(l.body !== undefined ? { body: l.body } : {}), ...(l.dir ? { dir: l.dir } : {}), ...(l.cone ? { cone: l.cone } : {}) }));
+    .filter((l) => !l.decorative && (!levels || levels.has(l.levelId)) && !dark?.has(l.item ?? l.id))
+    .map((l) => ({ x: l.x, y: l.y, z: l.z, color: l.color, power: l.power, type: l.type, id: l.id, ...(l.range ? { range: l.range } : {}), ...(l.half ? { half: l.half } : {}), ...(l.fire ? { fire: true } : {}), ...(l.body !== undefined ? { body: l.body } : {}), ...(l.dir ? { dir: l.dir } : {}), ...(l.cone ? { cone: l.cone } : {}), ...(l.item ? { item: l.item } : {}), ...(l.shaded ? { shaded: true } : {}), ...(l.within ? { within: l.within } : {}) }));
 }
 
 /**

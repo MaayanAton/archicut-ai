@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { Furniture } from '../../building/types';
 import type { BSolid } from '../../building/model';
-import { furn, itemParts, optOf } from '../../building/furniture';
+import { furn, itemLights, itemParts, optOf } from '../../building/furniture';
 import { Builder } from './kit';
 import { itemMats, matRepeat } from './mats';
 import { clothParts, softParts } from './generic';
@@ -21,8 +21,9 @@ import { designOf } from '../../library/designs';
 import { modelNow, viewLook } from '../../library/store';
 import { designGroup } from './design';
 import { linenNow } from '../../library/cloth';
+import { LIGHTS, strips } from './lights61';
 
-const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61 };
+const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61, ...LIGHTS };
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
@@ -79,7 +80,9 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: Deta
   if (design && have) {
     const key = `D|${JSON.stringify(f)}|${levelZ}|${o.texKey}|${have.look}|${o.simple ? 1 : 0}${linenOf(f.kind)}`, hit = o.fresh ? undefined : cache.get(key);
     if (hit) return hit;
-    const g = place(designGroup(f, design, have.m, { look: have.look, far: !!o.simple, fine: !!o.fresh }, itemMats(f).lampOn), f, levelZ);
+    const m = itemMats(f), shape = designGroup(f, design, have.m, { look: have.look, far: !!o.simple, fine: !!o.fresh }, m.lampOn), seen = item.light?.lights ? itemLights(f).filter((l) => l.bar) : [];
+    if (seen.length) { const b = new Builder(matRepeat); strips(b, m, seen); shape.add(b.build(f.id)); }
+    const g = place(shape, f, levelZ);
     return o.fresh ? g : kept(key, g);
   }
   if (o.simple) return null;
@@ -92,7 +95,7 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: Deta
   const m = itemMats(f);
   const b = new Builder(matRepeat);
   const model = design ? undefined : MODELS[f.kind];
-  if (model) model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh, ...(cuts.length ? { cuts } : {}) });
+  if (model) { model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh, ...(cuts.length ? { cuts } : {}) }); if (item.light?.lights) strips(b, m, itemLights(f)); }
   else if (item.family === 'curtain' || f.kind === 'curtain' || f.kind.startsWith('curtain-')) clothParts(itemParts(f), m, b, o.wind);
   else softParts(itemParts(f), m, b);
   const g = place(b.build(f.id), f, levelZ);

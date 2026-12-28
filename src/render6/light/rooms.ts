@@ -11,7 +11,7 @@ import { coneOf, DOWN, lampI } from '../engine';
 import { bakeShape, type BakeShape, type Ground } from './bakeScene';
 import { Baker, SH, type BakePort, type RoomsLight } from './baker';
 import BakeWorker from './bakeWorker?worker&inline';
-import { EMPTY, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
+import { EMPTY, FAR_IN, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
 import { LampShades, ROW, type ShadeLamp } from './shades';
 import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
 
@@ -30,7 +30,7 @@ type Shining = LitLamp & { k: number };
 
 const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
 /** Most lamps that light one room; width of the picture of the sky, px; pause after an edit and between two moves of the sun, ms. */
-const MOST = 24, SKY = 128, REST = 350, STEP = 150;
+const MOST = 32, SKY = 128, REST = 350, STEP = 150;
 /** A room with less light than this at night is dark. */
 const DARK = 0.03;
 /** Where each of the numbers of a point is in the picture of the light: block × 4 + channel (roomShader.ts, roomGrid). */
@@ -169,8 +169,15 @@ export class Rooms {
     const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
     this.near = id;
     if (this.shades && (id !== this.fromRoom || p.distanceToSquared(this.from) > 4e6)) this.choose(p);
-    const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k];
-    return id ? [c(0), c(1), c(2)] : null;
+    return id ? this.lightIn(id) : null;
+  }
+
+  private lightIn(id: number): [number, number, number] { const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k]; return [c(0), c(1), c(2)]; }
+
+  /** The same for any point, without going there (undefined: the light is not worked out yet). */
+  lightAt(p: THREE.Vector3): [number, number, number] | null | undefined {
+    const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
+    return !l ? undefined : id ? this.lightIn(id) : null;
   }
 
   // ------------------------------------------------------------ pictures for the graphics card
@@ -253,12 +260,13 @@ export class Rooms {
         const strip = q.type === 'strip' && q.half, I = lampI(q), rgb = q.rgb.map((c) => c * I);
         const at = o + (HEAD + i * PER_LAMP) * 4;
         // (Which way: roomShader.ts, roomLamp.)
-        if (strip) d.set([q.x, q.y, q.z, q.dir ? 3 + 0.9 * q.dir[2] : 2, ...rgb, q.dir?.[0] ?? 0, ...q.half!, (q.dir?.[1] ?? 0) / 2], at);
+        const s = q.within ? Math.min(0.98, q.within / FAR_IN) : 1;
+        if (strip) d.set([q.x, q.y, q.z, q.dir ? 3 + 0.9 * q.dir[2] * s : 2, ...rgb, (q.dir?.[0] ?? 0) * s, ...q.half!, ((q.dir?.[1] ?? 0) * s) / 2], at);
         else if (q.type === 'spot') d.set([q.x, q.y, q.z, 1 + 0.8 * coneOf(q.cone)[0], ...rgb, q.range ?? 0, ...(q.dir ?? DOWN), 0], at);
         else d.set([q.x, q.y, q.z, 0, ...rgb, q.range ?? 0, 0, 0, 0, 0], at);
-        // (Fires shine to the front, lamps in a tub through the water, and strips are too long for clear shadows.)
-        if (id && !strip && !q.fire && !q.range) this.stands.push({ lamp: { key: q.id ?? `${q.x}|${q.y}|${q.z}`, x: q.x, y: q.y, z: q.z, near: Math.max(40, q.body ?? 200) }, room: id, at: at + 11 });
-        if (g) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
+        // (Fires shine to the front, lamps in a tub through the water, strips are too long for clear shadows, and the pictures of the shadows look straight down.)
+        if (id && !strip && !q.fire && !q.range && !(q.dir && q.dir[2] > -0.98)) this.stands.push({ lamp: { key: q.id ?? `${q.x}|${q.y}|${q.z}`, x: q.x, y: q.y, z: q.z, near: Math.max(40, q.body ?? 200) }, room: id, at: at + 11 });
+        if (g && !q.within) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
       });
     }
     t.needsUpdate = true;

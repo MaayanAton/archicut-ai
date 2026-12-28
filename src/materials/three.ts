@@ -110,7 +110,7 @@ function studioEnv(): THREE.CubeTexture | null {
 
 export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide): THREE.Material {
   const r = resolveFinish(f);
-  const key = v6.on ? `6|${r.def.id}|${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${side}|${v6.sceneEnv}|${r.img ? `${v6.normalMaps}${v6.texPx}` : ''}` : `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}|`;
+  const key = v6.on ? `6|${r.def.id}|${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${side}|${v6.sceneEnv}|${r.img ? `${v6.normalMaps}${v6.texPx}` : ''}` : `${texKey(r.spec)}|${r.rough}|${r.metal}|${r.opacity}|${r.img ?? ''}|${quality}|${side}|${r.textured}|${v6.sceneEnv}`;
   const hit = matCache.get(key);
   if (hit) return hit;
   if (v6.on) { const m = finishMaterial6(r, side); matCache.set(key, m); return m; }
@@ -126,9 +126,9 @@ export function finishMaterial(f: FinishLike, side: THREE.Side = THREE.FrontSide
     depthWrite: !clear,
     side: clear ? THREE.DoubleSide : side,
   });
-  if (r.metal >= 0.5) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 1; } }
   // 5.0: polished worktop slabs (marble, quartz, granite) show a soft reflection; matte ones stay matte.
-  else if (r.def.cat === 'slab' && r.rough <= 0.3) { const env = studioEnv(); if (env) { m.envMap = env; m.envMapIntensity = 0.35; } }
+  const shine = v6.sceneEnv ? 0 : r.metal >= 0.5 ? 1 : r.def.cat === 'slab' && r.rough <= 0.3 ? 0.35 : 0, env = shine ? studioEnv() : null;
+  if (env) { m.envMap = env; m.envMapIntensity = shine; }
   matCache.set(key, m);
   return m;
 }

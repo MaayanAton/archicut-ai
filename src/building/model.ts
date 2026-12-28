@@ -19,8 +19,7 @@ import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, ty
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
 import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
-import { furn, itemParts, optOf, partColor, type Part } from './furniture';
-import { designLight, designOf } from '../library/designs';
+import { furn, itemLights, itemParts, partColor, type LightDef, type Part } from './furniture';
 import { boxesMeet, difference, intersection } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
 import { ceilingBase, coveShape } from './cove61';
@@ -36,7 +35,7 @@ export type BPrim =
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
-export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number }
+export interface SceneLight { id: string; levelId: string; x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; decorative: boolean; /** 6.1: the light does not go further than this, mm. */ range?: number; /** 6.1: a light strip: half of its length, as a vector (mm). */ half?: [number, number, number]; /** 6.1: a fire, not a lamp. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number; /** 6.1: the element that holds the light, when it has several. */ item?: string; /** 6.1: that element shades the light, like everything else (a strip under a cupboard). */ shaded?: true; /** 6.1: a strip in a case: how far its light gets, mm. */ within?: number }
 
 export type SolidType = 'wall' | 'opening' | 'room' | 'slab' | 'ceiling' | 'stair' | 'roof' | 'furniture' | 'column' | 'beam';
 
@@ -360,6 +359,18 @@ const sameParts = (a: ReturnType<typeof partsOf>, b: ReturnType<typeof partsOf>)
 
 /** 6.1: how far a lamp reaches below its light: all of it when it hangs or sits on a wall; a standing lamp has only its shade there, and its foot far below. */
 const lampBody = (f: Furniture, lz: number) => Math.round((f.elev > 600 || lz < 700 ? lz : Math.min(lz, 170)) + 8);
+/** 6.1: the lights of an item where they are in the building. */
+function lampsOfItem(f: Furniture, def: LightDef, levelZ: number): SceneLight[] {
+  const a = (f.rot * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a), turn = ([x, y, z]: [number, number, number]): [number, number, number] => [x * ca - y * sa, x * sa + y * ca, z];
+  return itemLights(f).map((l, i, all) => {
+    const [x, y, z] = turn(l.at);
+    return {
+      id: all.length > 1 ? `${f.id}#${i}` : f.id, levelId: f.levelId, x: f.p.x + x, y: f.p.y + y, z: levelZ + f.elev + z, color: itemLightColor(f), power: l.power * (f.light?.dim ?? 1), type: l.type, decorative: !!def.decorative,
+      ...(all.length > 1 ? { item: f.id } : {}), ...(l.inside ? {} : { shaded: true as const }), ...(def.fire ? { fire: true } : {}), body: l.inside ? lampBody(f, l.at[2]) : 0,
+      ...(def.reach ? { range: def.reach * Math.max(f.w, f.d) } : {}), ...(l.half ? { half: turn(l.half) } : {}), ...(l.dir ? { dir: turn(l.dir) } : {}), ...(l.cone ? { cone: l.cone } : {}), ...(l.within ? { within: l.within } : {}),
+    };
+  });
+}
 
 export function buildModel(d: BuildingData, state: ViewState = 'proposed'): BuildingModel {
   const parts = partsOf(d);
@@ -532,14 +543,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     for (const f of furnShown) {
       solids.push({ id: f.id, type: 'furniture', levelId: L, phase: f.phase, prims: furnitureSolids(f, z) });
       const it = furn(f.kind);
-      if (it.light && (f.light?.on ?? true)) {
-        // 6.1: a lamp with a design lights from the middle of its own shade.
-        const x = designOf(f), own = x && designLight(x, f.w, f.d, f.h, f.flip);
-        const lz = own ? own[2] : it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
-        const c = rotatePt(v2(f.p.x + (own ? own[0] : 0), f.p.y + (own ? own[1] : 0)), f.rot, f.p);
-        const ra = (f.rot * Math.PI) / 180;
-        lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: x?.down ? 'spot' : it.light.type, decorative: !!it.light.decorative, ...(it.light.fire ? { fire: true } : {}), body: lampBody(f, lz), ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
-      }
+      if (it.light && (f.light?.on ?? true)) lights.push(...lampsOfItem(f, it.light, z));
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);
     openFloors(solids.slice(levelFirst, furnFirst), (d.floorZones ?? []).filter((x) => x.levelId === L).map((x) => x.id), furnShown.flatMap((f) => (f.elev < 100 ? [sunkOutline(f)] : [])).filter((x) => x !== null), z);

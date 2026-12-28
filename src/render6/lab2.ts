@@ -153,7 +153,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   const o = { levels: s.levels ? new Set(s.levels) : null, roofs: s.roofs ?? true, ceilings: s.ceilings ?? true, furniture: true } as Parameters<typeof bThree.visibleSolids>[1];
   const solids = bThree.visibleSolids(m, o);
   const b = bThree.solidsBounds(solids);
-  bThree.setBuildingLook(s.look !== 'v5');
+  bThree.setBuildingLook(s.look !== 'v5', true);
   setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
@@ -178,7 +178,7 @@ async function building(d: BuildingData, s: Shot = {}) {
 async function site(d: SiteData, s: Shot = {}) {
   const W = s.w ?? 960, H = s.h ?? 640;
   const m = sSection.buildSiteModel(d);
-  bThree.setBuildingLook(s.look !== 'v5');
+  bThree.setBuildingLook(s.look !== 'v5', true);
   setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
@@ -203,7 +203,7 @@ async function site(d: SiteData, s: Shot = {}) {
 /** Plants of the site library side by side on plain ground; k: a kind, or a hedge (then dia is its length and trunkD its width). */
 async function plants(list: { k: string; x: number; y: number; dia?: number; h?: number; trunkH?: number; trunkD?: number; color?: string; seed?: number; d?: PlantDetail }[], s: Shot & { ground?: string; bare?: boolean } = {}) {
   const W = s.w ?? 960, H = s.h ?? 640, e = engine(W, H, s.q ?? 'balanced'), root = new THREE.Group(), box = new THREE.Box3(), info: string[] = [];
-  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true);
+  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true, true);
   root.userData.lab = true;
   for (const [i, o] of list.entries()) {
     const L = sLibrary.lib(o.k as never), q = { ...L.params, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => typeof v === 'number' && k !== 'x' && k !== 'y' && k !== 'seed' && k !== 'd')) } as Record<string, number>, t0 = performance.now();
@@ -292,7 +292,7 @@ async function trace(o: { w?: number; h?: number; spp?: number; settle?: number;
 async function thumb(id: string, o: { w?: number; h?: number; spp?: number; turn?: number; up?: number } = {}) {
   const W = o.w ?? 400, H = o.h ?? 340, x = designs.designById(id)!, kind = x.kinds[0], m = await loadModel(id, 'full');
   const f = bFactories.newFurniture('t', 'l', kind, { x: 0, y: 0 }, 0, 'new', { ...designs.designPatch(x), light: { on: true, dim: 1, temp: 'warm' } });
-  setTextureQuality('high'); bThree.setBuildingLook(true);
+  setTextureQuality('high'); bThree.setBuildingLook(true, true);
   const g = designGroup(f, x, m, { look: 'full', far: false }, !!x.light), root = new THREE.Group();
   g.userData.id = 'item';
   root.add(g);

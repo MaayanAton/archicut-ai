@@ -33,13 +33,16 @@ export function panoCamera(cam: THREE.Camera, w: number): TraceCamera {
   return { type: 2, pos: v3(cam.getWorldPosition(new THREE.Vector3())), right: v3(r), up: [0, 0, 1], fwd: v3(f), ax: 1, bx: 0, ay: 1, by: 0, lens: 0, focus: 1000, w, h: w >> 1 };
 }
 
-/** The sky and landscape as light (see VizEngine.skyMap), brightness limited so that no single point outshines a lamp. */
+/**
+ * The sky and landscape as light (see VizEngine.skyMap), brightness limited so that no single point outshines a lamp. At
+ * night the upper half also gives the faint light by which the view shows what no lamp reaches.
+ */
 export function envPicture(eng: VizEngine, width: number): TraceScene['env'] {
-  const { w, h, data } = eng.skyMap(width), H = halfTable(), px = new Uint32Array(w * h);
+  const { w, h, data } = eng.skyMap(width), H = halfTable(), px = new Uint32Array(w * h), { fill } = eng.lightState;
+  const k = (0.35 + 0.65 * (1 - eng.night)) * eng.env.skyPower, faint = fill.color.toArray().map((c) => (c * fill.intensity) / Math.PI / Math.max(1e-3, k));
   // The first row of the read-back picture is v = 0, which skyMap() draws as straight up.
-  for (let i = 0; i < w * h; i++) px[i] = rgb9e5(Math.min(60, H[data[i * 4]]), Math.min(60, H[data[i * 4 + 1]]), Math.min(60, H[data[i * 4 + 2]]));
-  const night = eng.night;
-  return { w, h, px, k: (0.35 + 0.65 * (1 - night)) * eng.env.skyPower };
+  for (let i = 0; i < w * h; i++) { const up = i < (w * h) / 2 ? 1 : 0, c = (n: number) => Math.min(60, H[data[i * 4 + n]]) + faint[n] * up; px[i] = rgb9e5(c(0), c(1), c(2)); }
+  return { w, h, px, k };
 }
 
 export function portalsOf(eng: VizEngine): TracePortal[] {
@@ -49,12 +52,12 @@ export function portalsOf(eng: VizEngine): TracePortal[] {
   });
 }
 
-/** The lamps that shine now, as the simulation takes them. id: the item that holds the lamp. */
+/** The lamps that shine now, as the simulation takes them. id: the item that the light passes through; of: the item whose glowing parts show it. */
 export function lampsOf(eng: VizEngine): TraceInput['lamps'] {
   return eng.shining.map((l) => {
     const I = lampI(l), [c0, c1] = coneOf(l.cone);
     return {
-      id: l.id, p: [l.x, l.y, l.z], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
+      id: l.shaded ? undefined : l.item ?? l.id, of: l.item ?? l.id, p: [l.x, l.y, l.z], i: l.rgb.map((c) => c * I) as [number, number, number], range: l.range,
       ...(l.type === 'spot' ? { type: 'spot' as const, r: 35, ax: l.dir ?? DOWN, c0, c1 }
         : l.type === 'strip' && l.half ? { type: 'strip' as const, r: 8, ax: l.half, dir: l.dir } : { type: 'point' as const, r: 55 }),
     };
@@ -84,12 +87,16 @@ export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
 
 export interface ShotOpts { w: number; h: number; /** Radius of the lens opening and distance of the sharp plane, mm. */ lens: number; focus: number; /** A 360° picture. */ pano?: boolean }
 
-/** What a render job needs to know about the view: the camera at any size, and the background behind the scene. */
-export function renderSource(eng: VizEngine, view: THREE.PerspectiveCamera | THREE.OrthographicCamera, scene: TraceScene, o: ShotOpts): Pick<JobSpec, 'w' | 'h' | 'scene' | 'camera' | 'plate'> {
-  const cam = view.clone() as THREE.PerspectiveCamera;
+/** The most light a photo lets in, as a multiple of what the view does: by day (a shady yard, a dark corner), and at night (which has to stay night) in a room and outside. */
+const MOST = { day: 4, room: 2, night: 1.4 };
+
+/** What a render job needs to know about the view: the camera at any size, the background behind the scene, and how bright the picture may become. */
+export function renderSource(eng: VizEngine, view: THREE.PerspectiveCamera | THREE.OrthographicCamera, scene: TraceScene, o: ShotOpts): Pick<JobSpec, 'w' | 'h' | 'scene' | 'camera' | 'plate' | 'dim' | 'most'> {
+  const cam = view.clone() as THREE.PerspectiveCamera, seen = eng.seenFrom(cam.getWorldPosition(new THREE.Vector3()));
   let around: { w: number; px: Uint16Array } | null = null;
   return {
     w: o.w, h: o.pano ? o.w >> 1 : o.h, scene,
+    dim: seen?.dim, most: seen && seen.exposure * MOST.day * ((seen.inside ? MOST.room : MOST.night) / MOST.day) ** eng.night,
     camera: (w, h) => (o.pano ? panoCamera(cam, w) : traceCamera(cam, w, h, o.lens, o.focus)),
     plate: (W, H, x, y, w, h) => {
       if (!o.pano) {

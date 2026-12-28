@@ -46,7 +46,7 @@ export function newFurniture(id: string, levelId: string, kind: string, p: Vec2,
     ...(f.color3 ? { color3: f.color3 } : {}),
     ...(f.mats ? { mats: defaultMats(f) } : {}),
     ...(f.start ? { opt: { ...f.start } } : {}),
-    ...(f.light ? { light: { on: true, dim: 1, temp: f.light.temp ?? 'warm' } } : {}),
+    ...(f.light && !f.light.hidden ? { light: { on: true, dim: 1, temp: f.light.temp ?? 'warm' } } : {}),
   };
   return { id, levelId, kind, name: '', p, rot, w: f.w, d: f.d, h: f.h, elev: f.elev, color: f.color, color2: f.color2, material: f.material, phase, ...extra, ...o };
 }

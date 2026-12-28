@@ -274,6 +274,6 @@ export class Live {
       if (kind === 'quick' && !this.clock.known) this.pace.add({ gpu: null, cpu, gap, scale });
     }
     // For tests and for a look at how a machine copes.
-    Object.assign(e.canvas.dataset, { state: kind === 'quick' ? 'moving' : kind === 'full' ? 'rest' : `fine ${this.fine}/${e.q.rest}`, scale: String(scale), full: this.full.toFixed(0), calls: String(e.stats.calls), triangles: String(e.stats.triangles) });
+    Object.assign(e.canvas.dataset, { state: kind === 'quick' ? 'moving' : kind === 'full' ? 'rest' : `fine ${this.fine}/${e.q.rest}`, scale: String(scale), full: this.full.toFixed(0), light: e.lighting ? 'coming' : 'here', calls: String(e.stats.calls), triangles: String(e.stats.triangles) });
   }
 }

@@ -450,7 +450,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    setBuildingLook(q.mode !== 'performance');
+    setBuildingLook(q.mode !== 'performance', true);
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
     setSurfaceDetail(QUALITY[q.mode].surfaces);
     setViewLook(q.mode === 'performance' ? 'low' : q.mode === 'pro' ? 'full' : 'view');

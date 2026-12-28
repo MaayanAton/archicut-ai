@@ -5,10 +5,11 @@
 // offered as editable defaults.
 
 import { matchesQuery, rankByLabel } from '../materials/catalog';
-import { designOf, designParts } from '../library/designs';
+import { designLight, designOf, designParts } from '../library/designs';
 import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
 import { FURNITURE61 } from './furniture61';
+import { barParts, LIGHTS61, probeOf, withLights } from './lights61';
 import { BASE_OPTS, FRONT_OPT, HANDLE_OPT, HOB_OPT, ISLAND_OPTS, kitchenLook, kitchenParts, UPPER_UNIT_OPT, upperParts } from './kitchen61';
 import { BED_OPTS, BED_START } from './beds61';
 import { IN_A_POT, PLANT_ITEMS, potOption } from './plants61';
@@ -57,7 +58,26 @@ export const ROOM_TAGS: { id: RoomTag; label: string }[] = [
 export type Mount = 'floor' | 'wall' | 'surface' | 'ceiling';
 
 /** A light fitting (4.0). decorative = drawn only, does not light the 3D scene. z = height of the light point in the item, mm. */
-export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean; /** 6.1: colour of a new item's light (default: warm). */ temp?: string; /** 6.1: height of the light from the item's size and options, instead of z. */ at?: (w: number, d: number, h: number, opt: FurnOptValues) => number; /** 6.1: the light stays near (inside a tub): its reach as a share of the item's larger side. */ reach?: number; /** 6.1: a fire, not a lamp: it is lit by day too, and the switches for all lamps leave it alone. */ fire?: boolean }
+export interface LightDef { type: 'point' | 'spot' | 'strip'; z: number; power: number; decorative?: boolean; /** 6.1: colour of a new item's light (default: warm). */ temp?: string; /** 6.1: height of the light from the item's size and options, instead of z. */ at?: (w: number, d: number, h: number, opt: FurnOptValues) => number; /** 6.1: the light stays near (inside a tub): its reach as a share of the item's larger side. */ reach?: number; /** 6.1: a fire, not a lamp: it is lit by day too, and the switches for all lamps leave it alone. */ fire?: boolean; /** 6.1: the lights of an item that has several, or whose light depends on its options (instead of type, z and power). */ lights?: (w: number, d: number, h: number, opt: FurnOptValues, probe: () => Probe) => ItemLight[]; /** 6.1: no lamp, but furniture that can hold hidden strips. */ hidden?: true }
+
+/** 6.1: one light of an item, in the item's own frame (x across, front at −y, z from its bottom), mm. */
+export interface ItemLight {
+  type: 'point' | 'spot' | 'strip'; at: [number, number, number]; power: number;
+  /** A strip: half of its length, as a vector. */
+  half?: [number, number, number];
+  /** Where a spot shines, or a strip (square to it; none: all round). Length 1. */
+  dir?: [number, number, number];
+  /** Half the angle of a spot's light, degrees (default 60). */
+  cone?: number;
+  /** The light leaves through the item (a bulb in its glass). Without it the item shades the light, like everything else. */
+  inside?: true;
+  /** The strip itself is seen: a thin bar of light. */
+  bar?: true;
+  /** A strip in a case or between shelves: how far its light gets, mm. (The view does not work out what is in the way of a strip; the professional render does.) */
+  within?: number;
+}
+/** 6.1: what an item is like where a strip is put: its highest and lowest point at a spot (0 and ∞: nothing is there), whether it is a disc on a wall, and whether it shows a detailed design. */
+export interface Probe { top(x: number, y: number): number; low(x: number, y: number): number; round(w: number, h: number): boolean; design?: boolean }
 
 export interface FurnItem {
   kind: string;
@@ -245,7 +265,7 @@ const BASE_FURNITURE: FurnItem[] = [
 ];
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
-export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6, ...SPA_ITEMS, ...FURNITURE61, ...PLANT_ITEMS];
+export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6, ...SPA_ITEMS, ...FURNITURE61, ...LIGHTS61, ...PLANT_ITEMS].map(withLights);
 /** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
 export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
 
@@ -305,8 +325,24 @@ export function optOf(f: { kind: string; opt?: FurnOptValues }): FurnOptValues {
   return out;
 }
 
-/** 5.0: the parts of a placed item (with its options). 6.1: an item with a design has the design's own shape. */
-export function itemParts(f: { kind: string; w: number; d: number; h: number; opt?: FurnOptValues; model?: string; flip?: boolean }): Part[] {
+/** 5.0: the parts of a placed item (with its options). 6.1: an item with a design has the design's own shape; strips of light that are seen come on top. */
+export function itemParts(f: Shaped): Part[] {
+  const own = shapeOf(f);
+  return furn(f.kind).light?.lights ? [...own, ...barParts(itemLights(f))] : own;
+}
+type Shaped = { kind: string; w: number; d: number; h: number; opt?: FurnOptValues; model?: string; flip?: boolean };
+function shapeOf(f: Shaped): Part[] {
   const x = designOf(f);
   return x?.blocks ? designParts(x, f.w, f.d, f.h, f.flip) : furn(f.kind).parts(f.w, f.d, f.h, optOf(f));
+}
+
+/** 6.1: the lights of an item in its own frame: one of a lamp, several of a track of spots, none of a kitchen without strips. */
+export function itemLights(f: Shaped): ItemLight[] {
+  const it = furn(f.kind), l = it.light;
+  if (!l) return [];
+  // A lamp with a design lights from the middle of its own shade.
+  const x = designOf(f), own = x && designLight(x, f.w, f.d, f.h, f.flip);
+  if (l.lights && !own) return x && l.hidden && !it.opts?.some((o) => o.key === 'led' && o.design) ? [] : l.lights(f.w, f.d, f.h, optOf(f), () => ({ ...probeOf(shapeOf(f)), design: !!x }));
+  const z = l.at ? l.at(f.w, f.d, f.h, optOf(f)) : l.z * (it.h > 0 ? f.h / it.h : 1);
+  return [{ type: x?.down ? 'spot' : l.type, at: own ?? [0, 0, z], power: l.power, inside: true, ...(l.type === 'strip' ? { half: [f.w * 0.47, 0, 0] as [number, number, number] } : {}) }];
 }

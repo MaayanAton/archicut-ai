@@ -11,10 +11,12 @@ import { APPLIANCES61 } from './appliances61';
 import { BATH61 } from './bath61';
 import { HOME61 } from './home61';
 import { KITCHEN61 } from './kitchen61';
+import { LIGHTS } from './lights61';
 
 /** How far a model may stand out of its box, mm: x, y, below, above (handles, a mantel, a flush plate in the wall…). */
 const OUT: Record<string, [number, number, number, number]> = {
   fireplace: [62, 1, 1, 1], headboard: [21, 1, 4, 31], 'toilet-wall': [101, 1, 1, 301], throw: [45, 22, 415, 22], toilet: [1, 1, 1, 6], cooktop: [1, 1, 1, 60], 'sofa-u': [6, 6, 1, 12], whiteboard: [1, 62, 1, 1], island: [40, 40, 1, 320], peninsula: [40, 40, 1, 320],
+  'out-ground': [1, 1, 7, 3], 'out-line': [1, 1, 5, 1], 'out-spike': [3, 62, 3, 8], 'out-string': [8, 62, 3, 4],
   basin: [1, 1, 1, 260], 'basin-double': [1, 1, 1, 260], 'basin-inset': [1, 1, 175, 260], 'kitchen-sink': [5, 40, 260, 420], 'sink-double': [5, 40, 260, 420], 'desk-computer': [1, 1, 1, 420], 'towel-rail': [2, 30, 8, 8], 'bath-free': [1, 1, 1, 1],
 };
 const LOOSE: [number, number, number, number] = [3, 62, 3, 4], TAP: [number, number, number, number] = [40, 75, 25, 45];
@@ -23,7 +25,7 @@ const canvas = () => ({ width: 0, height: 0, getContext: () => new Proxy({}, { g
 if (typeof document === 'undefined') (globalThis as Record<string, unknown>).document = { createElement: canvas, getElementById: () => null };
 
 function build(kind: string, opt: FurnOptValues, size?: [number, number, number]) {
-  const all = { ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61 }, f = { ...newFurniture('a', 'L', kind, { x: 0, y: 0 }, 0, 'new'), opt };
+  const all = { ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...LIGHTS }, f = { ...newFurniture('a', 'L', kind, { x: 0, y: 0 }, 0, 'new'), opt };
   if (size) [f.w, f.d, f.h] = size;
   const b = new Builder(matRepeat);
   all[kind]({ w: f.w, d: f.d, h: f.h, m: itemMats(f), b, seed: 7, opt: optOf(f), wind: false, fine: false });
@@ -33,7 +35,7 @@ function build(kind: string, opt: FurnOptValues, size?: [number, number, number]
 }
 
 describe('6.1 detailed models', () => {
-  const kinds = [...new Set([...Object.keys(KITCHEN61), ...Object.keys(APPLIANCES61), ...Object.keys(BATH61), ...Object.keys(HOME61)])].filter((k) => furn(k).kind === k);
+  const kinds = [...new Set([...Object.keys(KITCHEN61), ...Object.keys(APPLIANCES61), ...Object.keys(BATH61), ...Object.keys(HOME61), ...Object.keys(LIGHTS)])].filter((k) => furn(k).kind === k);
   it('there is one for each of these items', () => { expect(kinds.length).toBeGreaterThan(55); });
   it.each(kinds)('%s keeps to its box in every option and size', (kind) => {
     const it0 = furn(kind), opts: FurnOptValues[] = [{}]; for (const o of it0.opts ?? []) for (const c of o.choices ?? []) opts.push({ [o.key]: c.v });

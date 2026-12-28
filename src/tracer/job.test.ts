@@ -68,6 +68,13 @@ describe('professional render', () => {
     expect(Math.max(...[0, 1, 2, 3, 4, 5].map((k) => part(a.pic, k))) - Math.min(...[0, 1, 2, 3, 4, 5].map((k) => part(a.pic, k)))).toBeGreaterThan(0.1);
   }, 30000);
 
+  it('shows a place no brighter than it is seen: dark rooms stay dark, and so does the night', async () => {
+    const run = async (o: Partial<JobSpec>) => { const j = new RenderJob(spec({ samples: 4, ...o })); await j.run(); expect(j.phase).toBe('done'); return j; };
+    const [free, dim, most, far] = await Promise.all([run({}), run({ dim: 0.5 }), run({ dim: 0.5, most: 0.05 }), run({ most: 1000 })]);
+    expect(free.exposure).toBeGreaterThan(0.1);
+    expect(dim.exposure / free.exposure).toBeCloseTo(0.5, 5); expect(most.exposure).toBe(0.05); expect(far.exposure).toBeCloseTo(free.exposure, 5);
+  }, 30000);
+
   it('cleans the grain and keeps the brightness', async () => {
     const weights = loadWeights();
     const rough = new RenderJob(spec({ samples: 2 })), clean = new RenderJob(spec({ samples: 2, weights })), good = new RenderJob(spec({ samples: 256 }));

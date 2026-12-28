@@ -18,7 +18,7 @@ import type { BuildingData, CeilingCove, CeilingDesign, Finish, FloorFinish, Fur
 import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { wallLength } from '../../building/openings';
-import { furn } from '../../building/furniture';
+import { furn, itemLights } from '../../building/furniture';
 import { ZONE_PRESETS, applyHouseFinish, applyRoomFinish, faceRoomName, faceRooms, houseFaces, pasteWallStyle, roomZones, wallStyle, type HouseScope, type WallStyle } from '../../building/design';
 import { FacePreview } from './FacePreview';
 import { faceArea, faceGeom, zoneArea } from './faceGeom';
@@ -416,6 +416,8 @@ function CoveProps({ r, net, onChange }: { r: Room; net: Vec2[] | null; onChange
 function LightProps({ f, setData }: { f: Furniture; setData: SetB }) {
   const it = furn(f.kind);
   const l = f.light ?? { on: true, dim: 1, temp: it.light?.temp ?? 'warm' };
+  // (Furniture that could hold light strips, but has none now.)
+  if (it.light?.hidden && !itemLights(f).length) return null;
   return (
     <>
       <h3 style={{ marginTop: 6 }}>תאורה</h3>

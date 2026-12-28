@@ -109,7 +109,7 @@ describe('6.1 made beds', () => {
     }
   });
   it('the linen can be chosen for beds with a design too; old beds are made without a blanket', () => {
-    for (const k of ['bed-single', 'bed-double', 'bed-queen', 'bed-king', 'bed-kids', 'bed-bunk']) { expect(furn(k).opts, k).toBe(BED_OPTS); expect(optOf({ kind: k })).toEqual({ linen: 'made', accent: 'auto' }); }
+    for (const k of ['bed-single', 'bed-double', 'bed-queen', 'bed-king', 'bed-kids', 'bed-bunk']) { expect(furn(k).opts!.slice(0, BED_OPTS.length), k).toEqual(BED_OPTS); expect(optOf({ kind: k })).toMatchObject({ linen: 'made', accent: 'auto' }); }
     expect(BED_OPTS.every((o) => o.design)).toBe(true);
     expect(newFurniture('b', 'L1', 'bed-double', { x: 0, y: 0 }, 0, 'new').opt).toMatchObject({ linen: 'throw' });
     expect(BED_OPTS[1].choices!.filter((c) => c.v !== 'auto').map((c) => c.v).sort()).toEqual(Object.keys(ACCENTS).sort());

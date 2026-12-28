@@ -23,6 +23,7 @@ import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './
 import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
 import { setGlow, toneTint } from './light/glow';
+import { eyeIn, lightOf } from './light/eye';
 import './light/attach';
 import { rooms as roomSwitch } from './light/roomShader';
 import { Rooms, type RoomsSource } from './light/rooms';
@@ -106,10 +107,6 @@ export const lampI = (l: { type: LampDef['type']; k: number; cone?: number }) =>
 // The air over the land, as in land/view.ts: blue light is scattered most.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('#ifdef FOG_EXP2', '#ifdef FOG_EXP2\n\t\tvec3 fogLeft = exp( - fogDensity * vFogDepth * vec3( 0.74, 1.0, 1.42 ) );\n\t\tgl_FragColor.rgb = gl_FragColor.rgb * fogLeft + fogColor * ( 1.0 - fogLeft );\n\t\tfloat fogFactor = 0.0;\n\t#elif 0');
 
-/** 6.1: how bright a room is shown: the average light in it, times the exposure. */
-const IN_ROOM = 0.2 / 0.55;
-/** The eye gets used to a room this many times dimmer than outside, and to one so much brighter (a kitchen at night). */
-const MOST_SEEN = 32, LEAST_SEEN = 0.25;
 /** How much of that is taken back from what is seen outside (0: nothing, windows burn out; 1: all of it, as if there were no difference). */
 const OUTSIDE = 0.3;
 /** As in the professional render: how much bright and dark places of a room are evened out, and how much of the light's tint is taken out. */
@@ -120,15 +117,15 @@ const WHOLE = new THREE.Vector4(0, 0, 1, 1);
 /** For a picture all around: every point is balanced by its own brightness, so that no seams appear between its parts. */
 const ITSELF = new THREE.DataTexture(new Float32Array([1, 0]), 1, 1, THREE.RGFormat, THREE.FloatType);
 ITSELF.needsUpdate = true;
-/** What is left in rooms of the faint light from everywhere at night. */
-const FILL_IN = 0.35;
+/** What is left in dark rooms of the faint light at night, besides what comes in through the windows. */
+const FILL_IN = 0.05;
 
 /** Strength of the light from everywhere at night. */
 const NIGHT_FILL = 0.25;
 /** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
-export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number }
+export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number; /** 6.1: the element that holds the light, when it has several lights. */ item?: string; /** 6.1: that element shades the light (a strip under a cupboard); otherwise the light leaves through it (a bulb in its shade). */ shaded?: boolean; /** 6.1: a strip in a case: how far its light gets, mm. */ within?: number }
 
 /** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
 export type LitLamp = LampDef & { rgb: [number, number, number] };
@@ -397,6 +394,7 @@ export class VizEngine {
     this.air.set({ dir: this.sunDir, alt, amount: e.clouds, kind: e.cloudKind ?? 'cumulus', power: e.skyPower, ground: this.landscape?.groundColor ?? GROUND, fine: !this.quickSky });
     const L = this.air.light;
     this.night = L.night;
+    this.fill.intensity = L.night * NIGHT_FILL;
     const { c, R } = this.bounds;
     // The sun: a directional light whose shadow covers the project.
     const dir = this.sunDir.clone();
@@ -481,6 +479,8 @@ export class VizEngine {
   /** The land around, as light that comes back from it. */
   get groundColor(): THREE.Color { return this.landscape?.nearColor ?? GROUND; }
 
+  /** The light in the rooms is still being worked out. */
+  get lighting(): boolean { return !!this.inRooms?.busy; }
   /** Resolves when the clouds are here and the light of the rooms is worked out as well as it gets (for pictures that are made once), or after ms. */
   async lightReady(ms = 20000) { await this.skyReady(); await this.inRooms?.settled(ms); }
 
@@ -490,8 +490,8 @@ export class VizEngine {
    */
   private look(smooth: boolean): number {
     const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
-    const l = c ? Math.max(1e-6, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) : 0;
-    const to = c ? { gain: Math.log(Math.max(LEAST_SEEN, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
+    const l = c ? lightOf(c) : 0;
+    const to = c ? { gain: Math.log(eyeIn(c, this.air.light).gain), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
     const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
     this.seenAt = now;
     const slow = smooth && dt < 0.6 && way > 0.03;
@@ -503,6 +503,12 @@ export class VizEngine {
     if (S.even < 0.01) this.finish.room = null;
     else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, g / n, b / n] };
     return Math.min(1, Math.exp(-S.gain * OUTSIDE));
+  }
+
+  /** How a place is seen here: the exposure, apart from the project's own setting; whether it is in a room; how dark it looks (1: not at all). Undefined: the light of the rooms is not known yet. */
+  seenFrom(at: THREE.Vector3): { exposure: number; inside: boolean; dim: number } | undefined {
+    const c = this.inRooms ? this.inRooms.lightAt(at) : null, L = this.air.light, eye = c ? eyeIn(c, L) : { gain: 1, dim: 1 };
+    return c === undefined ? undefined : { exposure: L.exposure * eye.gain, inside: !!c, dim: eye.dim };
   }
   private balance: Balance | null = null;
   /** The balance of a picture that is drawn in parts was measured before, on the whole of it: where this part is. */
@@ -576,7 +582,7 @@ export class VizEngine {
   // ------------------------------------------------------------ 6.1: what the professional render needs from the view
 
   /** The lights of the scene as the live view uses them. */
-  get lightState() { return { lamps: this.lit, lampK: this.lampK, windows: this.windows, sun: this.sun, sunDir: this.sunDir.clone(), box: this.box }; }
+  get lightState() { return { lamps: this.lit, lampK: this.lampK, windows: this.windows, sun: this.sun, fill: this.fill, sunDir: this.sunDir.clone(), box: this.box }; }
 
   /**
    * The grass around the camera of a final picture (w × h px, pano: all around), as shapes; roots: everything that is in
@@ -731,7 +737,7 @@ export class VizEngine {
     this.inRooms?.relight();
     const list = this.shining, n = this.inRooms ? 0 : this.q.maxLamps;
     const cam = this.camera.position;
-    this.inRooms?.setLamps(list, cam, this.q.maxLamps);
+    this.inRooms?.setLamps(list, cam, this.q.maxLamps * 2 + 4);
     const near = list.sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
     // 6.1: always the same number of each kind, wherever the camera is: another number means new programs for everything.
     const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
@@ -787,7 +793,6 @@ export class VizEngine {
     }
     this.scene.background = this.farOn ? null : (this.plainBackground ?? this.hazeColor());
     this.scene.environmentIntensity = (1 - (this.inRooms ? 0 : this.interior) * 0.45) * (0.35 + 0.65 * (1 - this.night)) * this.env.skyPower;
-    this.fill.intensity = this.night * NIGHT_FILL;
   }
 
   /**

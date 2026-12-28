@@ -10,6 +10,8 @@ import { FAR, ROW, SIDE, SPREAD } from './shades';
 export const LEVELS = 8;
 /** Texels of a room in the table before its lamps, and texels per lamp. */
 export const HEAD = 4, PER_LAMP = 3;
+/** The light of a strip in a case ends before this, mm (see roomLamp). */
+export const FAR_IN = 10000;
 
 const tiny = <T extends THREE.Texture>(t: T, inner?: THREE.PixelFormatGPU): T => { t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.unpackAlignment = 1; if (inner) t.internalFormat = inner; t.needsUpdate = true; return t; };
 const map0 = new THREE.DataArrayTexture(new Uint16Array(4), 1, 1, 1);
@@ -100,7 +102,8 @@ vec3 roomSeen( const in RoomSH s, const in vec3 d, const in float rough ) {
 
 // A lamp: the light that arrives at p and its direction (a strip counts along its whole length). a.w tells what it is:
 // 0 a bulb; 1 to 1.8 a spot along h.xyz, its cone in the fraction; 2 a bare strip; from 2.1 a strip that shines to one
-// side only: across its length, towards (b.w, 2 h.w, (a.w - 3) / 0.9).
+// side only: across its length, towards (b.w, 2 h.w, (a.w - 3) / 0.9). When that is shorter than 1, the strip is in a
+// case: its light gets no further than that part of ${FAR_IN} mm, and not past its ends.
 void roomLamp( const in highp vec4 a, const in highp vec4 b, const in highp vec4 h, const in highp vec3 p, out vec3 color, out vec3 dir ) {
 	highp vec3 L = a.xyz - p;
 	float f;
@@ -110,7 +113,9 @@ void roomLamp( const in highp vec4 a, const in highp vec4 b, const in highp vec4
 		highp float t0 = - dot( A, u ), D2 = max( dot( A, A ) - t0 * t0, 900.0 ), x0 = - t0, x1 = len - t0, r0 = inversesqrt( D2 + x0 * x0 ), r1 = inversesqrt( D2 + x1 * x1 );
 		highp vec3 C = A + t0 * u, V;
 		if ( a.w > 2.05 ) {
-			highp float D = sqrt( D2 ), to = max( 0.0, - dot( C, vec3( b.w, 2.0 * h.w, ( a.w - 3.0 ) / 0.9 ) ) );
+			highp vec3 way = vec3( b.w, 2.0 * h.w, ( a.w - 3.0 ) / 0.9 );
+			highp float D = sqrt( D2 ), part = length( way ), to = max( 0.0, - dot( C, way ) ) / part;
+			if ( part < 0.99 ) to *= ( 1.0 - smoothstep( 0.75, 1.0, D / ( part * ${FAR_IN.toFixed(1)} ) ) ) * ( 1.0 - smoothstep( 0.0, 50.0, max( x0, - x1 ) ) );
 			V = 2.0 * to * ( C * ( ( x1 * r1 * r1 - x0 * r0 * r0 ) + ( atan( x1 / D ) - atan( x0 / D ) ) / D ) / D2 - u * ( r1 * r1 - r0 * r0 ) );
 		} else V = C * ( x1 * r1 - x0 * r0 ) / D2 - u * ( r1 - r0 );
 		highp float v = length( V );
@@ -184,7 +189,18 @@ C.lights_fragment_begin += /* glsl */`
 				directLight.color *= part;
 				directLight.direction = normalize( ( viewMatrix * vec4( dir, 0.0 ) ).xyz );
 				directLight.visible = true;
+				float rough = material.roughness, bar = lampA.w > 1.9 ? 0.5 * length( lampH.xyz ) / max( 200.0, distance( lampA.xyz, roomP ) ) : 0.0;
+				// A strip is seen as a long soft gleam, not as a dot.
+				if ( bar > 0.0 ) material.roughness = sqrt( min( 1.0, rough * rough + bar ) );
+				#ifdef USE_CLEARCOAT
+					float coat = material.clearcoatRoughness;
+					if ( bar > 0.0 ) material.clearcoatRoughness = sqrt( min( 1.0, coat * coat + bar ) );
+				#endif
 				RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+				material.roughness = rough;
+				#ifdef USE_CLEARCOAT
+					material.clearcoatRoughness = coat;
+				#endif
 				#ifdef THROUGH
 					reflectedLight.directDiffuse += through * saturate( - dot( geometryNormal, directLight.direction ) ) * directLight.color;
 				#endif

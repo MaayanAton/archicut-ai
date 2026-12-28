@@ -10,7 +10,7 @@ import type { BuildingData, FloorFinish } from './types';
 import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
-import { finishMaterial, finishRepeat, inFinalMaterials, setV6 } from '../materials/three';
+import { finishMaterial, finishRepeat, inFinalMaterials, setV6, v6 } from '../materials/three';
 import { surfacesOf } from '../surface/store';
 import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
@@ -35,10 +35,11 @@ export function inFinalLook<T>(fn: () => T): T {
   bV6.on = true; bV6.fresh = true;
   try { return inFinalMaterials(fn); } finally { bV6.on = on; bV6.fresh = false; }
 }
-export function setBuildingLook(on: boolean) {
-  if (bV6.on === on) return;
+/** on: the materials of 6.0; sky: the view has a sky around it for metals to reflect (without one they get a small studio of their own). */
+export function setBuildingLook(on: boolean, sky = false) {
+  if (bV6.on === on && v6.sceneEnv === sky) return;
   bV6.on = on;
-  setV6({ on });
+  setV6({ on, sceneEnv: sky });
   matCache.clear();
   floorMatCache.clear();
   clearGroupCache();
@@ -544,7 +545,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   }
   // The sheets keep the drawing-like 5.0 look whatever the 3D view's quality is (the look is switched back after).
   // 6.0: design previews (styles, alternatives) use the 6.0 materials.
-  const was = bV6.on;
+  const was = bV6.on, sky = v6.sceneEnv;
   setBuildingLook(!!extra.rich);
   try {
     renderer.setSize(pxW, pxH, false);
@@ -590,7 +591,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();
-    setBuildingLook(was);
+    setBuildingLook(was, sky);
   }
 }
 
@@ -598,10 +599,10 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
 export async function buildingPicture(...a: Parameters<typeof renderBSnapshot>): Promise<string | null> {
   const [, model, , , , o, , extra] = a;
   if (extra?.rich) {
-    const was = bV6.on;
+    const was = bV6.on, sky = v6.sceneEnv;
     let all: THREE.Object3D[] = [];
     setBuildingLook(true);
-    try { all = visibleSolids(model, o).map((s) => extra.solid?.(s) ?? solidGroup(s)); } finally { setBuildingLook(was); }
+    try { all = visibleSolids(model, o).map((s) => extra.solid?.(s) ?? solidGroup(s)); } finally { setBuildingLook(was, sky); }
     await surfacesOf(all);
   }
   return renderBSnapshot(...a);

@@ -28,6 +28,8 @@ export interface JobSpec {
   weights: Promise<Uint8Array> | null;
   /** Most pixels held at full detail at once; larger pictures are made in bands of rows. */
   band?: number;
+  /** The exposure is measured on the picture; how much of it is used (a dark room looks darker than a lit one), and how far it goes at most (night stays night). */
+  dim?: number; most?: number;
 }
 
 export type Phase = 'scene' | 'look' | 'render' | 'clean' | 'done' | 'failed' | 'stopped';
@@ -243,7 +245,7 @@ export class RenderJob {
     // The exposure is measured on the whole picture, and then decides how its edges are mixed.
     const H = halfTable(), over = () => small.put(0, 0, w, h, film.overPlate(0, 0, w, h, Float32Array.from(light.px, (v) => H[v])));
     over();
-    this.exposure = film.exposure = meter(small);
+    this.exposure = film.exposure = Math.min(meter(small) * (this.spec.dim ?? 1), this.spec.most ?? Infinity);
     over();
     this.look = small;
     this.cast = castOf(small, film, this.exposure);

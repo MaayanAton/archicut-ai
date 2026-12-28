@@ -18,7 +18,8 @@ import { MAT, octNormal, packInst, packLamps, packMats, packPortals, type TraceI
 export interface TraceInput {
   /** The objects to draw (the project and the ground around it). */
   roots: THREE.Object3D[];
-  lamps: (Omit<TraceLamp, 'obj'> & { id?: string })[];
+  /** id: the element that does not shade the light; of: the element whose glowing parts show it (default: the same). */
+  lamps: (Omit<TraceLamp, 'obj'> & { id?: string; of?: string })[];
   portals: TracePortal[];
   holes: GroundHole[];
   inside: TraceScene['inside'];
@@ -303,7 +304,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   }
   await Promise.all([...fine].map(async ([s, k]) => { const p = await finalPicture(s, k).catch(() => null); if (p?.levels.length) pics.set(s, p); }));
   const mats: TraceMat[] = [], matIx = new Map<string, number>();
-  const lampObjs = new Set([...lampIds].map((id) => ids.get(id)).filter((n) => n !== undefined));
+  const lampObjs = new Set(input.lamps.map((l) => ids.get(l.of ?? l.id ?? '')).filter((n) => n !== undefined));
   const matIndex = (d: Draw): number => {
     const lampObj = lampObjs.has(d.obj);
     const key = `${d.m.uuid}|${lampObj ? 1 : 0}`;
