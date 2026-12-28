@@ -137,16 +137,26 @@ describe('light simulation', () => {
       const p = new Float32Array(pts.flatMap((q) => [q[0], q[1], q[2], q[3] ?? 0]));
       c.bake(p, 0, 32, 5); c.bake(p, 32, 96, 5);
       const o = c.bake(p, 128, n, 5);
-      return pts.map((_, i) => { const q = [...o.slice(i * PROBE, i * PROBE + PROBE)], k = 1 / q[13]; return { mean: q.slice(0, 3).map((v) => v * k), dir: [0, 1, 2].map((a) => q.slice(3 + a * 3, 6 + a * 3).map((v) => v * k)), back: q[12] * k }; });
+      return pts.map((_, i) => { const q = [...o.slice(i * PROBE, i * PROBE + PROBE)], k = 1 / q[13]; return { mean: q.slice(0, 3).map((v) => v * k), dir: [0, 1, 2].map((a) => q.slice(3 + a * 3, 6 + a * 3).map((v) => v * k)), back: q[12] * k, ax: q.slice(14, 23).map((v) => v * k) }; });
     };
-    /** The same from a picture all around under an even sky, every path followed to its end. */
+    /** What falls on a surface that faces along axis a (0 … 2), one way or the other (1, −1), from the numbers of a point: red. */
+    const falls = (q: { dir: number[][]; ax: number[] }, a: number, way: number) => 2 * (q.ax[a] + way * q.dir[0][a]);
+    /** The same from a picture all around under an even sky, every path followed to its end: the mean, and what falls on the six ways a surface can face. */
     const around = async (s: TraceScene, p: P3) => {
       const c = await TraceCore.create(s), w = 40, h = 20;
       c.camera({ type: 2, pos: p, right: [1, 0, 0], up: [0, 0, 1], fwd: [0, 1, 0], ax: 1, bx: 0, ay: 1, by: 0, lens: 0, focus: 1000, w, h }); c.options(1e6, 16, 1);
       const o = c.tile(0, 0, w, h, 0, 128);
       let sum = 0, all = 0;
-      for (let j = 0; j < h; j++) { const k = Math.sin(((j + 0.5) / h) * Math.PI); for (let i = 0; i < w; i++) { const at = (j * w + i) * CHANNELS; sum += ((o[at] + o[at + 9]) / 128) * k; all += k; } }
-      return sum / all;
+      const on = [[0, 0], [0, 0], [0, 0]];
+      for (let j = 0; j < h; j++) {
+        const k = Math.sin(((j + 0.5) / h) * Math.PI), z = Math.cos(((j + 0.5) / h) * Math.PI);
+        for (let i = 0; i < w; i++) {
+          const at = (j * w + i) * CHANNELS, l = ((o[at] + o[at + 9]) / 128) * k, t = (((i + 0.5) / w) * 2 - 1) * Math.PI;
+          sum += l; all += k;
+          [k * Math.sin(t), k * Math.cos(t), z].forEach((c, a) => { on[a][c > 0 ? 0 : 1] += l * Math.abs(c) * 4; });
+        }
+      }
+      return { mean: sum / all, on: on.map((q) => q.map((v) => v / all)) };
     };
 
     it('is the sky itself in the open, and half of it is the ground above a floor', async () => {
@@ -166,7 +176,10 @@ describe('light simulation', () => {
       const pts: P3[] = [[2500, 900, 1400], [2500, 3300, 1400], [600, 3500, 2300], [600, 500, 400]], more: P3[] = [];
       for (let x = 400; x < 5000; x += 700) for (let y = 400; y < 4000; y += 640) for (let z = 200; z < 2700; z += 760) more.push([x, y, z]);
       const got = await bake(s, [...pts, ...more], 384);
-      for (let i = 0; i < pts.length; i++) { const want = await around(s, pts[i]); expect(Math.abs(got[i].mean[0] / want - 1)).toBeLessThan(0.1); }
+      for (let i = 0; i < pts.length; i++) { const want = await around(s, pts[i]); expect(Math.abs(got[i].mean[0] / want.mean - 1)).toBeLessThan(0.1);
+        // The wall under the window, the floor, the ceiling: what falls on each of them is known, not only where most of the light comes from.
+        want.on.forEach((q, a) => q.forEach((v, back) => expect(Math.abs(falls(got[i], a, back ? -1 : 1) - v)).toBeLessThan(0.02 + v * 0.12)));
+      }
       // Near the window most of the light comes from there.
       expect(got[0].dir[0][1]).toBeLessThan(-0.02);
       expect(got[0].mean[0]).toBeGreaterThan(got[1].mean[0]);

@@ -225,7 +225,7 @@ function turf(kind: Turf): Recipe {
 }
 
 /** The flat ground around the project: its picture is used by the far land too, so that the one goes over into the other. */
-export interface NearLand { mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>; kind: Turf; map: THREE.Texture; /** How uneven its grass is. */ wild: number }
+export interface NearLand { mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>; kind: Turf; map: THREE.Texture; /** How uneven its grass is. */ wild: number; /** Its mean colour near the project. */ colour: THREE.Color }
 
 /** Mean shade of a picture of fine structure in cells × cells parts. */
 function shades(layer: number, cells: number): Float32Array {
@@ -314,5 +314,9 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   mesh.userData.ground = true;
   if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, long, wild) } satisfies Lawn;
   mesh.name = 'near-ground';
-  return { mesh, kind, map: s.map, wild };
+  // What the ground within thirty metres throws back into the rooms (every ring of points stands for its own area).
+  const around = [0, 0, 0];
+  let area = 0;
+  for (let i = 1; i < n; i++) { const r = Math.hypot(at[i * 2], at[i * 2 + 1]); if (r > 30) continue; const w = r ** 1.2; area += w; for (let k = 0; k < 3; k++) around[k] += trace[i * 3 + k] * w; }
+  return { mesh, kind, map: s.map, wild, colour: area ? new THREE.Color(around[0] / area, around[1] / area, around[2] / area) : new THREE.Color(...mean) };
 }

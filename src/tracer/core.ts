@@ -60,8 +60,8 @@ export function tracerModule(): Promise<WebAssembly.Module> {
 
 /** Numbers per pixel that render() adds up: light (3), colour (3), normal (3), share of the background (3). */
 export const CHANNELS = 12;
-/** Numbers per light probe that bake() adds up: mean r g b, first moment of r (x y z), g and b, samples that met the inside of something, samples. */
-export const PROBE = 16;
+/** Numbers per light probe that bake() adds up: mean r g b, first moment of r (x y z), g and b, samples that met the inside of something, samples, light × |direction| of r (x y z), g and b, one unused. */
+export const PROBE = 24;
 
 export class TraceCore {
   private x: Exports;

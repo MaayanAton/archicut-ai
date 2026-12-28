@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type { BSolid } from '../../building/model';
 import { packLamps } from '../../tracer/core';
-import { toHalf, toHalfSigned } from '../../tracer/half';
+import { toHalfSigned } from '../../tracer/half';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
 import type { LitLamp, VizEngine } from '../engine';
 import { KIND_K, LAMP_I } from '../engine';
@@ -33,6 +33,8 @@ const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 
 const MOST = 24, SKY = 128, REST = 350, STEP = 150;
 /** A room with less light than this at night is dark. */
 const DARK = 0.03;
+/** Where each of the numbers of a point is in the picture of the light: block × 4 + channel (roomShader.ts, roomGrid). */
+const PACK = [0, 1, 2, 3, 12, 13, 4, 5, 6, 7, 14, 15, 8, 9, 10, 11, 16, 17];
 /** How much smaller the shell is than the walls, mm. */
 const INSET = 30;
 /** Nothing is enclosed: the lamps still shine. */
@@ -177,7 +179,7 @@ export class Rooms {
     const fresh = l !== this.light;
     this.light = l;
     this.mean = new Float32Array(l.map.spaces.length * 3 + 3);
-    for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) this.mean[g.space * 3 + k] += l.sh[(g.at + i) * SH + k * 4] / n; }
+    for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const f = (g.at + i) * SH + k * 6; this.mean[g.space * 3 + k] += (l.sh[f] + l.sh[f + 1] + l.sh[f + 2]) / 3 / n; } }
     if (fresh) this.arrange(l);
     this.writeLight(l);
     this.writeFill();
@@ -203,7 +205,7 @@ export class Rooms {
     this.place = [];
     for (const i of order) { const [nx, ny] = grids[i].n; if (x + nx > W) { x = 0; y += row; row = 0; } this.place[i] = { x, y }; x += nx; row = Math.max(row, ny); }
     this.deep = Math.max(1, ...grids.map((g) => g.n[2]));
-    const H = Math.max(1, y + row), s = this.texSH = new THREE.Data3DTexture(new Uint16Array(W * H * this.deep * 3 * 4), W, H, this.deep * 3);
+    const H = Math.max(1, y + row), s = this.texSH = new THREE.Data3DTexture(new Uint16Array(W * H * this.deep * 5 * 4), W, H, this.deep * 5);
     s.format = THREE.RGBAFormat; s.type = THREE.HalfFloatType; s.minFilter = s.magFilter = THREE.LinearFilter; s.unpackAlignment = 1;
     const w = HEAD + MOST * PER_LAMP, tab = this.texTab = new THREE.DataTexture(new Float32Array(w * (m.spaces.length + 1) * 4), w, m.spaces.length + 1, THREE.RGBAFormat, THREE.FloatType);
     const d = tab.image.data as unknown as Float32Array;
@@ -218,7 +220,7 @@ export class Rooms {
       const [nx, ny, nz] = g.n, { x, y } = this.place[i];
       for (let c = 0; c < nz; c++) for (let b = 0; b < ny; b++) for (let a = 0; a < nx; a++) {
         const from = (g.at + (c * ny + b) * nx + a) * SH;
-        for (let k = 0; k < 3; k++) { const to = (((c + k * this.deep) * H + y + b) * W + x + a) * 4, f = from + k * 4; px[to] = toHalf(l.sh[f]); px[to + 1] = toHalfSigned(l.sh[f + 1]); px[to + 2] = toHalfSigned(l.sh[f + 2]); px[to + 3] = toHalfSigned(l.sh[f + 3]); }
+        for (let k = 0; k < SH; k++) px[(((c + (PACK[k] >> 2) * this.deep) * H + y + b) * W + x + a) * 4 + (PACK[k] & 3)] = toHalfSigned(l.sh[from + k]);
       }
     });
     t.needsUpdate = true;

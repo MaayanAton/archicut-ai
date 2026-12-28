@@ -10,8 +10,12 @@ import { fillGaps, flatTops, gridsOf, type Grid, type SpaceMap } from './spaces'
 
 export interface BakePort { postMessage(o: BakeOrder, move?: Transferable[]): void; onmessage: ((e: MessageEvent<BakeAnswer>) => void) | null; onerror?: ((e: ErrorEvent) => void) | null; terminate(): void }
 
-/** Numbers per point: mean light and its direction (x, y, z) for red, green and blue. */
-export const SH = 12;
+/**
+ * Numbers per point: for red, green and blue the light on white surfaces that face along x, y and z (the mean of both
+ * ways, "either"), and half of what one way has more than the other ("more"): either + more falls on a surface that
+ * faces +x, either − more on one that faces −x. Exact for walls, floors and ceilings.
+ */
+export const SH = 18;
 
 export interface RoomsLight {
   map: SpaceMap;
@@ -169,7 +173,7 @@ export class Baker {
     for (let i = 0; i < n; i++) {
       const r = (g.at + i) * PROBE, w = this.raw[r + 13];
       if (!w || this.raw[r + 12] > w * 0.25) { ok[i] = 0; continue; }
-      for (let c = 0; c < 3; c++) { v[i * SH + c * 4] = this.raw[r + c] / w; for (let a = 0; a < 3; a++) v[i * SH + c * 4 + 1 + a] = this.raw[r + 3 + c * 3 + a] / w; }
+      for (let k = 0; k < 9; k++) { const at = i * SH + Math.floor(k / 3) * 6 + (k % 3); v[at] = (2 * this.raw[r + 14 + k]) / w; v[at + 3] = (2 * this.raw[r + 3 + k]) / w; }
     }
     fillGaps(one, v, SH, ok);
     if (pass === 0) even(v, nx, ny, nz);

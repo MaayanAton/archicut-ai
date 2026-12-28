@@ -62,13 +62,16 @@ export function meter(p: Picture): number {
   return n ? 0.2 / 2 ** (s / n) : 1;
 }
 
-/**
- * The tint of the light in a picture, along the scale from blue to orange (0 = plain daylight, above 0 = warm): what
- * arrives at the surfaces, not their own colours, so a beige room under daylight counts as neutral.
- */
-export function castOf(p: Picture, film: Film, exposure: number): number {
+/** The tint of the light: from blue to orange (0 = plain daylight, above 0 = warm), and from magenta to green (above 0 = green: what a lawn throws into a room). */
+export type Cast = readonly [warm: number, green: number];
+const PLAIN: Cast = [0, 0];
+/** Of a green tint twice as much is taken out as of a warm or a cool one: people like the warmth of lamps, but not green ceilings. */
+export const greenShare = (white: number) => Math.min(1, white * 2);
+
+/** The tint of the light in a picture: of what arrives at the surfaces, not of their own colours, so a beige room under daylight counts as neutral. */
+export function castOf(p: Picture, film: Film, exposure: number): Cast {
   const H = halfTable();
-  let s = 0, n = 0;
+  let s = 0, t = 0, n = 0;
   for (let i = 0; i < p.w * p.h; i++) {
     const o = i * 3, ar = film.alb[o] / 65535, ag = film.alb[o + 1] / 65535, ab = film.alb[o + 2] / 65535;
     if (film.back[o + 1] > 2000 || Math.min(ar, ag, ab) < 0.05) continue;
@@ -76,9 +79,10 @@ export function castOf(p: Picture, film: Film, exposure: number): number {
     if (l < 0.01 || Math.min(r, g, b) <= 0) continue;
     // Bright spots do not count more than a well lit wall.
     const w = Math.min(l, 0.4);
-    s += w * Math.max(-2, Math.min(2, Math.log((r / ar) / (b / ab)) / 2)); n += w;
+    const lr = Math.log(r / ar), lg = Math.log(g / ag), lb = Math.log(b / ab);
+    s += w * Math.max(-2, Math.min(2, (lr - lb) / 2)); t += w * Math.max(-1, Math.min(1, lg - (lr + lb) / 2)); n += w;
   }
-  return n > 0 ? Math.max(-0.6, Math.min(1, s / n)) : 0;
+  return n > 0 ? [Math.max(-0.6, Math.min(1, s / n)), Math.max(-0.4, Math.min(0.4, t / n))] : PLAIN;
 }
 
 /** Separable box blur of one channel (two rounds: soft enough, and as fast for a wide blur as for a small one). */
@@ -104,11 +108,11 @@ function blur(a: Float32Array, w: number, h: number, r: number): Float32Array<Ar
 }
 
 /** Prepared once per picture, at a reduced size and its measured exposure: the local brightness (which keeps edges) and the glow. */
-export interface Aids { w: number; h: number; exposure: number; /** The tint of the light (see castOf). */ cast: number; gainA: Float32Array; gainB: Float32Array; glow: Float32Array[] }
+export interface Aids { w: number; h: number; exposure: number; /** The tint of the light (see castOf). */ cast: Cast; gainA: Float32Array; gainB: Float32Array; glow: Float32Array[] }
 
 const MID = Math.log2(0.2);
 
-export function prepare(pic: Picture, exposure: number, cast = 0): Aids {
+export function prepare(pic: Picture, exposure: number, cast: Cast = PLAIN): Aids {
   const H = halfTable(), k = Math.max(1, Math.ceil(Math.max(pic.w, pic.h) / 640)), w = Math.ceil(pic.w / k), h = Math.ceil(pic.h / k);
   const L = new Float32Array(w * h), g = [new Float32Array(w * h), new Float32Array(w * h), new Float32Array(w * h)];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -143,7 +147,7 @@ function srgbTable(): Float32Array {
  */
 export function develop(pic: Picture, x0: number, y0: number, w: number, h: number, d: Develop, aids: Aids | null, out: Uint8ClampedArray, dither = true) {
   const T = srgbTable(), H = halfTable(), W = pic.w, HH = pic.h;
-  const g = d.grade, tint = (aids?.cast ?? 0) * d.white, wr = Math.exp(-tint), wb = Math.exp(tint), ex = d.exposure / 0.6 / (0.2126 * wr + 0.7152 + 0.0722 * wb);
+  const g = d.grade, [warm, green] = aids?.cast ?? PLAIN, wr = Math.exp(-warm * d.white), wg = Math.exp(-green * greenShare(d.white)), wb = 1 / wr, ex = d.exposure / 0.6 / (0.2126 * wr + 0.7152 * wg + 0.0722 * wb);
   const enc = (c: number) => { const v = Math.sqrt(c < 0 ? 0 : c > 1 ? 1 : c) * LUT, i = v | 0; return T[i] + (T[i + 1] - T[i]) * (v - i); };
   const useLocal = !!aids && d.balance > 0, useGlow = !!aids && d.glow > 0;
   const aw = aids?.w ?? 1, ah = aids?.h ?? 1, gA = aids?.gainA, gB = aids?.gainB, glow = aids?.glow, ax0 = aids?.exposure ?? 1;
@@ -170,7 +174,7 @@ export function develop(pic: Picture, x0: number, y0: number, w: number, h: numb
           b += (G2[q] * k00 + G2[q + q1] * k10 + G2[q + q2] * k01 + G2[q + q2 + q1] * k11) * k;
         }
       }
-      r *= ex * wr; gr *= ex; b *= ex * wb;
+      r *= ex * wr; gr *= ex * wg; b *= ex * wb;
       // The filmic curve of the live view (ACES, as in three.js).
       const a0 = 0.59719 * r + 0.35458 * gr + 0.04823 * b, a1 = 0.076 * r + 0.90834 * gr + 0.01566 * b, a2 = 0.0284 * r + 0.13383 * gr + 0.83777 * b;
       const f0 = (a0 * (a0 + 0.0245786) - 0.000090537) / (a0 * (0.983729 * a0 + 0.432951) + 0.238081);

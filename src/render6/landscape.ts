@@ -87,6 +87,8 @@ export interface Landscape {
   near: THREE.Group;
   /** Colour of the ground, used by the sky below the horizon. */
   groundColor: THREE.Color;
+  /** Colour of the ground close to the project: what it throws back into the rooms. */
+  nearColor: THREE.Color;
   /** Water level (mm) when the landscape has open water. */
   waterZ: number | null;
   /** Night factor and sun: lit windows of houses at night, water reflections. */
@@ -248,7 +250,7 @@ export function buildLandscape(o: LandscapeOpts, sky: SkyUniforms): Landscape {
 
   far.userData.fog = S.fog * M;
   const out: Landscape = {
-    far, near, groundColor: ground.colour, waterZ, onReady: null,
+    far, near, groundColor: ground.colour, nearColor: plate.colour, waterZ, onReady: null,
     setLight(night: number) { for (const m of nights) m.emissiveIntensity = night * 1.4; },
     dispose() { for (const d of disposables) d.dispose(); far.clear(); near.clear(); },
   };

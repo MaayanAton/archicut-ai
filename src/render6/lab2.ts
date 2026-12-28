@@ -282,7 +282,7 @@ async function trace(o: { w?: number; h?: number; spp?: number; settle?: number;
   g.putImageData(img, 0, 0);
   if (o.name) pics.set(o.name, { job, d });
   const T = halfTable();
-  return { img: c.toDataURL('image/png'), cells: cells((x, y, k) => T[job.pic.px[(y * W + x) * 3 + k]], W, H), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: +job.cast.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
+  return { img: c.toDataURL('image/png'), cells: cells((x, y, k) => T[job.pic.px[(y * W + x) * 3 + k]], W, H), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: job.cast.map((v) => +v.toFixed(3)), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
 }
 
 /**

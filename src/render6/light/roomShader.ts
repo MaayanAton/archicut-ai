@@ -59,7 +59,8 @@ uniform highp sampler2DShadow uShade;
 uniform highp vec2 uShadeAt;
 uniform highp vec4 uShadeSoft;
 struct RoomHit { int id; int other; float share; };
-struct RoomSH { vec4 r; vec4 g; vec4 b; };
+// Light on white surfaces along the three axes: the mean of both ways (a), and half of what one way has more (m).
+struct RoomSH { vec3 ar; vec3 mr; vec3 ag; vec3 mg; vec3 ab; vec3 mb; };
 
 RoomHit roomOf( const in highp vec3 p ) {
 	highp vec2 q = ( p.xy - uRoomAt.xy ) * uRoomAt.z;
@@ -78,23 +79,22 @@ void roomGrid( const in int id, const in highp vec3 p, const in float k, inout R
 	highp vec4 o = texelFetch( uRoomTab, ivec2( 0, id ), 0 ), d = texelFetch( uRoomTab, ivec2( 1, id ), 0 ), a = texelFetch( uRoomTab, ivec2( 2, id ), 0 ), q = texelFetch( uRoomTab, ivec2( 3, id ), 0 );
 	highp vec3 c = clamp( ( p - o.xyz ) * d.xyz, vec3( 0.0 ), vec3( a.zw, q.x ) - 1.0 ) + 0.5, t = 1.0 / vec3( textureSize( uRoomSH, 0 ) );
 	highp vec2 u = ( c.xy + a.xy ) * t.xy;
-	s.r += k * texture( uRoomSH, vec3( u, c.z * t.z ) );
-	s.g += k * texture( uRoomSH, vec3( u, ( c.z + q.y ) * t.z ) );
-	s.b += k * texture( uRoomSH, vec3( u, ( c.z + 2.0 * q.y ) * t.z ) );
+	vec4 r = k * texture( uRoomSH, vec3( u, c.z * t.z ) ), g = k * texture( uRoomSH, vec3( u, ( c.z + q.y ) * t.z ) ), b = k * texture( uRoomSH, vec3( u, ( c.z + 2.0 * q.y ) * t.z ) );
+	vec4 v = k * texture( uRoomSH, vec3( u, ( c.z + 3.0 * q.y ) * t.z ) ); vec2 w = k * texture( uRoomSH, vec3( u, ( c.z + 4.0 * q.y ) * t.z ) ).xy;
+	s.ar += r.xyz; s.ag += g.xyz; s.ab += b.xyz;
+	s.mr += vec3( r.w, v.xy ); s.mg += vec3( g.w, v.zw ); s.mb += vec3( b.w, w );
 }
 
-// Light on a white surface that faces n (divided by PI), for one colour. Up to light from one half of all directions
-// (a window right in front) this is exact; light from a smaller part is taken as a mixture of that and a single ray.
-float roomFace( const in vec4 q, const in vec3 n ) {
-	float d = dot( q.yzw, n ), l = min( length( q.yzw ), q.x );
-	if ( 2.0 * l <= q.x ) return q.x + 2.0 * d;
-	float c = clamp( d / l, -1.0, 1.0 );
-	return 2.0 * ( q.x - l ) * ( 1.0 + c ) + 4.0 * ( 2.0 * l - q.x ) * max( c, 0.0 );
+// Light on a white surface that faces n (divided by PI). Exact for what faces along an axis: walls, floors, ceilings. For
+// all others it is exact for light from one half of all directions and for a single ray, and a mixture between them.
+vec3 roomOn( const in RoomSH s, const in vec3 n ) {
+	vec3 q = n * n, d = vec3( dot( s.mr, n ), dot( s.mg, n ), dot( s.mb, n ) );
+	float ray = smoothstep( 0.33, 0.6, length( s.mg ) / max( s.ag.x + s.ag.y + s.ag.z, 1e-7 ) );
+	return max( vec3( 0.0 ), vec3( dot( q, s.ar - ray * abs( s.mr ) ), dot( q, s.ag - ray * abs( s.mg ) ), dot( q, s.ab - ray * abs( s.mb ) ) ) + d + ray * abs( d ) );
 }
-vec3 roomOn( const in RoomSH s, const in vec3 n ) { return vec3( roomFace( s.r, n ), roomFace( s.g, n ), roomFace( s.b, n ) ); }
 // What is seen in a direction, as softly as the grid knows it.
 vec3 roomSeen( const in RoomSH s, const in vec3 d, const in float rough ) {
-	vec3 v = max( vec3( 0.0 ), vec3( s.r.x + 3.0 * dot( s.r.yzw, d ), s.g.x + 3.0 * dot( s.g.yzw, d ), s.b.x + 3.0 * dot( s.b.yzw, d ) ) );
+	vec3 v = max( vec3( 0.0 ), vec3( dot( s.ar, vec3( 1.0 ) ), dot( s.ag, vec3( 1.0 ) ), dot( s.ab, vec3( 1.0 ) ) ) / 3.0 + 1.5 * vec3( dot( s.mr, d ), dot( s.mg, d ), dot( s.mb, d ) ) );
 	return mix( v, roomOn( s, d ), smoothstep( 0.35, 0.9, rough ) );
 }
 
@@ -140,7 +140,7 @@ float lampSeen( const in highp float code, const in highp vec3 lamp, const in hi
 C.lights_fragment_begin += /* glsl */`
 #if defined( ROOM_LIGHT ) && defined( STANDARD )
 	RoomHit roomHit = RoomHit( 0, 0, 0.0 );
-	RoomSH roomSH = RoomSH( vec4( 0.0 ), vec4( 0.0 ), vec4( 0.0 ) );
+	RoomSH roomSH = RoomSH( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
 	#ifdef THROUGH
 		// Thin cloth and leaves: a part of the sun's light comes through from behind.
 		vec3 through = THROUGH * RECIPROCAL_PI * material.diffuseContribution;
@@ -155,6 +155,10 @@ C.lights_fragment_begin += /* glsl */`
 		if ( roomHit.id > 0 ) {
 			roomGrid( roomHit.id, roomP, 1.0 - roomHit.share, roomSH );
 			if ( roomHit.share > 0.0 ) roomGrid( roomHit.other, roomP, roomHit.share, roomSH );
+			#ifndef USE_SHADOWMAP
+				// Without shadows the sun would shine through the walls: in rooms only what surfaces throw back remains of it.
+				reflectedLight.directDiffuse = reflectedLight.directSpecular = vec3( 0.0 );
+			#endif
 		}
 		for ( int side = 0; side < 2; side ++ ) {
 			int rid = side == 0 ? roomHit.id : roomHit.other;

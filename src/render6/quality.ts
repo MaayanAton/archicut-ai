@@ -53,7 +53,7 @@ export const QUALITY: Record<QualityMode, QualitySpec> = {
   performance: {
     label: 'נמוכה', hint: 'הכי מהיר: למחשבים חלשים ולפרויקטים גדולים במיוחד. רהיטים פשוטים, בלי צללים.',
     pixelRatio: 1, shadows: false, shadowMap: 1024, shadowRadius: 1, ao: false, aoSamples: 8, aa: 'fxaa', msaa: 0, envSize: 128,
-    detail: false, texPx: 256, surfaces: 'low', normalMaps: false, maxLamps: 4, windowLights: 0, rooms: false, bloom: false, landscapeDensity: 0.35, wind: false, rest: 8, restAo: false,
+    detail: false, texPx: 256, surfaces: 'low', normalMaps: false, maxLamps: 4, windowLights: 0, rooms: true, bloom: false, landscapeDensity: 0.35, wind: false, rest: 8, restAo: false,
   },
   balanced: {
     label: 'בינונית', hint: 'מתאימה לרוב המחשבים הניידים: צללים, חומרים עם תבליט ורהיטים מפורטים.',

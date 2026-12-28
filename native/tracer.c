@@ -1632,15 +1632,23 @@ void EXPORT(render)(int32_t x0, int32_t y0, int32_t w, int32_t h, int32_t s0, in
   }
 }
 
+/** Adds light g from direction d to the numbers of a point: its mean, its first moment, and how much of it goes along each axis, either way. */
+static inline void gather(float *out, const float *g, Vec d) {
+  const float e[3] = { d.x, d.y, d.z };
+  for (int k = 0; k < 3; k++) { out[k] += g[k]; for (int a = 0; a < 3; a++) { out[3 + k * 3 + a] += g[k] * e[a]; out[14 + k * 3 + a] += g[k] * (e[a] < 0.0f ? -e[a] : e[a]); } }
+}
+
 /**
- * Light probes of the working view: the light that comes to points in space from everywhere, as its mean and its first
- * moment (three numbers) for red, green and blue. Adds samples s0 … s0 + n − 1 of each of the np points (x, y, z and
- * the room of the point) to `out`: 16 numbers each: mean r g b, moment r (x y z), g, b, how many samples met the inside
- * of a solid thing, and the number of samples. Lamps in the room of a point are left out: the view shines them itself.
+ * Light probes of the working view: the light that comes to points in space from everywhere, for red, green and blue.
+ * Adds samples s0 … s0 + n − 1 of each of the np points (x, y, z and the room of the point) to `out`: 24 numbers each:
+ * mean r g b; first moment of r (x y z), g, b; how many samples met the inside of a solid thing, and the number of
+ * samples; light × |direction| of r (x y z), g, b (with the first moment this gives exactly what falls on surfaces that
+ * face along an axis: walls, floors and ceilings); one unused. Lamps in the room of a point are left out: the view
+ * shines them itself.
  */
 void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32_t seed, float *out) {
   evenCells = 1;
-  for (uint32_t j = 0; j < np; j++, pts += 4, out += 16) {
+  for (uint32_t j = 0; j < np; j++, pts += 4, out += 24) {
     Vec p = V(pts[0], pts[1], pts[2]);
     Samp sm; sm.seed = mix32(seed ^ mix32(ihash((int)p.x, (int)p.y, (int)p.z)));
     Aim aim; aimAt(p, V(0, 0, 1), 1.0f, &aim);
@@ -1668,8 +1676,8 @@ void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32
       float m = max3(c);
       if (!(m < 1e6f)) continue;
       if (m > C.clampI) c = scl(c, C.clampI / m);
-      const float g[3] = { c.x, c.y, c.z }, e[3] = { d.x, d.y, d.z };
-      for (int k = 0; k < 3; k++) { out[k] += g[k]; for (int a = 0; a < 3; a++) out[3 + k * 3 + a] += g[k] * e[a]; }
+      const float g[3] = { c.x, c.y, c.z };
+      gather(out, g, d);
     }
     // Lamps of other rooms, where they can be seen from here (through a door).
     for (uint32_t i = 0; i < S.nLamp; i++) {
@@ -1689,8 +1697,8 @@ void EXPORT(bake)(const float *pts, uint32_t np, uint32_t s0, uint32_t n, uint32
         k *= (float)n / (float)tries / (4.0f * PI);
         if (k * (l->I[0] + l->I[1] + l->I[2]) < 1e-5f * (float)n) break;
         if (!visible(p, d, dl - 0.5f, l->obj, &T)) continue;
-        const float g[3] = { T.x * l->I[0] * k, T.y * l->I[1] * k, T.z * l->I[2] * k }, e[3] = { d.x, d.y, d.z };
-        for (int c = 0; c < 3; c++) { out[c] += g[c]; for (int b = 0; b < 3; b++) out[3 + c * 3 + b] += g[c] * e[b]; }
+        const float g[3] = { T.x * l->I[0] * k, T.y * l->I[1] * k, T.z * l->I[2] * k };
+        gather(out, g, d);
       }
     }
   }

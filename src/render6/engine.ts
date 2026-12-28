@@ -28,6 +28,7 @@ import { rooms as roomSwitch } from './light/roomShader';
 import { Rooms, type RoomsSource } from './light/rooms';
 import { LampShades } from './light/shades';
 import { halfTable } from '../tracer/half';
+import { greenShare } from '../tracer/picture';
 import { FinishPass } from './finish';
 import { Balance } from './balance';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -106,6 +107,8 @@ const MOST_SEEN = 32, LEAST_SEEN = 0.25;
 const OUTSIDE = 0.3;
 /** As in the professional render: how much bright and dark places of a room are evened out, and how much of the light's tint is taken out. */
 const EVEN = 0.5, WHITE = 0.4;
+/** What is taken out of the tint of the light in a room (its colours as logarithms), as in the final picture. */
+const tintOf = ([r, g, b]: number[]) => ({ tint: WHITE * Math.max(-0.6, Math.min(1, (r - b) / 2)), green: greenShare(WHITE) * Math.max(-0.4, Math.min(0.4, g - (r + b) / 2)) });
 const WHOLE = new THREE.Vector4(0, 0, 1, 1);
 /** For a picture all around: every point is balanced by its own brightness, so that no seams appear between its parts. */
 const ITSELF = new THREE.DataTexture(new Float32Array([1, 0]), 1, 1, THREE.RGFormat, THREE.FloatType);
@@ -151,7 +154,7 @@ export class VizEngine {
   private inRooms: Rooms | null = null;
   private roomSource: RoomsSource | null = null;
   /** 6.1: how the camera is used to the room it is in: how much brighter than outside it sees (as a power of e), the tint of the light it takes out, how much it evens out bright and dark places; when that changed last, and whether it still changes. */
-  private seen = { gain: 0, tint: 0, even: 0 }; private seenAt = 0;
+  private seen = { gain: 0, tint: 0, green: 0, even: 0 }; private seenAt = 0;
   settling = false;
   private landKey = '';
   /** 6.1: blades of grass around the camera (null: the level has none). */
@@ -469,7 +472,7 @@ export class VizEngine {
   /** Counts the pictures of clouds that came (the sky changed with them). */
   cloudsHere = 0;
   /** The land around, as light that comes back from it. */
-  get groundColor(): THREE.Color { return this.landscape?.groundColor ?? GROUND; }
+  get groundColor(): THREE.Color { return this.landscape?.nearColor ?? GROUND; }
 
   /** Resolves when the clouds are here and the light of the rooms is worked out as well as it gets (for pictures that are made once), or after ms. */
   async lightReady(ms = 20000) { await this.skyReady(); await this.inRooms?.settled(ms); }
@@ -481,17 +484,17 @@ export class VizEngine {
   private look(smooth: boolean): number {
     const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
     const l = c ? Math.max(1e-6, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) : 0;
-    const to = c ? { gain: Math.log(Math.max(LEAST_SEEN, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), tint: WHITE * Math.max(-0.6, Math.min(1, Math.log((c[0] + l * 0.02) / (c[2] + l * 0.02)) / 2)), even: EVEN } : { gain: 0, tint: 0, even: 0 };
-    const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.even - S.even) * 2);
+    const to = c ? { gain: Math.log(Math.max(LEAST_SEEN, Math.min(MOST_SEEN, IN_ROOM / l / this.air.light.exposure))), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
+    const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
     this.seenAt = now;
     const slow = smooth && dt < 0.6 && way > 0.03;
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
     const k = slow ? 1 - Math.exp(-dt / 0.3) : 1;
-    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.even += (to.even - S.even) * k;
+    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
     this.expose();
-    const r = Math.exp(-S.tint), b = Math.exp(S.tint), n = 0.2126 * r + 0.7152 + 0.0722 * b;
+    const r = Math.exp(-S.tint), g = Math.exp(-S.green), b = 1 / r, n = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if (S.even < 0.01) this.finish.room = null;
-    else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, 1 / n, b / n] };
+    else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, g / n, b / n] };
     return Math.min(1, Math.exp(-S.gain * OUTSIDE));
   }
   private balance: Balance | null = null;

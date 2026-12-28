@@ -6,7 +6,7 @@ import type { TraceCamera, TraceScene } from './core';
 import { lightScale } from './denoise';
 import { Film } from './film';
 import { halfTable } from './half';
-import { Picture, castOf, meter, prepare, type Aids } from './picture';
+import { Picture, castOf, meter, prepare, type Aids, type Cast } from './picture';
 import type { Answer, Order } from './worker';
 
 /** A web worker, or something that acts like one (tests). */
@@ -54,7 +54,7 @@ export class RenderJob {
   look: Picture | null = null;
   exposure = 1;
   /** The tint of the light (see castOf). */
-  cast = 0;
+  cast: Cast = [0, 0];
   aids: Aids | null = null;
   /** Share of the work done (0…1), estimated time left (ms), time worked so far (ms, without pauses). */
   progress = 0; left = 0; worked = 0;

@@ -159,13 +159,17 @@ describe('picture', () => {
       film.add(0, 0, w, h, 1, px, false); p.put(0, 0, w, h, rgb);
       return { p, cast: castOf(p, film, 1) };
     };
-    expect(Math.abs(scene([0.5, 0.5, 0.5], [0.8, 0.6, 0.4]).cast)).toBeLessThan(0.02);
+    for (const v of scene([0.5, 0.5, 0.5], [0.8, 0.6, 0.4]).cast) expect(Math.abs(v)).toBeLessThan(0.02);
     const warm = scene([0.6, 0.45, 0.25], [0.7, 0.7, 0.7]);
-    expect(warm.cast).toBeCloseTo(Math.log(0.6 / 0.25) / 2, 1);
+    expect(warm.cast[0]).toBeCloseTo(Math.log(0.6 / 0.25) / 2, 1);
     const tint = (white: number) => { const o = new Uint8ClampedArray(w * h * 4); develop(warm.p, 0, 0, w, h, { exposure: 0.6, balance: 0, white, glow: 0, grade: { brightness: 0, contrast: 0, saturation: 0, warmth: 0, vignette: 0 } }, prepare(warm.p, 0.6, warm.cast), o); return [o[0] - o[2], 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]]; };
     expect(tint(0.4)[0]).toBeLessThan(tint(0)[0] * 0.8);
     expect(tint(1)[0]).toBeLessThan(tint(0)[0] * 0.3);
     expect(Math.abs(tint(1)[1] - tint(0)[1])).toBeLessThan(12);
+    // The green light that a lawn throws into a room is seen as such, and most of it goes.
+    const lawn = scene([0.32, 0.4, 0.26], [0.8, 0.8, 0.8]), o = (white: number) => { const q = new Uint8ClampedArray(w * h * 4); develop(lawn.p, 0, 0, w, h, { exposure: 0.6, balance: 0, white, glow: 0, grade: { brightness: 0, contrast: 0, saturation: 0, warmth: 0, vignette: 0 } }, prepare(lawn.p, 0.6, lawn.cast), q, false); return q[1] - (q[0] + q[2]) / 2; };
+    expect(lawn.cast[1]).toBeCloseTo(Math.log(0.4) - (Math.log(0.32) + Math.log(0.26)) / 2, 1);
+    expect(o(0.4)).toBeLessThan(o(0) * 0.4);
   });
 
   it('writes the print density into PNG and JPEG files', () => {
