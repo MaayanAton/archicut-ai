@@ -11,6 +11,7 @@ import { richFinish } from '../../materials/finish';
 import { FinishThumb, type QuickCat } from '../materials/MaterialPicker';
 import type { SetB } from './PlanEditor';
 import { IsoPicture } from './Iso5';
+import { designOf } from '../../library/designs';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -84,7 +85,8 @@ const clearOf = (f: Furniture, slot: number) => { const m = f.mats?.[slot - 1] ?
 
 export function FurnOptions({ f, project, setData }: { f: Furniture; project: BProject; setData: SetB }) {
   const it = furn(f.kind);
-  const opts = it.opts ?? [];
+  // 6.1: a design has its own shape, so these options do not reach it.
+  const opts = designOf(f) ? [] : it.opts ?? [];
   if (!opts.length) return null;
   const vals = optOf(f);
   const chk = () => useStore.getState().checkpoint(project.id);

@@ -8,7 +8,7 @@ import { ball, Builder, cushion, cyl, lathe, leafGeom, rbox, rod, tube } from '.
 import { fabricMat, glowMat, leafMat, matteMat, metalMat, shadeMat, soilMat, type ItemMats } from './mats';
 import { rng } from '../noise';
 
-export interface Ctx { w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean }
+export interface Ctx { w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean; /** 6.1: the finest shapes (final render). */ fine?: boolean }
 export type Model = (c: Ctx) => void;
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

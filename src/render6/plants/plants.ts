@@ -16,6 +16,9 @@ export const SITE_PLANTS: Record<string, PlantKind> = {
 };
 const TREES = new Set<PlantKind>(['round', 'oak', 'ficus', 'olive', 'citrus', 'jacaranda', 'pine', 'poplar', 'cypress', 'conifer', 'willow']);
 
+/** These are built to their size. */
+const OWN_SIZE = new Set<PlantKind>(['cactus', 'agave', 'hedge', 'leafy']);
+
 /** Brings the visible crown to its exact width and height: the corners of the cards are empty, so a few may stand out. */
 export function fit(p: Plant, s: PlantSize, tree: boolean) {
   const a = p.leaves.pos.length ? p.leaves.pos : p.wood.pos, n = a.length / 3;
@@ -25,7 +28,7 @@ export function fit(p: Plant, s: PlantSize, tree: boolean) {
   for (const part of [p.leaves, p.wood]) for (let i = 0; i < part.pos.length; i += 3) {
     // The trunk keeps its own width; the branches follow the crown.
     const z = part.pos[i + 2], f = part === p.wood && tree ? 1 + (k - 1) * Math.max(0, Math.min(1, (z - z0) / Math.max(1, (s.h - z0) * 0.3))) : k;
-    part.pos[i] *= f; part.pos[i + 1] *= f; if (z > z0) part.pos[i + 2] = z0 + (z - z0) * kz;
+    part.pos[i] *= f; part.pos[i + 1] *= f; part.pos[i + 2] = Math.max(-40, z > z0 ? z0 + (z - z0) * kz : z);
   }
 }
 
@@ -58,11 +61,19 @@ export function paintOf(color: string, usual: string): Paint {
   return { color: a, share: Math.min(1, d / 0.16) };
 }
 
+const told = (p?: Paint) => (p ? `${p.color.map((c) => c.toFixed(4)).join()}/${p.share.toFixed(2)}` : '');
+/** Lays a chosen colour over the bark; its lights and darks stay. */
+function dye(p: Part, to: Paint) {
+  const n = p.col.length / 3, mean = p.col.reduce((a, b) => a + b, 0) / Math.max(1, n * 3) || 1;
+  for (let i = 0; i < n; i++) { const l = (p.col[i * 3] + p.col[i * 3 + 1] + p.col[i * 3 + 2]) / 3 / mean; for (let k = 0; k < 3; k++) p.col[i * 3 + k] += (to.color[k] * l - p.col[i * 3 + k]) * to.share; }
+}
+
 export function plantShapes(kind: PlantKind, s: PlantSize, seed: number, d: PlantDetail): Shapes {
-  const v = seed % VARIANTS, p0 = s.paint, key = [kind, s.dia, s.h, s.trunkH, s.trunkD, v, d].map((x) => (typeof x === 'number' ? Math.round(x) : x)).join('|') + `|${s.second?.join() ?? ''}|${p0 ? `${p0.color.map((c) => c.toFixed(4)).join()}/${p0.share.toFixed(2)}` : ''}`, hit = shapes.get(key);
+  const v = seed % VARIANTS, p0 = s.paint, key = [kind, s.dia, s.h, s.trunkH, s.trunkD, v, d].map((x) => (typeof x === 'number' ? Math.round(x) : x)).join('|') + `|${s.second?.join() ?? ''}|${told(p0)}|${told(s.bark)}`, hit = shapes.get(key);
   if (hit) { shapes.delete(key); shapes.set(key, hit); return hit; }
   const p = plant(kind, s, v * 977 + 13, d);
-  if (kind !== 'cactus' && kind !== 'agave' && kind !== 'hedge') fit(p, s, TREES.has(kind));
+  if (!OWN_SIZE.has(kind)) fit(p, s, TREES.has(kind));
+  if (s.bark?.share) dye(p.wood, s.bark);
   const out = { leaves: geometry(p.leaves, LEAF_TOP), wood: geometry(p.wood, 1) };
   shapes.set(key, out);
   while (shapes.size > KEEP) shapes.delete(shapes.keys().next().value!);

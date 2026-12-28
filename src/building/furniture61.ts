@@ -3,6 +3,7 @@
 // own simple shape too, so it can be used without a design, like every other item.
 
 import type { FurnItem, Part, PartColor } from './furniture';
+import { IN_A_POT, potOption } from './plants61';
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0, y0, x1, y1, z0, z1, c });
 const bc = (cx: number, cy: number, w: number, d: number, z0: number, z1: number, c: PartColor = 1): Part => box(cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2, z0, z1, c);
@@ -25,7 +26,7 @@ export const FURNITURE61: FurnItem[] = [
     { rooms: ['living', 'bedroom', 'office', 'any'], light: { type: 'point', z: 1380, power: 0.55 } }),
   I('planter', 'עציץ גדול (כלי)', 'decor', 'צמחים', 'עציץ כלי אדנית אגרטל רצפה צמח שתיל', [420, 420, 900], ['#e9e6df', '#5e8f4e', '#6b4f36'], 'ceramic', ['ceramic-white', null, null], ['כלי', 'צמח', 'אדמה'],
     (w, d, h) => { const p = Math.min(h * 0.5, 460), r = Math.min(w, d) / 2; return [...turned(0, 0, 0, p, (t) => r * (0.7 + 0.22 * t), 4, 1), cyl(0, 0, r * 0.84, p - 1, p + 2, 3), ...turned(0, 0, p, h, (t) => r * (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, 0.25 + t * 0.75))), 5, 2)]; },
-    { rooms: ['living', 'hall', 'any'] }),
+    { rooms: ['living', 'hall', 'any'], opts: [potOption('leaves', IN_A_POT)] }),
   I('chair-kids', 'כיסא לילדים', 'bedroom', 'חדר ילדים', 'כיסא ילדים קטן ספסל', [340, 340, 560], ['#e8c46a', '#d9b98c'], 'wood', ['fw-maple', 'fw-maple'], ['מושב', 'רגליים'],
     (w, d, h) => chair(0, 1, 0, w, d, h), { rooms: ['kids'] }),
   I('bistro-set', 'פינת בראנץ׳: שולחן ושני כיסאות', 'outdoor', 'ריהוט גן', 'שולחן בית קפה מרפסת בראנץ זוג כיסאות ביסטרו קפה', [620, 1750, 900], ['#3f5b52', '#3a3f45'], 'metal', ['black-matte', 'black-matte'], ['משטח ומושבים', 'רגליים'],

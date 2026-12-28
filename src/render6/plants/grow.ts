@@ -6,7 +6,7 @@
 import { rng } from '../noise';
 import { CARD, type CardName } from './cards';
 
-export interface PlantSize { dia: number; h: number; trunkH: number; trunkD: number; paint?: Paint; /** A second colour, as light (the leaves under the flowers of lavender). */ second?: [number, number, number] }
+export interface PlantSize { dia: number; h: number; trunkH: number; trunkD: number; paint?: Paint; /** A second colour, as light (the leaves under the flowers of lavender). */ second?: [number, number, number]; /** A colour chosen for the trunk and the branches. */ bark?: Paint }
 /** 0: far or a light view, 1: the working view, 2: close by and in the final render. */
 export type PlantDetail = 0 | 1 | 2;
 
@@ -155,6 +155,8 @@ interface TreeKind {
   layers: number; shell: number;
   /** How the twigs hang (−1 down … 1 up). */
   hang: number; bark: Tint; gnarl?: number; blossom?: { card: CardName; share: number };
+  /** Fruit: its colour as light (unless the plant is given a second one) and radius, mm. */
+  fruit?: { color: V3; r: number };
 }
 
 const TREES = {
@@ -162,14 +164,14 @@ const TREES = {
   oak: { outline: WIDE, cards: ['broad'], card: [0.1, 420, 950], layers: 5, shell: 0.45, hang: 0.2, bark: [0.26, 0.21, 0.165], gnarl: 0.5 },
   ficus: { outline: WIDE, cards: ['round', 'citrus'], card: [0.09, 420, 1050], layers: 5.2, shell: 0.5, hang: 0.05, bark: [0.36, 0.33, 0.29], gnarl: 0.4 },
   olive: { outline: ROUND, cards: ['olive'], card: [0.135, 380, 800], layers: 3.6, shell: 0.4, hang: 0.3, bark: [0.30, 0.27, 0.225], gnarl: 1 },
-  citrus: { outline: ROUND, cards: ['citrus'], card: [0.2, 300, 620], layers: 5, shell: 0.5, hang: 0.1, bark: [0.29, 0.25, 0.19] },
+  citrus: { outline: ROUND, cards: ['citrus'], card: [0.2, 300, 620], layers: 5, shell: 0.5, hang: 0.1, bark: [0.29, 0.25, 0.19], fruit: { color: [0.8, 0.27, 0.012], r: 42 } },
   jacaranda: { outline: WIDE, cards: ['petal'], card: [0.1, 380, 800], layers: 3.4, shell: 0.45, hang: 0.1, bark: [0.33, 0.28, 0.23], blossom: { card: 'broad', share: 0.1 } },
   pine: { outline: FLAT, cards: ['needle'], card: [0.098, 420, 820], layers: 7.5, shell: 0.2, hang: 0.55, bark: [0.33, 0.20, 0.125], gnarl: 0.3 },
 } satisfies Record<string, TreeKind>;
 /** Share of a card that is covered by leaves. */
 const COVER: Partial<Record<CardName, number>> = { broad: 0.36, round: 0.36, olive: 0.28, citrus: 0.36, needle: 0.33, scale: 0.4, fir: 0.22, box: 0.49, petal: 0.24, flower: 0.26 };
 
-export type PlantKind = keyof typeof TREES | 'poplar' | 'cypress' | 'conifer' | 'willow' | 'date' | 'fan' | 'shrub' | 'clipped' | 'cone' | 'hedge' | 'lavender' | 'rosemary' | 'oleander' | 'bougainvillea' | 'grass' | 'agave' | 'cactus' | 'bamboo' | 'flowers';
+export type PlantKind = keyof typeof TREES | 'poplar' | 'cypress' | 'conifer' | 'willow' | 'date' | 'fan' | 'shrub' | 'clipped' | 'cone' | 'hedge' | 'lavender' | 'rosemary' | 'oleander' | 'bougainvillea' | 'grass' | 'agave' | 'cactus' | 'bamboo' | 'areca' | 'snake' | 'leafy' | 'flowers';
 
 /** Blue-grey, dry… how the cards of a kind differ from the plant's colour. */
 const shade = (R: () => number, inside: number, warm = 0.12): Tint => { const v = (0.55 + 0.45 * inside) * (0.92 + 0.16 * R()), w = (R() - 0.35) * warm; return [v * (1 + w), v * (1 + w * 0.35), v * (1 - w)]; };
@@ -188,7 +190,7 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
   const g = grow(start, light, step, (s.trunkD / 2) * 0.8, 7, [0, 0, k.hang]), sw = swayAt(s.h);
   // The foot of the trunk is wider.
   for (let i = 0; i <= m; i++) g.r[i] = (s.trunkD / 2) * (0.8 + 0.2 * (1 - i / m) + 0.28 * Math.max(0, 1 - i * 1.6));
-  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 10, 14][d] : r > 40 ? [4, 6, 8][d] : [3, 4, 5][d]), [30, 12, 8][d], own(k.bark), (z) => sw(z) * 0.5);
+  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 9, 14][d] : r > 40 ? [4, 5, 8][d] : [3, 3, 5][d]), [30, 15, 8][d], own(k.bark), (z) => sw(z) * 0.5);
   // As many cards as it takes to cover the crown: first on the ends of the twigs, then along them.
   const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, want = Math.min([260, 1100, 2600][d], Math.round((k.layers * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)));
   const E = g.ends.length, T = g.twigs.length, nor = (v: V3) => unit([v[0] / rad, v[1] / rad, (v[2] - c[2]) / (H * 0.55) + 0.25]);
@@ -197,7 +199,19 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
     const a = i * 2.39996 + R() * 1.6, w: V3 = [Math.cos(a), Math.sin(a), R() * 0.8 - 0.4], up = unit(add(add(unit(add(e.dir, out, 0.8)), w, 0.85), [0, 0, 1], k.hang * 0.9)), z = size * (0.78 + R() * 0.5), b = k.blossom && R() < k.blossom.share ? k.blossom.card : k.cards[(R() * k.cards.length) | 0], t = shade(R, inside);
     card(leaves, b, add(e.at, up, -z * 0.22), up, add(add(out, [0, 0, 0.7]), w, 0.5), z, z, nor, b === k.blossom?.card ? own([GREEN[0] * t[0], GREEN[1] * t[1], GREEN[2] * t[2]]) : t, sw(e.at[2]), d === 2 ? 0.16 : 0, 0.3);
   }
+  // Fruit hangs in the outer leaves, more of it low down.
+  if (k.fruit && d) for (let i = 0, many = Math.min(d === 2 ? 90 : 46, Math.round((rad * H) / 42000)); i < many; i++) {
+    const t = 0.1 + 0.75 * R() ** 1.4, a = i * 2.39996 + R(), q = Math.max(0.2, k.outline(t)) * rad * (0.8 + 0.14 * R());
+    ball(leaves, [Math.cos(a) * q, Math.sin(a) * q, th + t * H], k.fruit.r * (0.85 + 0.3 * R()), d === 2 ? 10 : 6, own((s.second ?? k.fruit.color).map((v) => v * (0.85 + 0.3 * R())) as V3), sw(th + t * H));
+  }
   return { leaves, wood: bark };
+}
+
+/** A small round thing of one colour. */
+function ball(p: Part, at: V3, r: number, n: number, tint: Tint, sway: number) {
+  const o = count(p), m = Math.max(3, n >> 1), c = over(tint, 'solid', p.paint);
+  for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) { const b = (j / m) * Math.PI, a = (i / n) * Math.PI * 2, q: V3 = [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a), -Math.cos(b)]; p.pos.push(...add(at, q, r)); p.nor.push(...q); p.uv.push(CARD.solid.u0, CARD.solid.v0); p.col.push(...c); p.sway.push(sway); }
+  for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = o + j * (n + 1) + i; p.idx.push(a, a + 1, a + n + 2, a, a + n + 2, a + n + 1); }
 }
 
 /** How far a point of a plant moves in the wind (mm): the higher the more. */
@@ -283,12 +297,32 @@ function bush(b: Bush, s: PlantSize, seed: number, d: PlantDetail): Plant {
 
 /** Colours of flowers in a mixed group, as light: pink, white, yellow, violet, red. */
 const BLOOM: V3[] = [[0.72, 0.16, 0.34], [0.85, 0.83, 0.78], [0.85, 0.56, 0.05], [0.33, 0.13, 0.55], [0.62, 0.05, 0.05]];
+/** An open flower: six petals around a yellow middle. */
+function daisy(p: Part, at: V3, dir: V3, r: number, tint: Tint, sway: number, turn: number) {
+  const s = unit(cross(dir, [0.31, 0.95, 0.1])), t = cross(dir, s), P = 6, c = over(tint, 'solid', p.paint), mid = over(own([0.7, 0.42, 0.03]), 'solid', p.paint);
+  const put = (x: number, y: number, z: number, col: V3) => { p.pos.push(...add(add(add(at, s, x * r), t, y * r), dir, z * r)); p.nor.push(...unit(add(dir, [s[0] * x + t[0] * y, s[1] * x + t[1] * y, s[2] * x + t[2] * y], 0.5))); p.uv.push(CARD.solid.u0, CARD.solid.v0); p.col.push(...col); p.sway.push(sway); return count(p) - 1; };
+  for (let i = 0; i < P; i++) {
+    const a = turn + (i / P) * 6.2832, k = 0.5, x = Math.cos(a), y = Math.sin(a), o = put(x * 0.16, y * 0.16, 0.05, c);
+    put(Math.cos(a - k) * 0.78, Math.sin(a - k) * 0.78, 0.16, c); put(x * 1.06, y * 1.06, 0.1, c); put(Math.cos(a + k) * 0.78, Math.sin(a + k) * 0.78, 0.16, c);
+    p.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  }
+  const o = put(0, 0, 0.26, mid);
+  for (let i = 0; i < 5; i++) put(Math.cos(i * 1.2566) * 0.27, Math.sin(i * 1.2566) * 0.27, 0.12, mid);
+  for (let i = 0; i < 5; i++) p.idx.push(o, o + 1 + i, o + 1 + ((i + 1) % 5));
+}
+
 /** Upright tufts: lavender, ornamental grass, flowers in a bed. */
 function tuft(s: PlantSize, seed: number, d: PlantDetail, k: 'spike' | 'grass' | 'flower'): Plant {
   const R = rng(seed + 41), leaves = part(s.paint), rad = s.dia / 2, sw = swayAt(s.h * 2), n = k === 'grass' ? [8, 18, 34][d] : [10, 24, 46][d], mixed = k === 'flower' && s.paint!.share < 0.5;
-  if (k !== 'grass') for (let i = 0; i < n; i++) { const a = i * 2.4, q = rad * 0.75 * Math.sqrt((i + 0.5) / n), h = s.h * (0.5 + 0.2 * R()); card(leaves, k === 'spike' ? 'grass' : 'round', [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * 0.5, Math.sin(a) * 0.5, 1], [Math.sin(a), -Math.cos(a), 0.2], h * 1.1, h, unit([Math.cos(a), Math.sin(a), 1]), own(s.second ?? (k === 'spike' ? [0.2, 0.235, 0.15] : [0.09, 0.16, 0.045])), sw(h), 0.1); }
+  if (k !== 'grass') for (let i = 0; i < n; i++) { const a = i * 2.4, q = rad * 0.75 * Math.sqrt((i + 0.5) / n), h = s.h * (0.5 + 0.2 * R()), ln = Math.min(0.5, (rad * 0.5) / h); card(leaves, k === 'spike' ? 'grass' : 'round', [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * ln, Math.sin(a) * ln, 1], [Math.sin(a), -Math.cos(a), 0.2], Math.min(h * 1.1, rad * 1.1), h, unit([Math.cos(a), Math.sin(a), 1]), own(s.second ?? (k === 'spike' ? [0.2, 0.235, 0.15] : [0.09, 0.16, 0.045])), sw(h), 0.1); }
   for (let i = 0; i < n; i++) {
     const a = i * 2.39996 + R() * 0.4, q = rad * (k === 'grass' ? 0.25 : 0.55) * Math.sqrt((i + 0.5) / n), ln = (k === 'grass' ? 0.6 : 0.42) * Math.sqrt((i + 0.5) / n), h = s.h * (0.82 + 0.22 * R()), t = shade(R, 0.6 + 0.4 * R(), 0.06);
+    if (k === 'flower' && d) {
+      // Each group of flowers is of one kind, a few of them together.
+      const c0 = mixed ? own(BLOOM[(R() * BLOOM.length) | 0]) : t, many = d === 2 ? 5 : 4;
+      for (let j = 0; j < many; j++) { const g = R() * 6.28, o = rad * 0.16 * Math.sqrt(R()), x = Math.cos(a) * q * 1.62 + Math.cos(g) * o, y = Math.sin(a) * q * 1.62 + Math.sin(g) * o, out = Math.hypot(x, y) / rad; daisy(leaves, [x, y, s.h * (0.78 + 0.22 * R() - 0.22 * out * out)], unit([x / rad * 0.8 + (R() - 0.5) * 0.7, y / rad * 0.8 + (R() - 0.5) * 0.7, 1]), Math.min(38, Math.max(14, s.h * 0.075)) * (0.8 + 0.4 * R()), own(c0.map((v) => Math.abs(v) * (0.85 + 0.3 * R())) as V3), sw(h), R() * 6); }
+      continue;
+    }
     if (k === 'flower') { card(leaves, 'flower', [Math.cos(a) * q * 1.5, Math.sin(a) * q * 1.5, h * 0.8], [Math.cos(a + 1), Math.sin(a + 1), 0.25 * R()], [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 1], s.h * 0.9, s.h * 0.9, [0, 0, 1], mixed ? own(BLOOM[(R() * BLOOM.length) | 0].map((c) => c * (0.9 + 0.2 * R())) as V3) : t, sw(h), 0); continue; }
     card(leaves, k, [Math.cos(a) * q, Math.sin(a) * q, 0], [Math.cos(a) * ln, Math.sin(a) * ln, 1], [Math.sin(a) + (R() - 0.5), -Math.cos(a), 0], k === 'grass' ? h * 1.05 : h * 0.95, h, unit([Math.cos(a) * 0.8, Math.sin(a) * 0.8, 1]), t, sw(s.h) * 1.5, d ? 0.12 : 0);
   }
@@ -299,7 +333,7 @@ function tuft(s: PlantSize, seed: number, d: PlantDetail, k: 'spike' | 'grass' |
 function agave(s: PlantSize, seed: number, d: PlantDetail): Plant {
   const R = rng(seed + 51), leaves = part(s.paint), n = [14, 26, 38][d], rad = s.dia / 2, seg = [3, 5, 8][d];
   for (let i = 0; i < n; i++) {
-    const t = i / n, el = 1.45 - 1.25 * t, a = i * 2.39996, L = Math.hypot(rad, s.h * 0.5) * (0.62 + 0.4 * Math.sin(Math.PI * (0.25 + t * 0.6))), w = L * 0.16, dir: V3 = [Math.cos(a) * Math.cos(el), Math.sin(a) * Math.cos(el), Math.sin(el)], side = unit(cross(dir, [0, 0, 1])), up = unit(cross(side, dir)), v = 0.82 + 0.3 * R(), o = count(leaves);
+    const t = i / n, el = 1.45 - 1.25 * t + (R() - 0.5) * 0.12, a = i * 2.39996 + (R() - 0.5) * 0.3, L = Math.hypot(rad, s.h * 0.5) * (0.62 + 0.4 * Math.sin(Math.PI * (0.25 + t * 0.6))) * (0.94 + 0.1 * R()), w = L * 0.16, dir: V3 = [Math.cos(a) * Math.cos(el), Math.sin(a) * Math.cos(el), Math.sin(el)], side = unit(cross(dir, [0, 0, 1])), up = unit(cross(side, dir)), v = 0.82 + 0.3 * R(), o = count(leaves);
     for (let j = 0; j <= seg; j++) for (const u of [-1, 0, 1]) {
       const q = j / seg, ww = w * Math.sin(Math.PI * Math.min(1, 0.16 + q * 0.84) ** 0.75) * (q > 0.98 ? 0.02 : 1), e = v * (u ? 1.22 : 0.9) * (0.75 + 0.25 * Math.min(1, q * 3));
       leaves.pos.push(...add(add(add([0, 0, s.h * 0.05], dir, L * q), side, u * ww * 0.5), up, Math.abs(u) * ww * 0.32 - q * q * L * 0.1)); leaves.nor.push(...unit(add(up, side, -u * 0.55))); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...over([e, e, e * 0.98], 'solid', leaves.paint)); leaves.sway.push(0);
@@ -333,6 +367,56 @@ function bamboo(s: PlantSize, seed: number, d: PlantDetail): Plant {
   return { leaves, wood: w };
 }
 
+/** A house palm: thin canes from the pot, each ending in a frond that bows outwards. */
+function areca(s: PlantSize, seed: number, d: PlantDetail): Plant {
+  const R = rng(seed + 101), leaves = part(s.paint), w = part(), n = [11, 20, 30][d], rad = s.dia / 2, sw = swayAt(s.h * 1.6);
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.3) / n, a = i * 2.39996 + R() * 0.4, el = 1.44 - 0.8 * t - 0.1 * R(), out: V3 = [Math.cos(a) * Math.cos(el), Math.sin(a) * Math.cos(el), Math.sin(el)], q = rad * 0.2 * Math.sqrt(t), L = s.h * (1 - 0.46 * t) * (0.9 + 0.14 * R()), cane = L * (0.26 + 0.14 * R()), foot: V3 = [Math.cos(a) * q, Math.sin(a) * q, 0], top = add(foot, out, cane), k = [2, 3, 5][d];
+    tube(w, Array.from({ length: k + 1 }, (_, j) => add(foot, out, (cane * 1.06 * j) / k)), Array.from({ length: k + 1 }, (_, j) => Math.max(2.2, s.h * 0.0048 * (1 - (0.45 * j) / k))), [3, 5, 7][d], own([0.27, 0.3, 0.085]), sw);
+    frond(leaves, 'palm', top, out, L - cane, Math.min(rad * 1.15, (L - cane) * 0.62), 1.0 + 0.55 * t + 0.35 * R(), [3, 6, 10][d], shade(R, 0.6 + 0.4 * (1 - t * 0.6), 0.1), sw(s.h) * 1.3, 0.16);
+  }
+  return { leaves, wood: w };
+}
+
+/** A house plant of large single leaves, each on a stalk of its own that bows outwards. */
+function leafy(s: PlantSize, seed: number, d: PlantDetail): Plant {
+  const R = rng(seed + 121), leaves = part(s.paint), w = part(), rad = s.dia / 2, n = Math.min([14, 34, 60][d], Math.max(9, Math.round([10, 20, 28][d] * Math.max(1, s.h / s.dia)))), seg = [3, 6, 10][d], cols = d ? [-1, -0.5, 0, 0.5, 1] : [-1, 0, 1], m = cols.length, sw = swayAt(s.h * 1.6), size = Math.min(s.dia * 0.44, s.h * 0.42);
+  for (let i = 0; i < n; i++) {
+    // The young leaves stand in the middle, the old ones hang at the rim.
+    const t = (i + 0.4) / n, a = i * 2.39996 + R() * 0.5, L = size * (0.72 + 0.35 * R()) * (0.8 + 0.3 * t), z1 = s.h * (0.98 - 0.72 * t ** 1.15) - L * 0.35 * (1 - t), q1 = Math.max(rad * 0.08, (rad - L * 0.62) * Math.sqrt(t)), o3: V3 = [Math.cos(a), Math.sin(a), 0], side: V3 = [-o3[1], o3[0], 0], foot: V3 = [o3[0] * rad * 0.06, o3[1] * rad * 0.06, 0], tip: V3 = [o3[0] * q1, o3[1] * q1, Math.max(s.h * 0.08, z1)], mid = add(mix(foot, tip, 0.55), [0, 0, s.h * 0.05]), k = [2, 4, 7][d], pts: V3[] = [];
+    for (let j = 0; j <= k; j++) { const u = j / k; pts.push(mix(mix(foot, mid, u), mix(mid, tip, u), u)); }
+    tube(w, pts, pts.map((_, j) => Math.max(1.4, size * 0.016 * (1.2 - (0.5 * j) / k))), [3, 5, 7][d], own([0.2, 0.27, 0.075]), sw);
+    let el = 0.75 - 1.05 * t + (R() - 0.5) * 0.4, at = tip; const o = count(leaves), W = L * (0.3 + 0.05 * R()), v = shade(R, 0.55 + 0.45 * (1 - t), 0.14), droop = 0.9 + 0.7 * t + 0.4 * R(), turn = (R() - 0.5) * 0.5;
+    for (let j = 0; j <= seg; j++) {
+      const z = j / seg, dir = unit(add(add([0, 0, Math.sin(el)], o3, Math.cos(el)), side, turn * z)), up = unit(cross(dir, side)), half = W * Math.sin(Math.PI * Math.min(1, 0.04 + z * 0.96) ** 0.72) ** 0.85;
+      for (const u of cols) {
+        const e = u === 0 ? 1.5 : Math.abs(u) < 0.9 ? 0.94 : 1.04;
+        leaves.pos.push(...add(add(at, side, u * half), up, Math.abs(u) * half * 0.22 + (Math.abs(u) > 0.9 ? Math.sin(z * 14 + i) * half * 0.05 : 0))); leaves.nor.push(...unit(add(up, side, -u * 0.45))); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...over([v[0] * e, v[1] * e, v[2] * e], 'solid', leaves.paint)); leaves.sway.push(sw(at[2]) * (1 + z));
+      }
+      at = add(at, dir, L / seg); el -= droop / seg;
+    }
+    for (let j = 0; j < seg; j++) for (let c = 0; c + 1 < m; c++) { const b = o + j * m + c; leaves.idx.push(b, b + 1, b + m + 1, b, b + m + 1, b + m); }
+  }
+  return { leaves, wood: w };
+}
+
+/** Stiff leaves like swords, banded across, with a pale edge (a snake plant). */
+function swords(s: PlantSize, seed: number, d: PlantDetail): Plant {
+  const R = rng(seed + 111), leaves = part(s.paint), n = [9, 15, 20][d], seg = [5, 14, 26][d], rad = s.dia / 2, cols = d ? [-1, -0.8, 0, 0.8, 1] : [-1, 0, 1], m = cols.length;
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.4) / n, a = i * 2.39996 + R() * 0.7, q = rad * 0.34 * Math.sqrt(t), L = s.h * (0.99 - 0.52 * t ** 1.3 * (0.5 + 0.7 * R())), w = Math.min(rad * 0.44, s.h * 0.1) * (0.85 + 0.3 * R()), lean = 0.04 + 0.2 * t + 0.05 * R(), turn = R() * 6.28, twist = (R() - 0.5) * 1.8, wave = R() * 6.28, dir: V3 = [Math.cos(a) * Math.sin(lean), Math.sin(a) * Math.sin(lean), Math.cos(lean)], o = count(leaves), v = 0.85 + 0.3 * R();
+    for (let j = 0; j <= seg; j++) {
+      const z = j / seg, g = turn + twist * z, side = unit(cross([Math.sin(g), -Math.cos(g), 0], dir)), up = unit(cross(side, dir)), half = (w / 2) * (0.5 + 0.5 * Math.min(1, z * 2.6)) * Math.sqrt(Math.max(0, 1 - Math.max(0, (z - 0.45) / 0.55) ** 2.4)), at = add(add([Math.cos(a) * q, Math.sin(a) * q, 0], dir, z * L), up, Math.sin(z * 3 + wave) * L * 0.012), band = 0.72 + 0.42 * Math.max(0, Math.sin(z * L * 0.09 + wave + Math.sin(z * L * 0.023) * 2)) ** 2;
+      for (const u of cols) {
+        const rim = Math.abs(u) > 0.9 && d > 0, e = v * (rim ? 1 : band * (Math.abs(u) > 0.5 ? 1.05 : 0.92));
+        leaves.pos.push(...add(add(at, side, u * half), up, Math.abs(u) * half * 0.34)); leaves.nor.push(...unit(add(up, side, -u * 0.5))); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...over(rim ? own([0.42 * e, 0.44 * e, 0.13 * e]) : [e, e, e], 'solid', leaves.paint)); leaves.sway.push(0);
+      }
+    }
+    for (let j = 0; j < seg; j++) for (let k = 0; k + 1 < m; k++) { const b = o + j * m + k; leaves.idx.push(b, b + 1, b + m + 1, b, b + m + 1, b + m); }
+  }
+  return { leaves, wood: part() };
+}
+
 /** A straight clipped hedge along x: length, depth and height; cards of small leaves over a dark body. */
 export function hedge(L: number, D: number, H: number, seed: number, d: PlantDetail, paint?: Paint): Plant {
   const R = rng(seed + 81), leaves = part(paint), size = Math.max(200, Math.min(420, Math.min(D, H) * 0.7)) * (d ? 1 : 1.4), x = L / 2 - 30, y = D / 2 - 35, z = H - 35;
@@ -345,10 +429,10 @@ export function hedge(L: number, D: number, H: number, seed: number, d: PlantDet
     const o = count(leaves);
     for (const v of q) { leaves.pos.push(...add(v, f.n, -70)); leaves.nor.push(...f.n); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...DARK); leaves.sway.push(0); }
     leaves.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-    const n = Math.min(4000, Math.max(3, Math.round(((f.l * f.h) / (size * size)) * [2.6, 4.8, 7.5][d])));
+    const n = Math.min(4000, Math.max(3, Math.round(((f.l * f.h) / (size * size)) * [2.6, 4.8, 7.5][d]))), in1 = Math.min(f.l, size) * 0.24, in2 = Math.min(f.h, size) * 0.24;
     for (let i = 0; i < n; i++) {
-      // An even spread over the face (R2 sequence).
-      const a = (0.5 + i * 0.7548776662) % 1, b = (0.5 + i * 0.5698402909) % 1, at = add(add(f.o, f.u, a * f.l), f.v, b * f.h), g = R() * 6.28, j: V3 = [R() - 0.5, R() - 0.5, R() - 0.5], face = unit(add(f.n, j, 0.55)), up = unit(add([f.u[0] * Math.cos(g) + f.v[0] * Math.sin(g), f.u[1] * Math.cos(g) + f.v[1] * Math.sin(g), f.u[2] * Math.cos(g) + f.v[2] * Math.sin(g)], f.n, 0.12)), s = size * (0.8 + 0.4 * R());
+      // An even spread over the face (R2 sequence), so far in from its edges that the leaves end there.
+      const a = (0.5 + i * 0.7548776662) % 1, b = (0.5 + i * 0.5698402909) % 1, at = add(add(f.o, f.u, in1 + a * (f.l - 2 * in1)), f.v, b * (f.h - in2)), g = R() * 6.28, j: V3 = [R() - 0.5, R() - 0.5, R() - 0.5], face = unit(add(f.n, j, 0.55)), up = unit(add([f.u[0] * Math.cos(g) + f.v[0] * Math.sin(g), f.u[1] * Math.cos(g) + f.v[1] * Math.sin(g), f.u[2] * Math.cos(g) + f.v[2] * Math.sin(g)], f.n, 0.12)), s = size * (0.8 + 0.4 * R());
       card(leaves, 'box', add(add(at, up, -s / 2), f.n, -15 + R() * 30), up, face, s, s, unit(add(f.n, [0, 0, 0.25])), shade(R, 0.72 + 0.28 * (f.n[2] > 0 ? 1 : b)), 6, 0, 0.25);
     }
   }
@@ -356,7 +440,7 @@ export function hedge(L: number, D: number, H: number, seed: number, d: PlantDet
 }
 
 /** Leaves in the sun are a little yellower than the pictures; no two plants have quite the same green. */
-const LEAF: Partial<Record<PlantKind, V3>> = { oak: [1.08, 0.86, 0.9], ficus: [0.95, 0.82, 0.9], pine: [1.2, 0.95, 0.95], cypress: [1.05, 0.9, 0.9], clipped: [1.05, 0.92, 0.9], cone: [1.05, 0.92, 0.9], hedge: [1.08, 0.95, 0.9], olive: [0.95, 0.9, 0.95] };
+const LEAF: Partial<Record<PlantKind, V3>> = { oak: [1.08, 0.86, 0.9], ficus: [0.95, 0.82, 0.9], pine: [1.2, 0.95, 0.95], cypress: [1.05, 0.9, 0.9], clipped: [1.05, 0.92, 0.9], cone: [1.05, 0.92, 0.9], hedge: [1.08, 0.95, 0.9], olive: [0.95, 0.9, 0.95], areca: [0.86, 1.02, 0.7] };
 
 export function plant(kind: PlantKind, s0: PlantSize, seed: number, d: PlantDetail): Plant {
   const L = LEAF[kind] ?? [1.15, 0.92, 0.92], H = rng(seed + 91), y = 0.9 + 0.22 * H(), v = 0.92 + 0.16 * H(), s: PlantSize = { ...s0, paint: { ...(s0.paint ?? NATURAL), leaf: [L[0] * y * v, L[1] * v, L[2] * v] } };
@@ -373,6 +457,9 @@ export function plant(kind: PlantKind, s0: PlantSize, seed: number, d: PlantDeta
     case 'agave': return agave(s, seed, d);
     case 'cactus': return cactus(s, seed, d);
     case 'bamboo': return bamboo(s, seed, d);
+    case 'areca': return areca(s, seed, d);
+    case 'snake': return swords(s, seed, d);
+    case 'leafy': return leafy(s, seed, d);
     case 'hedge': return hedge(s.dia, s.trunkD || 600, s.h, seed, d, s.paint);
     default: return kind in TREES ? tree(TREES[kind as keyof typeof TREES], s, seed, d) : bush(BUSH[kind] ?? BUSH.shrub, s, seed, d);
   }

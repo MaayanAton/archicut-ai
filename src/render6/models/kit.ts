@@ -175,7 +175,7 @@ export class Builder {
       mesh.userData.id = id;
       group.add(mesh);
     }
-    for (const o of this.extra) { o.userData.id = id; group.add(o); }
+    for (const o of this.extra) { o.traverse((x) => { x.userData.id = id; }); group.add(o); }
     for (const [m, list] of this.by) {
       const merged = mergeList(list);
       if (!merged) continue;

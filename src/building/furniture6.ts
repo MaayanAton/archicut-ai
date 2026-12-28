@@ -4,6 +4,7 @@
 // A pool's basin goes below the floor (negative heights): the ground around it is cut open in 3D.
 
 import type { FurnItem, Part, PartColor } from './furniture';
+import { IN_A_BOX, potOption } from './plants61';
 
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: PartColor = 1): Part => ({ t: 'box', x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), z0, z1, c });
 const bc = (cx: number, cy: number, w: number, d: number, z0: number, z1: number, c: PartColor = 1): Part => box(cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2, z0, z1, c);
@@ -90,7 +91,7 @@ export const FURNITURE6: FurnItem[] = [
   I('garden-armchair', 'כורסת גן', 'ריהוט גן', 'כורסת גן מרפסת חוץ', [850, 850, 700], 0, ['#e9e4da', '#5c5f63'], 'fabric', (w, d, h) => gardenSofa(w, d, h, 1), { mats: ['linen', 'aluminium'], slots: ['כרית', 'מסגרת'] }),
   I('garden-table', 'שולחן אוכל לגינה', 'ריהוט גן', 'שולחן גן חוץ אוכל מרפסת', [2000, 950, 740], 0, ['#9a7a55', '#3a3f45'], 'wood', (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, h - 40, h, 1), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => bc((sx * (w - 160)) / 2, (sy * (d - 160)) / 2, 60, 60, 0, h - 40, 2))], { mats: ['fw-teak', 'black-matte'], slots: ['משטח', 'רגליים'] }),
   I('parasol', 'שמשייה', 'ריהוט גן', 'שמשייה צל חוץ', [2700, 2700, 2500], 0, ['#ece6d8', '#6b6f74'], 'fabric', (w, _d, h) => [cyl(0, 0, 280, 0, 60, 2), cyl(0, 0, 25, 60, h, 2), ...[0, 1, 2, 3].map((k) => cyl(0, 0, (w / 2) * (1 - k / 4), h - 380 + k * 90, h - 380 + (k + 1) * 90, 1))], { mats: ['linen', 'aluminium'], slots: ['בד', 'עמוד'] }),
-  I('planter-box', 'אדנית עם צמחים', 'צמחייה', 'אדנית עציץ צמחים', [1200, 450, 900], 0, ['#4a4d52', '#5b8f4a'], 'concrete', (w, d) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, 500, 1), box(-w / 2 + 40, -d / 2 + 40, w / 2 - 40, d / 2 - 40, 500, 520, 'soil'), ...[-0.3, 0, 0.3].map((k) => cyl(k * w, 0, d * 0.42, 520, 900, 'leaf'))], { mats: ['concrete', null], slots: ['אדנית', 'צמחים'] }),
+  I('planter-box', 'אדנית עם צמחים', 'צמחייה', 'אדנית עציץ צמחים', [1200, 450, 900], 0, ['#4a4d52', '#5b8f4a'], 'concrete', (w, d, h) => { const z = Math.min(500, h * 0.6); return [box(-w / 2, -d / 2, w / 2, d / 2, 0, z, 1), box(-w / 2 + 40, -d / 2 + 40, w / 2 - 40, d / 2 - 40, z, z + 20, 'soil'), ...[-0.3, 0, 0.3].map((k) => cyl(k * w, 0, d * 0.42, z + 20, h, 'leaf'))]; }, { mats: ['concrete', null], slots: ['אדנית', 'צמחים'], opts: [potOption('shrubs', IN_A_BOX)] }),
   I('tree-olive', 'עץ זית', 'צמחייה', 'עץ זית גינה', [3500, 3500, 4500], 0, ['#7d8a5a', '#6e5a44'], 'plant', (w, _d, h) => tree(w, h, 'olive'), { slots: ['עלווה', 'גזע'] }),
   I('tree-palm', 'עץ דקל', 'צמחייה', 'דקל תמר גינה', [4000, 4000, 7000], 0, ['#5d8a3e', '#8a7458'], 'plant', (w, _d, h) => tree(w, h, 'palm'), { slots: ['כפות', 'גזע'] }),
   I('tree-citrus', 'עץ הדר (לימון)', 'צמחייה', 'עץ לימון הדר תפוז', [2200, 2200, 3000], 0, ['#4f7f38', '#6e5a44'], 'plant', (w, _d, h) => tree(w, h, 'citrus'), { slots: ['עלווה', 'גזע'] }),

@@ -9,6 +9,7 @@ import { designOf, designParts } from '../library/designs';
 import { FURNITURE4 } from './furniture4';
 import { FURNITURE6 } from './furniture6';
 import { FURNITURE61 } from './furniture61';
+import { IN_A_POT, PLANT_ITEMS, potOption } from './plants61';
 import { SPA_ITEMS } from './spa';
 import { basinOutline, basinParts, sinkBowls, sinkParts, tapAt } from './fixtures';
 
@@ -232,7 +233,7 @@ const BASE_FURNITURE: FurnItem[] = [
   { kind: 'ceiling-lamp', label: 'גוף תאורה תלוי', cat: 'other', keywords: 'תאורה מנורה גוף תאורה', w: 450, d: 450, h: 600, elev: 1900, color: '#e0b04a', color2: '#2f3a44', material: 'metal', above: true, parts: (w, _d, h) => [cyl(0, 0, 8, h * 0.4, h, 'dark'), cyl(0, 0, w / 2, 0, h * 0.4, 1)] },
   { kind: 'floor-lamp', hidden: true, label: 'מנורה עומדת', cat: 'other', keywords: 'מנורה עומדת תאורה', w: 400, d: 400, h: 1650, elev: 0, color: '#f4f1ea', color2: '#2f3a44', material: 'fabric', parts: (w, _d, h) => [cyl(0, 0, w * 0.35, 0, 25, 'dark'), cyl(0, 0, 12, 25, h - 300, 'dark'), cyl(0, 0, w / 2, h - 300, h, 1)] },
   { kind: 'curtain', label: 'וילון', cat: 'other', keywords: 'וילון', w: 2000, d: 120, h: 2500, elev: 0, color: '#e8e2d6', color2: '#8e959c', material: 'fabric', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h - 40, 1), cyl(-w / 2, 0, 12, h - 40, h, 'metal'), box(-w / 2, -10, w / 2, 10, h - 30, h - 10, 'metal')], lines: (w, d) => { const out: [number, number, number, number][] = []; const n = Math.max(3, Math.round(w / 150)); for (let i = 0; i < n; i++) { const x0 = -w / 2 + (w * i) / n, x1 = -w / 2 + (w * (i + 0.5)) / n, x2 = -w / 2 + (w * (i + 1)) / n; out.push([x0, -d / 2, x1, d / 2], [x1, d / 2, x2, -d / 2]); } return out; } },
-  { kind: 'plant', label: 'עציץ', cat: 'other', keywords: 'עציץ צמח', w: 500, d: 500, h: 1200, elev: 0, color: '#5e8f4e', color2: '#b5654a', material: 'plant', parts: (w, _d, h) => [cyl(0, 0, w * 0.32, 0, h * 0.3, 2), cyl(0, 0, w / 2, h * 0.3, h, 1)] },
+  { kind: 'plant', label: 'עציץ', cat: 'other', keywords: 'עציץ צמח', w: 500, d: 500, h: 1200, elev: 0, color: '#5e8f4e', color2: '#b5654a', material: 'plant', parts: (w, _d, h) => [cyl(0, 0, w * 0.32, 0, h * 0.3, 2), cyl(0, 0, w / 2, h * 0.3, h, 1)], opts: [potOption('areca', IN_A_POT)] },
   { kind: 'shelf', label: 'מדף', cat: 'other', keywords: 'מדף קיר', w: 1000, d: 250, h: 30, elev: 1400, color: '#a9784a', color2: '#a9784a', material: 'wood', parts: (w, d, h) => [box(-w / 2, -d / 2, w / 2, d / 2, 0, h, 1)] },
   { kind: 'work-desk', label: 'שולחן עבודה', cat: 'other', keywords: 'שולחן עבודה משרד', w: 1600, d: 800, h: 750, elev: 0, color: '#ece9e4', color2: '#2f3a44', material: 'wood', parts: (w, d, h) => table(w, d, h, 30) },
   { kind: 'office-chair', label: 'כיסא משרדי', cat: 'other', keywords: 'כיסא משרד', w: 600, d: 600, h: 1000, elev: 0, color: '#2f3a44', color2: '#2f3a44', material: 'fabric', parts: (w, d, h) => [cyl(0, 0, w / 2 - 20, 0, 40, 'dark'), cyl(0, 0, 30, 40, 430, 'metal'), box(-w / 2 + 50, -d / 2 + 50, w / 2 - 50, d / 2 - 60, 430, 500, 1), box(-w / 2 + 70, d / 2 - 100, w / 2 - 70, d / 2 - 40, 500, h, 1)] },
@@ -240,7 +241,7 @@ const BASE_FURNITURE: FurnItem[] = [
 ];
 
 /** The whole catalogue: the 3.0 items (unchanged) and the 4.0 items. */
-export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6, ...SPA_ITEMS, ...FURNITURE61];
+export const FURNITURE: FurnItem[] = [...BASE_FURNITURE, ...FURNITURE4, ...FURNITURE6, ...SPA_ITEMS, ...FURNITURE61, ...PLANT_ITEMS];
 /** 5.0: items offered in the library (hidden ones stay valid for existing projects). */
 export const LIBRARY: FurnItem[] = FURNITURE.filter((f) => !f.hidden);
 
