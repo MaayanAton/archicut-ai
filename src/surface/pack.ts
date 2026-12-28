@@ -22,6 +22,20 @@ export class Packer {
     return new Packer(x);
   }
 
+  /** Packs one size of a picture that was made elsewhere. */
+  one(col: Uint8Array, slope: Uint8Array | null, w: number, h: number): Level {
+    const x = this.x, at = x.mark(), b = Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+    const put = (a: Uint8Array) => { const p = x.alloc(a.length); if (!p) throw new Error('memory'); new Uint8Array(x.memory.buffer, p, a.length).set(a); return p; };
+    try {
+      const c = put(col), s = slope ? put(slope) : 0, o = x.alloc(b), take = () => new Uint8Array(x.memory.buffer, o, b).slice();
+      if (!o) throw new Error('memory');
+      x.bc7(c, w, h, o);
+      const l: Level = { w, h, col: take(), slope: null };
+      if (s) { x.bc5(s, w, h, o); l.slope = take(); }
+      return l;
+    } finally { x.release(at); }
+  }
+
   /** All sizes of a picture, from the full one down to one pixel. `gain`: slope that the value 127 stands for. */
   levels(col: Uint8Array, slope: Uint8Array | null, w: number, h: number, gain: number, packed: boolean): Level[] {
     const x = this.x, at = x.mark(), out: Level[] = [], n = w * h;

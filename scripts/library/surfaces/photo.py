@@ -34,6 +34,8 @@ S = {
     'sandstone': ('af/sandstone_cracks_2k_jpg/sandstone_cracks_diff_2k.jpg', (0, 0, 1, 1), 0, (1024, 1024), (1600, 1600), 0.4, 74, '=', 0),
     'soil':      ('af/forrest_ground_03_2k_jpg/forrest_ground_03_diff_2k.jpg', (0, 0, 1, 1), 0, (1024, 1024), (1500, 1500), 0.5, 70, '=', 0),
     'rust':      ('ph/floor.concrete_c.png', (0, 0, 1, 1), 0, (512, 512), (900, 900), 0.4, 86, '=', 0),
+    # ---- bark (Poly Haven, as packed in the npm package @dgreenheck/ez-tree 1.1.0); runs upwards
+    'bark':      ('bark/bark_willow_02_c.jpg', (0, 0, 1, 1), 0, (768, 768), (900, 900), 0.6, 72, '=', 1),
     'brushed':   ('af/Metal009_2K-JPG/Metal009_2K_Color.jpg', (0, 0, 1, 0.5), 0, (1024, 512), (400, 200), 0.6, 70, 'xy', 1),
     # ---- cloth and leather (ABO)
     'linen':     ('abo/A1HPMkwsUGL.jpg', (0.08, 0.08, 0.92, 0.92), 0, (1024, 1024), (300, 300), 0.85, 70, 'xy', 0),

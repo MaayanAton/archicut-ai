@@ -42,6 +42,7 @@ import { QUALITY, type QualityMode } from './quality';
 import type { LandscapeId } from './landscape';
 import { setTextureQuality } from '../materials/three';
 import { drawnFully, packSurfaces, setSurfaceDetail, surfaceStats } from '../surface/store';
+import { hedgeMeshes, paintOf, plantMeshes, SITE_PLANTS, type PlantDetail, type PlantSize } from './plants/plants';
 import { envOf, vizFrom } from '../ui/view3d/viz';
 import { extractScene, sceneBytes } from '../tracer/extract';
 import { renderSource, traceCamera, traceInput } from '../tracer/input';
@@ -152,7 +153,7 @@ async function site(d: SiteData, s: Shot = {}) {
   const layers = sThree.surfaceLayers(m);
   for (const it of m.items) {
     const green = s.look !== 'v5' && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
-    const g = sThree.elementGroup(it.e.id, it.s, m.terrain, tg.step, green ? { kind: it.e.kind, wind: false } : undefined, layers.get(it.s));
+    const g = sThree.elementGroup(it.e.id, it.s, m.terrain, tg.step, green ? { kind: it.e.kind, wind: false, e: it.e, detail: s.q === 'pro' ? 2 : 1 } : undefined, layers.get(it.s));
     g.userData.lab = true;
     e.scene.add(g);
   }
@@ -162,6 +163,30 @@ async function site(d: SiteData, s: Shot = {}) {
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);
+}
+
+/** Plants of the site library side by side on plain ground; k: a kind, or a hedge (then dia is its length and trunkD its width). */
+async function plants(list: { k: string; x: number; y: number; dia?: number; h?: number; trunkH?: number; trunkD?: number; color?: string; seed?: number; d?: PlantDetail }[], s: Shot & { ground?: string; bare?: boolean } = {}) {
+  const W = s.w ?? 960, H = s.h ?? 640, e = engine(W, H, s.q ?? 'balanced'), root = new THREE.Group(), box = new THREE.Box3(), info: string[] = [];
+  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true);
+  root.userData.lab = true;
+  for (const [i, o] of list.entries()) {
+    const L = sLibrary.lib(o.k as never), q = { ...L.params, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => typeof v === 'number' && k !== 'x' && k !== 'y' && k !== 'seed' && k !== 'd')) } as Record<string, number>, t0 = performance.now();
+    const usual = L.color ?? sLibrary.MATERIALS[L.material as never as keyof typeof sLibrary.MATERIALS].color, paint = paintOf(o.color ?? usual, usual), seed = o.seed ?? i * 7 + 3, d = o.d ?? 1;
+    const l = o.k === 'hedge' ? hedgeMeshes(new THREE.Vector3(o.x - (o.dia ?? 4000) / 2, o.y, 0), new THREE.Vector3(o.x + (o.dia ?? 4000) / 2, o.y, 0), q.width, q.h, paint, seed, d, false)
+      : plantMeshes(SITE_PLANTS[o.k], { dia: q.dia, h: q.h, trunkH: q.trunkH ?? 0, trunkD: q.trunkD ?? 0, paint } as PlantSize, seed, d, false, { x: o.x, y: o.y, z: 0 });
+    info.push(`${o.k} ${Math.round(performance.now() - t0)} ms ${l.map((m) => m.geometry.index!.count / 3).join('+')}`);
+    for (const m of l) { root.add(m); m.updateMatrixWorld(true); if (!s.bare || m.userData.wood) box.expandByObject(m); }
+    if (s.bare) for (const m of l) m.visible = !(m.material as THREE.Material).userData.leaves;
+  }
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(200000, 200000), new THREE.MeshStandardMaterial({ color: s.ground ?? '#8f8a78', roughness: 1 })); g.receiveShadow = true; root.add(g);
+  e.scene.add(root);
+  e.setCamera(camera(s, box, W / H));
+  e.setBounds(box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).length() / 2, 0, box);
+  e.setEnv(envFor(undefined, 0, { land: 'open', ...s }));
+  holes = [];
+  const img = await finish(e, s, W, H);
+  return { img, info };
 }
 
 /** A plan (kind 'plan'), section or elevation of a building as an image, drawn by the app's own renderers. */
@@ -285,7 +310,7 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky,
-  THREE, building, site, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, plants, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },

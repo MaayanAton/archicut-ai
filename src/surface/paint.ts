@@ -5,6 +5,8 @@
 import { drawTexture, repeatMM, type TexSpec } from '../materials/texture';
 import { compose, enc, LIN, newSheet, type Picture, type Pixels, type Recipe, type RGB, type Sheet } from './compose';
 import { Packer, type Level } from './pack';
+import { LEAF_GAIN, leafLevels } from '../render6/plants/sheet';
+import { CELLS } from '../render6/plants/cards';
 import { SHEETS, sheetPath, type SheetId } from './sheets';
 
 /** A small picture for the panels: the finish as on a sample card, lit from the upper left. */
@@ -47,8 +49,8 @@ type Canvas = OffscreenCanvas | HTMLCanvasElement;
 const canvas = (w: number, h: number): Canvas => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
 const pen = (c: Canvas) => c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
 
-async function decode(file: ArrayBuffer): Promise<Pixels> {
-  const b = await createImageBitmap(new Blob([file], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), g = pen(canvas(b.width, b.height));
+async function decode(file: ArrayBuffer, size?: number): Promise<Pixels> {
+  const b = await createImageBitmap(new Blob([file], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' as const } : {}) }), g = pen(canvas(b.width, b.height));
   g.drawImage(b, 0, 0);
   const d = g.getImageData(0, 0, b.width, b.height);
   b.close();
@@ -107,6 +109,13 @@ export class Painter {
     if (this.sheets.size >= KEEP) this.sheets.delete(this.sheets.keys().next().value as SheetId);
     this.sheets.set(id, s);
     return s;
+  }
+
+  /** The sheet of leaves of the plants: colour with outline, and slopes; size: its side, px. */
+  async leaves(col: ArrayBuffer, nor: ArrayBuffer, size: number, packed: boolean): Promise<Done> {
+    const [c, n] = await Promise.all([decode(col, size), decode(nor, size)]), l = leafLevels(c.data, n.data, c.w, CELLS);
+    if (packed) this.packer ??= await Packer.create();
+    return { id: 0, levels: l.map((x) => (packed ? this.packer!.one(x.col, x.slope, x.n, x.n) : { w: x.n, h: x.n, col: x.col, slope: x.slope })), gain: LEAF_GAIN, card: null };
   }
 
   async paint(j0: Job): Promise<Done> {

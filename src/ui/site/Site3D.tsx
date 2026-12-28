@@ -16,6 +16,7 @@ import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
+import { SITE_PLANTS } from '../../render6/plants/plants';
 import { elementGroup, finalSiteObjects, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
@@ -368,10 +369,12 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const leafy = q.mode !== 'performance';
     let windy = false;
     const layers = surfaceLayers(model);
+    // Fewer leaves on each plant when there are very many of them.
+    const plants = model.items.filter((it) => it.e.kind in SITE_PLANTS || it.e.kind === 'hedge').length, detail = plants > 150 ? 0 : q.mode === 'pro' && plants < 40 ? 2 : 1;
     for (const it of model.items) {
       const green = leafy && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
       if (green && q6.wind) windy = true;
-      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind } : undefined, layers.get(it.s));
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, green ? { kind: it.e.kind, wind: q6.wind, e: it.e, detail } : undefined, layers.get(it.s));
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }

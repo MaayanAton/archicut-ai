@@ -31,7 +31,7 @@ const page = typeof document !== 'undefined';
 
 let packs: boolean | undefined;
 /** The card reads BC7 and BC5 pictures (every computer of the last ten years; most phones do not). */
-function packed(): boolean {
+export function packed(): boolean {
   if (packs !== undefined) return packs;
   if (!page) return (packs = true);
   const g = document.createElement('canvas').getContext('webgl2');
@@ -198,10 +198,12 @@ function trim() {
   }
 }
 
-let calm: (() => void)[] = [];
-function settle() { if (!coming.size && !landed.size) { const l = calm; calm = []; for (const f of l) f(); } }
+let calm: (() => void)[] = [], others = 0;
+/** Another picture that the views wait for and show like that of a surface (the leaves of plants). */
+export function alsoAwait(p: Promise<unknown>) { others++; void p.finally(() => { others--; for (const fn of listeners) fn(); settle(); }); }
+function settle() { if (!coming.size && !landed.size && !others) { const l = calm; calm = []; for (const f of l) f(); } }
 /** How many surfaces do not show their full picture yet. */
-export const surfacesLeft = () => new Set([...coming.keys(), ...landed.keys()]).size;
+export const surfacesLeft = () => new Set([...coming.keys(), ...landed.keys()]).size + others;
 /** Resolves when every picture that was asked for is shown (before a still picture is taken), or after `most` ms. */
 export const surfacesHere = (most = 25000): Promise<void> => new Promise((ok) => { if (!surfacesLeft()) { ok(); return; } const t = setTimeout(ok, most); calm.push(() => { clearTimeout(t); ok(); }); });
 /** Asks for the full pictures of every surface in these objects, and waits for them. */

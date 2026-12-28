@@ -32,6 +32,8 @@ function keyOf(m: THREE.Mesh): string {
   return k;
 }
 
+/** Materials with holes (leaves) bring their own way of writing depth. */
+export const depthOf = new WeakMap<THREE.Material, THREE.Material>();
 /** Materials that only write depth, one per side: see `first`. Slightly further away, so the real surface always passes. */
 const depthOnly = new Map<THREE.Side, THREE.Material>();
 const depthMat = (side: THREE.Side) => { let m = depthOnly.get(side); if (!m) { m = new THREE.MeshBasicMaterial({ colorWrite: false, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); depthOnly.set(side, m); } return m; };
@@ -168,9 +170,10 @@ export class Batcher {
     mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.renderOrder = list[0].renderOrder;
     mesh.matrixAutoUpdate = false;
     batch.mesh = mesh;
-    // Leaves with holes, swaying plants and surfaces that lie on others are not drawn ahead.
-    if (!mat.alphaTest && !(mat as THREE.MeshStandardMaterial).alphaMap && !mat.userData.wind && !mat.polygonOffset && mat.depthWrite) {
-      const f = (batch.first = new THREE.Mesh(g, depthMat(mat.side)));
+    // Pictures with holes, swaying plants and surfaces that lie on others are not drawn ahead.
+    const own = depthOf.get(mat);
+    if (own || (!mat.alphaTest && !(mat as THREE.MeshStandardMaterial).alphaMap && !mat.userData.wind && !mat.polygonOffset && mat.depthWrite)) {
+      const f = (batch.first = new THREE.Mesh(g, own ?? depthMat(mat.side)));
       f.renderOrder = -1000;
       f.matrixAutoUpdate = false;
       this.first.add(f);

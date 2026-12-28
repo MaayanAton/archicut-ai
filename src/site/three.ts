@@ -15,6 +15,9 @@ import { elementOutline } from './outline';
 import { groundGrid } from './drape';
 import { orderOf } from './order';
 import type { TerrainModel } from './terrain';
+import { linear } from '../surface/compose';
+import { hedgeMeshes, paintOf, plantMeshes, SITE_PLANTS, type PlantDetail } from '../render6/plants/plants';
+import { lib, MATERIALS, prm } from './library';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
 
@@ -186,7 +189,7 @@ const groupCache = new WeakMap<ElementSolids, THREE.Group>();
 const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>();
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
-export interface VegDetail { kind: string; wind: boolean; /** 6.1: make a new object and do not keep it. */ fresh?: boolean }
+export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean }
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
@@ -224,9 +227,28 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
   return undefined;
 }
 
+const heightsOf = (s: ElementSolids) => { let z = Infinity; for (const p of s.prims) z = Math.min(z, p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.z0); return z; };
+/** 6.1: a plant made of real leaves and branches, with the crown, height and trunk of the element; null for anything else. */
+function plantOf(id: string, s: ElementSolids, veg: VegDetail): THREE.Mesh[] | null {
+  const e = veg.e, d = veg.detail ?? 1;
+  if (!e || s.prims.some((p) => p.tex && (p.role === 'foliage' || p.role === 'trunk'))) return null;
+  const L = lib(e.kind), paint = paintOf(e.color, L.color ?? MATERIALS[L.material].color), kind = SITE_PLANTS[e.kind];
+  if (kind && e.geom.type === 'point') {
+    const q = (k: string) => (k in L.params ? prm(e, k) : 0), size = { dia: q('dia'), h: q('h'), trunkH: q('trunkH'), trunkD: q('trunkD'), paint, ...(e.color2 && e.color2 !== L.color2 ? { second: linear(e.color2) } : {}) };
+    return plantMeshes(kind, size, seedOf(id) + Math.round(e.geom.rot), d, veg.wind, { x: e.geom.p.x, y: e.geom.p.y, z: heightsOf(s) });
+  }
+  if (e.kind === 'hedge') return s.prims.flatMap((p, i) => {
+    if (p.t !== 'prism' || p.poly.length !== 4) return [];
+    const [a, b, c, o] = p.poly, A = mid(a, o), B = mid(b, c), za = linAt(p.z0, A), zb = linAt(p.z0, B);
+    return hedgeMeshes(new THREE.Vector3(A.x, A.y, za), new THREE.Vector3(B.x, B.y, zb), Math.hypot(a.x - o.x, a.y - o.y), linAt(p.z1, A) - za, paint, seedOf(id, i), d, veg.wind);
+  });
+  return null;
+}
+const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
 /** One group per element (merged by material), cached per solids object. */
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
-  const vkey = veg ? `${veg.kind}|${veg.wind}` : '';
+  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
@@ -236,11 +258,19 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   }
   const g = new THREE.Group();
   g.userData.id = id;
+  const grown = veg ? plantOf(id, s, veg) : null;
+  for (const m of grown ?? []) { m.userData.id = id; g.add(m); }
   const byMat = new Map<string, { color: string; role: string; geos: THREE.BufferGeometry[] }>();
   const byTex = new Map<string, { f: FinishLike; geos: THREE.BufferGeometry[] }>();
   s.prims.forEach((pr, i) => {
     if (pr.role === 'void') return;
+    if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
     if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
+      if (pr.role === 'foliage' && pr.t === 'ell' && veg.e) {
+        // Shrubs in planters and on other items.
+        for (const m of plantMeshes(CLIPPED.has(veg.kind) ? 'clipped' : 'shrub', { dia: pr.r * 2, h: pr.rz * 2, trunkH: 0, trunkD: 0 }, seedOf(id, i), veg.detail ?? 1, veg.wind, { x: pr.c.x, y: pr.c.y, z: pr.zc - pr.rz })) { m.userData.id = id; g.add(m); }
+        return;
+      }
       const vg = vegGeometry(pr, s, i, id, veg.kind);
       if (vg === null) return;
       if (vg) {
@@ -299,7 +329,7 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
   const out: THREE.Group[] = [], layers = surfaceLayers(model);
   let mark = performance.now();
   for (const it of model.items) {
-    out.push(inFinalMaterials(() => elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: false, fresh: true }, layers.get(it.s))));
+    out.push(inFinalMaterials(() => elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: false, fresh: true, e: it.e, detail: 2 }, layers.get(it.s))));
     if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
   }
   return out;
