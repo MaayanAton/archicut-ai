@@ -1,5 +1,5 @@
 # Surfaces of 6.1 computed from nothing (no photographs): granite, terrazzo, travertine, dressed stone, woven cane,
-# carpet, sand and rolled paint. All repeat without a seam. Colour is grey or neutral: the app gives the real colour.
+# carpet, sand, rolled paint and outdoor render. All repeat without a seam. Colour is grey or neutral: the app gives the real colour.
 #   python3 -I made.py <output folder> [id ...]      →  <id>.png and, where there is relief, <id>-h.png and <id>.json
 import sys, json, os
 import numpy as np
@@ -113,7 +113,18 @@ def roller(out):
     n = 512; h = (fbm(n, 60, 3, 91, gain=0.55) - 0.5) * 0.34 + (fbm(n, 9, 3, 92) - 0.5) * 0.3; h = np.sign(h) * np.abs(h) ** 0.9
     v = 0.8 * (1 + (fbm(n, 4, 4, 93) - 0.5) * 0.05); save(out, 'roller', v, [420, 420], h, float(h.max() - h.min()))
 
-ALL = {f.__name__: f for f in (granite, quartz, terrazzo, travertine, dressed, cane, carpet, sand, roller)}
+def stucco(out):
+    """Textured outdoor render: grains of about 2 mm close together under a thin coat, some pulled along by the trowel. Even
+    over large areas, so that no repeat shows on a wall."""
+    n = 768; mm = 400; w = [(fbm(n, 60, 3, 101) - 0.5) * 1.5, (fbm(n, 60, 3, 102) - 0.5) * 1.5]; a = voronoi(n, 150, 103, 0.95, w); b = voronoi(n, 96, 104, 1.0, w)
+    grain = np.sqrt(np.clip(1 - (a[0] / 0.72) ** 2, 0, 1)) * (0.45 + 0.8 * a[2]); big = np.where(b[2] > 0.72, np.sqrt(np.clip(1 - (b[0] / 0.42) ** 2, 0, 1)), 0) * 0.55
+    pull = fbm(n, (96, 24), 2, 105); drag = np.where(fbm(n, 14, 2, 106) > 0.6, pull, 0.5)
+    h = np.maximum(grain, big) * 1.1 + (drag - 0.5) * 0.7 + (fbm(n, 200, 2, 107) - 0.5) * 0.35
+    low = h.copy()
+    for r in (4, 8, 16, 32): low = (low + np.roll(low, r, 0) + np.roll(low, -r, 0) + np.roll(low, r, 1) + np.roll(low, -r, 1)) / 5
+    h = h - low; v = 0.72 * lit(h, n / mm, 0.25, 4) * (0.94 + 0.12 * a[2]); v = v / v.mean() * 0.68; save(out, 'stucco', v, [mm, mm], h, float(h.max() - h.min()))
+
+ALL = {f.__name__: f for f in (granite, quartz, terrazzo, travertine, dressed, cane, carpet, sand, roller, stucco)}
 if __name__ == '__main__':
     os.makedirs(sys.argv[1], exist_ok=True)
     for id in sys.argv[2:] or ALL: ALL[id](sys.argv[1])

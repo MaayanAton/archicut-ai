@@ -169,7 +169,7 @@ interface Scenery {
 }
 
 const SCENERY: Record<LandscapeId, Scenery> = {
-  none: { kind: 'none', turf: 'grass', fog: 12000 },
+  none: { kind: 'none', turf: 'plain', fog: 12000 },
   open: { kind: 'open', turf: 'grass', fog: 16000, trees: { woods: [['round', 3], ['oak', 2]], lone: [['round', 3], ['oak', 2], ['shrub', 2]], many: 900, alone: 260, close: 3 } },
   sea: { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }], trees: { woods: [['pine', 3], ['round', 2]], lone: [['pine', 3], ['shrub', 5], ['oleander', 1]], many: 700, alone: 300, close: 2 } },
   'sunset-sea': { kind: 'sea', turf: 'grass', fog: 18000, houses: [{ kind: 'house', count: 40, r0: 300, r1: 2500, where: (_u, _v, h) => h > 4 }], trees: { woods: [['pine', 3], ['round', 2]], lone: [['pine', 3], ['shrub', 5], ['oleander', 1]], many: 700, alone: 300, close: 2 } },

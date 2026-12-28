@@ -254,7 +254,7 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
   const C3 leaves = COL(0.060f, 0.092f, 0.026f), needles = COL(0.042f, 0.066f, 0.025f), scrub = COL(0.070f, 0.083f, 0.038f), sand = COL(0.44f, 0.365f, 0.262f), wet = COL(0.19f, 0.155f, 0.112f);
   f4 crag = slope + 0.22f * fbm(u / 24.0f, v / 24.0f, 3, 132);
   switch (id) {
-    case NONE: g.c = COL(0.575f, 0.624f, 0.508f); return g;
+    case NONE: lay(&g, COL(0.500f, 0.486f, 0.452f), S(1), 3); return g; // an even neutral surface
     case OPEN: case RIVER:
       g.c = blend(lush, dry, t * 0.55f);
       wood = smooth(0.62f, 0.70f, groves(u, v, 640) + 0.08f * b) * smooth(700, 1200, rw);
@@ -334,14 +334,14 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
       break;
     }
     case GARDEN: case PARK:
-      g.c = blend(COL(0.074f, 0.133f, 0.034f), dry, t * 0.32f);
+      g.c = blend(COL(0.092f, 0.156f, 0.042f), dry, t * 0.24f);
       wood = smooth(0.56f, 0.64f, groves(u, v, 380) + 0.08f * b) * smooth(450, 900, rw);
       lay(&g, leaves, wood, 2);
       break;
     case URBAN: case NEIGHBORHOOD: {
       float G = id == URBAN ? 120.0f : 70.0f;
       f4 x = u - fl(u / G) * G, y = v - fl(v / G) * G;
-      g.c = blend(COL(0.078f, 0.128f, 0.037f), dry, sat(t * 0.6f));
+      g.c = blend(COL(0.092f, 0.150f, 0.043f), dry, sat(t * 0.45f));
       if (id == URBAN) lay(&g, COL(0.27f, 0.26f, 0.24f), smooth(260, 420, r) * 0.65f, 3);
       f4 in = smooth(R0 + 10.0f, R0 + 22.0f, r);
       lay(&g, COL(0.30f, 0.29f, 0.27f), in * smooth(0.25f, -0.05f, mn(x, y) - 10.8f), 3);

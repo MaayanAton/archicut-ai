@@ -3,7 +3,7 @@
 // edge shows between them. The net and small pictures are there at once; the full pictures come from a worker.
 
 import * as THREE from 'three';
-import { SHEETS } from '../../surface/sheets';
+import { SHEETS, type SheetId } from '../../surface/sheets';
 import { alsoAwait, surfaceOf } from '../../surface/store';
 import { SurfaceMaterial } from '../../surface/material';
 import type { Look, Recipe } from '../../surface/compose';
@@ -53,9 +53,12 @@ function picture(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, w: nu
 /** landFine(): the fine structure of the ground at p (m) in two sizes: its shade, its slopes, and a second shade. w: shares of meadow, rock, tree tops and sand. */
 const FINE_GLSL = /* glsl */ `
 uniform sampler2DArray landGrain;
+/** How uneven the grass is: 1 for a meadow, less for a lawn that is looked after; 0 = an even surface without any structure. */
+uniform float landWild;
 // Two copies of the small picture, turned and shifted, take turns from place to place: its repeats are not seen from above.
 #define LAY(W, I, A, B, S, K) if (W > 0.01) { b = textureGrad(landGrain, vec3(q / B, I), qx / B, qy / B) * 2.0; s = smoothstep(0.85, 1.15, b.a); a = vec4(0.0); if (s < 0.99) a += (1.0 - s) * textureGrad(landGrain, vec3(p / A, I), px / A, py / A) * 2.0; if (s > 0.01) { c = textureGrad(landGrain, vec3(q / (A * 1.31) + 0.37, I), qx / (A * 1.31), qy / (A * 1.31)) * 2.0; a += s * vec4(c.r, 1.0 + 0.8 * (c.g - 1.0) + 0.6 * (c.b - 1.0), 1.0 + 0.8 * (c.b - 1.0) - 0.6 * (c.g - 1.0), c.a); } f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0); }
 vec4 landFine(vec2 p, vec4 w) {
+  if (landWild < 0.01) return vec4(1.0, 0.0, 0.0, 0.0);
   vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8), px = dFdx(p), py = dFdy(p), qx = dFdx(q), qy = dFdy(q);
   vec4 f = vec4(0.0), a, b, c; float s;
   LAY(w.x, 0.0, 11.0, 83.0, 0.22, 0.8)
@@ -65,7 +68,8 @@ vec4 landFine(vec2 p, vec4 w) {
   return f;
 }
 /** The second shade turns the colour a little (dry and fresh grass, trees of several kinds). */
-vec3 landHue(vec4 f, vec4 w) { return f.x * (1.0 + (0.16 * w.x + 0.1 * w.z) * f.w * vec3(1.0, 0.35, -0.3)); }`;
+vec3 landHue(vec4 f, vec4 w) { return mix(1.0, f.x, mix(1.0, landWild, w.x)) * (1.0 + (0.16 * w.x * landWild + 0.1 * w.z) * f.w * vec3(1.0, 0.35, -0.3)); }`;
+const wildOf = (kind: Turf, long: number) => (kind === 'plain' ? 0 : kind === 'grass' && long < 80 ? 0.5 : 1);
 
 const vert = /* glsl */ `
 precision highp float;
@@ -146,8 +150,8 @@ export class FarLand {
   constructor(land: Land, shape: LandShape, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode, turf: NearLand) {
     const L = LEVEL[mode], { na, nr } = L;
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'sand' ? 'w.w' : 'w.x' },
-      uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[turf.kind].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
+      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w' },
+      uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[TURF[turf.kind].sheet].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landWild: { value: turf.wild }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
     });
     this.uniforms = this.mat.uniforms;
     this.put(land.pictures(256, 160), 1);
@@ -208,17 +212,20 @@ export class FarLand {
 
 // ------------------------------------------------------------------ the ground on which the project stands
 
-export type Turf = 'grass' | 'sand';
-const TURF: Record<Turf, { size: number; relief: number; rough: number }> = { grass: { size: 2000, relief: 0.6, rough: 0.92 }, sand: { size: 1800, relief: 0.6, rough: 0.9 } };
+/** What the ground around the project is: grass, sand, or an even neutral surface when no landscape is wanted. */
+export type Turf = 'grass' | 'sand' | 'plain';
+const TURF: Record<Turf, { sheet: SheetId; size: number; relief: number; rough: number }> = {
+  grass: { sheet: 'grass', size: 2000, relief: 0.6, rough: 0.92 }, sand: { sheet: 'sand', size: 1800, relief: 0.6, rough: 0.9 }, plain: { sheet: 'stucco', size: 1200, relief: 0.8, rough: 0.95 },
+};
 /** The natural picture of a sheet, a few metres of it, without repeats that catch the eye. */
 function turf(kind: Turf): Recipe {
-  const t = TURF[kind], mean = SHEETS[kind].mean, hex = `#${new THREE.Color(...mean).getHexString()}`;
-  const a: Look = { sheet: kind, dye: 'tint', c1: hex, c2: hex, k: [1, 1, 1], relief: t.relief, rough: t.rough, uneven: 0.02, zoom: 1, blend: true, cloud: 0, from: hex };
+  const t = TURF[kind], mean = SHEETS[t.sheet].mean, hex = `#${new THREE.Color(...mean).getHexString()}`, k = kind === 'plain' ? 0.5 : 1;
+  const a: Look = { sheet: t.sheet, dye: 'tint', c1: hex, c2: hex, k: [k, k, k], relief: t.relief, rough: t.rough, uneven: 0.02, zoom: 1, blend: true, cloud: 0, from: hex };
   return { w: t.size, h: t.size, dx: 1, dy: 1, cut: { k: 'whole' }, a, gap: null, edge: { w: 0, drop: 0, ragged: 0, dark: 0 }, tone: 0, warm: 0, flat: false, tint: null, seed: 5 };
 }
 
 /** The flat ground around the project: its picture is used by the far land too, so that the one goes over into the other. */
-export interface NearLand { mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>; kind: Turf; map: THREE.Texture }
+export interface NearLand { mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>; kind: Turf; map: THREE.Texture; /** How uneven its grass is. */ wild: number }
 
 /** Mean shade of a picture of fine structure in cells × cells parts. */
 function shades(layer: number, cells: number): Float32Array {
@@ -228,9 +235,9 @@ function shades(layer: number, cells: number): Float32Array {
 }
 
 /** Seen from above for the blades of grass (meadow.ts): the colours of the flat ground, and how long its grass is (mm). */
-function fromAbove(turn: { value: THREE.Vector2 }, long: number): THREE.ShaderMaterial {
+function fromAbove(turn: { value: THREE.Vector2 }, long: number, wild: number): THREE.ShaderMaterial {
   return withHoles(new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, vertexColors: true, uniforms: { base: { value: 0 }, part: { value: 0 }, landGrain: { value: grains() }, landTurn: turn },
+    side: THREE.DoubleSide, vertexColors: true, uniforms: { base: { value: 0 }, part: { value: 0 }, landGrain: { value: grains() }, landWild: { value: wild }, landTurn: turn },
     vertexShader: `#include <common>
 uniform float base;
 uniform vec2 landTurn;
@@ -262,15 +269,15 @@ void main() {
 export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, long: number, radius: (a: number) => number): NearLand {
   const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
-  const colour = land.near(at), uv = new Float32Array(n * 2), size = TURF[kind].size;
+  const colour = land.near(at), uv = new Float32Array(n * 2), { size, sheet } = TURF[kind], wild = wildOf(kind, long);
   // The professional render reads the patches of the ground from its corner points, where the view reads them from a picture.
-  const trace = new Float32Array(n * 3), sand = kind === 'sand', A = shades(sand ? 3 : 0, 16), B = shades(sand ? 3 : 0, 64), cell = (t: Float32Array, k: number, x: number, y: number) => t[(((Math.floor(y * k) % k) + k) % k) * k + (((Math.floor(x * k) % k) + k) % k)];
+  const trace = new Float32Array(n * 3), sand = kind !== 'grass', A = shades(sand ? 3 : 0, 16), B = shades(sand ? 3 : 0, 64), cell = (t: Float32Array, k: number, x: number, y: number) => t[(((Math.floor(y * k) % k) + k) % k) * k + (((Math.floor(x * k) % k) + k) % k)];
   for (let i = 0; i < n; i++) {
     const u = at[i * 2], v = at[i * 2 + 1], x = (u * cu - v * su) * 1000, y = (u * su + v * cu) * 1000;
     pos[i * 3] = x; pos[i * 3 + 1] = y;
     uv[i * 2] = x / size; uv[i * 2 + 1] = y / size;
     const s = sand ? cell(A, 16, u / 13, v / 13) : cell(A, 16, u / 11, v / 11) * (0.2 + 0.8 * cell(B, 64, (u * 0.8 - v * 0.6) / 83, (u * 0.6 + v * 0.8) / 83));
-    for (let k = 0; k < 3; k++) trace[i * 3 + k] = colour[i * 3 + k] * s;
+    for (let k = 0; k < 3; k++) trace[i * 3 + k] = colour[i * 3 + k] * (1 + (s - 1) * wild);
   }
   const ix: number[] = [];
   for (let j = 0; j < NA; j++) ix.push(0, 1 + j, 1 + ((j + 1) % NA));
@@ -281,7 +288,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(colour, 3));
   g.setIndex(ix);
   g.userData.traceColor = new THREE.BufferAttribute(trace, 3);
-  const mean = SHEETS[kind].mean, s = surfaceOf({ spec: { pattern: 'plain', color: '#808080', color2: '#808080' } } as unknown as Resolved, turf(kind))!;
+  const mean = SHEETS[sheet].mean, s = surfaceOf({ spec: { pattern: 'plain', color: '#808080', color2: '#808080' } } as unknown as Resolved, turf(kind))!;
   const m = new SurfaceMaterial(s, { vertexColors: true, color: new THREE.Color(1 / mean[0], 1 / mean[1], 1 / mean[2]), metalness: 0 });
   m.specularIntensity = 0; m.fog = false;
   // Far behind what stands on it: lines between the two do not flicker when they are seen from far away.
@@ -289,7 +296,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   const turn = { value: new THREE.Vector2(cu, su) }, share = sand ? 'vec4(0.0, 0.0, 0.0, 1.0)' : 'vec4(1.0, 0.0, 0.0, 0.0)';
   m.more = {
     key: `land-${kind}`, patch: (sh) => {
-      Object.assign(sh.uniforms, sky, { landGrain: { value: grains() }, landTurn: turn, landFog: { value: 1.6 / fog } });
+      Object.assign(sh.uniforms, sky, { landGrain: { value: grains() }, landWild: { value: wild }, landTurn: turn, landFog: { value: 1.6 / fog } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\nuniform vec2 landTurn;\n${SKY_UNIFORMS_GLSL}\n${SKY_AIR_GLSL}`)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;\n{ vec3 d = ( modelMatrix * vec4( position, 1.0 ) ).xyz - cameraPosition; float far = length( d ); vLandAir = vec4( skyHaze( d / far ), far ); }');
       sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${SKY_UNIFORMS_GLSL}\n${LAND_LIGHT_GLSL}\nuniform float landFog;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)
@@ -305,7 +312,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   mesh.position.set(place.cx, place.cy, place.z - 30);
   mesh.receiveShadow = true;
   mesh.userData.ground = true;
-  if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, long) } satisfies Lawn;
+  if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, long, wild) } satisfies Lawn;
   mesh.name = 'near-ground';
-  return { mesh, kind, map: s.map };
+  return { mesh, kind, map: s.map, wild };
 }

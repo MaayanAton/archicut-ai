@@ -8,7 +8,7 @@ LUM = np.array([0.2126, 0.7152, 0.0722])
 def lin(a): a = a / 255.0; return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
 # Largest side in px, quality (100 = without loss) and largest side of the height picture; the rest use the values of their maker.
 OWN = {'granite': (896, 72, 0), 'quartz': (640, 72, 0), 'terrazzo': (1024, 100, 0), 'travertine': (1024, 80, 768), 'dressed': (896, 70, 768), 'cane': (768, 74, 512), 'carpet': (768, 66, 512),
-       'sand': (896, 68, 512), 'roller': (512, 60, 512), 'pebbles': (1024, 76, 640), 'gravel': (1024, 72, 640), 'woodchips': (1024, 74, 640), 'grass': (1024, 70, 640), 'leaves': (1024, 74, 640), 'flowers': (1024, 76, 640)}
+       'sand': (896, 68, 512), 'roller': (512, 60, 512), 'stucco': (768, 62, 768), 'pebbles': (1024, 76, 640), 'gravel': (1024, 72, 640), 'woodchips': (1024, 74, 640), 'grass': (1024, 70, 640), 'leaves': (1024, 74, 640), 'flowers': (1024, 76, 640)}
 repo, dirs = sys.argv[1], sys.argv[2:]; out = f'{repo}/public/library/surfaces'; os.makedirs(out, exist_ok=True); R = {}; total = 0
 for f in sorted(f for d in dirs for f in glob.glob(d + '/*.json')):
     id = os.path.basename(f)[:-5]; base = f[:-5]; o = json.load(open(f)); im = Image.open(base + '.png'); px, q, hpx = OWN.get(id, (max(im.size), o.get('q', 80), 0))

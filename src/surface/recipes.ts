@@ -83,8 +83,8 @@ export function recipeOf(r: Resolved): Recipe | null {
 
 /** Paint laid with a roller, or a plastered wall: one picture for every colour, nearly all of it relief. */
 function coat(def: MatDef, s: TexSpec, rough: number): Recipe {
-  const p = def.id === 'plaster', L = look({ sheet: p ? 'render' : 'roller', dye: 'tint', k: same(p ? 0.12 : 0.05), relief: p ? 0.5 : 0.35, rough, uneven: 0.02, mono: true, blend: p }, s);
-  return neutral(whole(L, p ? 1600 : 400, p ? 0.5 : 0.9, seedOf(p ? 'plaster' : 'paint')));
+  const p = def.id === 'plaster', L = look({ sheet: p ? 'stucco' : 'roller', dye: 'tint', k: same(p ? 0.18 : 0.05), relief: p ? 0.4 : 0.35, rough, uneven: 0.02, mono: true, zoom: p ? 0.62 : 1 }, s);
+  return neutral(whole(L, p ? 700 : 400, p ? 1.1 : 0.9, seedOf(p ? 'plaster' : 'paint')));
 }
 
 function build(def: MatDef, s: TexSpec, rough: number): Recipe | null {
@@ -154,7 +154,11 @@ function build(def: MatDef, s: TexSpec, rough: number): Recipe | null {
       return cut({ k: 'slats', tw: s.tw }, L, 1200, 0.85, { w: 3, drop: 1.6, dark: 0.25 }, { gap: { w: 0, color: s.color2, depth: 14, rough: 0.95 }, tone: 0.07, warm: 0.02, h: 2400, dy: 0.42 }, { w: s.tw, h: 2400 });
     }
     case 'panels': return cut({ k: 'tiles', tw: s.tw, th: s.th, half: false }, look({ sheet: 'roller', dye: 'tint', c2: s.color, k: same(1), relief: 0.12, rough }, s), 1300, 0.8, { w: 3, drop: 1.2, dark: 0.12 }, { gap: { w: 2, color: s.color2, depth: 3, rough: 0.8 }, form: 'panel', tone: 0.004, warm: 0 });
-    case 'plaster-deco': { const coarse = id === 'shlicht', L = look({ sheet: 'render', dye: 'tint', k: towards(s.color, s.color2, 'render', 1).map((v) => clampN(v * (coarse ? 0.5 : 0.8), -0.8, 0.8)) as RGB, relief: coarse ? 1.3 : 0.35, rough, uneven: 0.08, blend: true, mono: true, zoom: scale }, s); return whole(L, 2000, 0.5, seed); }
+    case 'plaster-deco': {
+      // Textured render outdoors: an even grain. Decorative plaster indoors: soft patches of its two colours.
+      if (id === 'shlicht') return whole(look({ sheet: 'stucco', dye: 'tint', k: same(0.34), relief: 1, rough, uneven: 0.04, mono: true, cloud: 0.012, zoom: scale }, s), 1000, 1, seed);
+      return whole(look({ sheet: 'render', dye: 'tint', k: towards(s.color, s.color2, 'render', 1).map((v) => clampN(v * 0.8, -0.8, 0.8)) as RGB, relief: 0.35, rough, uneven: 0.08, blend: true, mono: true, zoom: scale }, s), 2000, 0.5, seed);
+    }
     case 'metal': return whole(look({ sheet: 'brushed', dye: 'tint', k: same(1), rough, uneven: 0.14 }, s), 400, 1.3, seed, { flat: true });
     case 'metal-corrugated': return cut({ k: 'tiles', tw: s.tw, th: s.th, half: false }, look({ sheet: 'smooth', dye: 'tint', k: same(1), rough, uneven: 0.1 }, s), 600, 0.9, { w: 0.1, drop: 0, dark: 0 }, { gap: { w: 0, color: s.color, depth: 0, rough }, form: 'wave', tone: 0, warm: 0 });
     case 'woodgrain': {
