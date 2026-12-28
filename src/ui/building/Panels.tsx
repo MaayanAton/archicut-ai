@@ -13,7 +13,7 @@ import { ACCEPT_UPLOAD } from '../Home';
 import { ImageEditDialog } from '../drawing/ImageEditDialog';
 import { MField } from '../site/fields';
 import {
-  LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, STAIR_SHAPE_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
+  LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
   OPENING_SHAPE_LABELS, GLASS_KIND_LABELS, SCREEN_LABELS, type GlassKind, type ScreenKind, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
@@ -26,6 +26,7 @@ import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
 import { DoorProps61, OpenState } from './Door61';
+import { SlabRail, StairPanel } from './Stairs61';
 import { MeasureProps, UnitsToggle } from '../measure/MeasurePanel';
 import type { Measure } from '../../measure/model';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
@@ -34,7 +35,6 @@ import { furn, type FurnItem } from '../../building/furniture';
 import { designOf } from '../../library/designs';
 import { DesignPicker, UpgradeOffer } from './Designs';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
-import { stairCheck, stairGeom } from '../../building/stairs';
 import { newLevel } from '../../building/migrate';
 import { newRoom, newWall, presetDoor, WALL_DEFAULTS } from '../../building/factories';
 import { roofFrame } from '../../building/roofs';
@@ -467,7 +467,7 @@ export function WarningsPanel({ project, model }: { project: BProject; model: Bu
 
 // ------------------------------------------------------------------ properties
 
-function Measures({ items }: { items: [string, string][] }) {
+export function Measures({ items }: { items: [string, string][] }) {
   return <div className="measures">{items.map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}</div>;
 }
 
@@ -515,7 +515,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
       case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
       case 'measure': { const m = levelMeasures(d, model, (el as Measure).levelId).find((x) => x.m.id === el.id); return m ? <MeasureProps key={el.id} d={d} model={model} setData={setData} drawn={m} look={buildingLook(d, model)} projectId={project.id} /> : null; }
-      default: return <OtherProps id={el.id} type={type} project={project} setData={setData} />;
+      default: return <OtherProps id={el.id} type={type} project={project} setData={setData} adv={adv} />;
     }
   })();
   const phaseOf = (el as { phase?: Phase }).phase;
@@ -816,34 +816,10 @@ function MultiColor({ els, setData, projectId }: { els: { id: string; color?: st
   }} />;
 }
 
-function OtherProps({ id, type, project, setData }: { id: string; type: ElType; project: BProject; setData: SetB }) {
+function OtherProps({ id, type, project, setData, adv }: { id: string; type: ElType; project: BProject; setData: SetB; adv: boolean }) {
   const d = project.data;
   if (type === 'stair') {
-    const s = d.stairs.find((x) => x.id === id)!;
-    const upd = (p: Partial<typeof s>) => setData((dd) => ({ ...dd, stairs: dd.stairs.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
-    const chk = stairCheck(s);
-    const g = stairGeom(s);
-    return (
-      <>
-        <Seg value={s.shape} options={(['straight', 'L', 'U'] as const).map((k) => ({ v: k, label: STAIR_SHAPE_LABELS[k] }))} onChange={(v) => upd({ shape: v })} ariaLabel="צורת המדרגות" />
-        <div className="grid2">
-          <MField label="רוחב" value={s.width} min={300} onChange={(v) => upd({ width: v })} />
-          <MField label="הפרש גובה" value={s.rise} min={100} onChange={(v) => upd({ rise: v })} />
-          <MField label="מספר רומים" kind="n" integer value={s.risers} min={2} max={60} onChange={(v) => upd({ risers: v })} />
-          <MField label="עומק שלח" value={s.going} min={100} onChange={(v) => upd({ going: v })} />
-          {s.shape === 'U' && <MField label="עומק משטח ביניים" value={s.landing} min={300} onChange={(v) => upd({ landing: v })} />}
-          {s.shape === 'U' && <MField label="מרווח בין המהלכים" value={s.gap} min={0} onChange={(v) => upd({ gap: v })} />}
-          <MField label="כיוון העלייה" kind="deg" value={s.rot} allowNegative onChange={(v) => upd({ rot: v })} />
-        </div>
-        {s.shape !== 'straight' && <Seg value={s.turn} options={[{ v: 'left', label: 'פנייה שמאלה' }, { v: 'right', label: 'פנייה ימינה' }]} onChange={(v) => upd({ turn: v })} ariaLabel="כיוון הפנייה" />}
-        <Check checked={s.cutUpper} onChange={(v) => upd({ cutUpper: v })}>פתח ברצפת הקומה העליונה</Check>
-        {!chk.errors.length && <Measures items={[['גובה רום', `${chk.riser.toFixed(1)} מ״מ`], ['2×רום+שלח', `${chk.blondel.toFixed(0)} מ״מ`], ['אורך מהלך', fmtM(g.run)]]} />}
-        {chk.errors.map((e, i) => <div key={i} className="notice warn">{Icons.warn}<span>{e}</span></div>)}
-        {chk.notes.map((e, i) => <div key={i} className="notice info">{Icons.info}<span>{e}</span></div>)}
-        <span className="small muted">החישוב גאומטרי בלבד. המדרגות אינן מאושרות מבחינת תקנים או בטיחות ללא בדיקה של איש מקצוע מוסמך.</span>
-        <ColorField label="צבע" value={s.color} projectId={project.id} onChange={(c) => upd({ color: c })} />
-      </>
-    );
+    return <StairPanel s={d.stairs.find((x) => x.id === id)!} project={project} setData={setData} adv={adv} />;
   }
   if (type === 'roof') {
     const r = d.roofs.find((x) => x.id === id)!;
@@ -875,9 +851,9 @@ function OtherProps({ id, type, project, setData }: { id: string; type: ElType; 
         {s.kind !== 'void' && <div className="grid2">
           <MField label="עובי" value={s.thickness} min={10} onChange={(v) => upd({ thickness: v })} />
           <MField label={s.kind === 'ceiling' ? 'גובה תחתית מהרצפה' : 'גובה עליון מהרצפה'} value={s.top} allowNegative onChange={(v) => upd({ top: v })} />
-          {s.kind === 'balcony' && <MField label="גובה מעקה (0 = ללא)" value={s.railing} min={0} onChange={(v) => upd({ railing: v })} />}
         </div>}
         <Measures items={[['שטח', fmtArea(polyArea(s.pts))]]} />
+        <SlabRail s={s} project={project} setData={setData} adv={adv} />
         {s.kind !== 'void' && <ColorField label="צבע" value={s.color} projectId={project.id} onChange={(c) => upd({ color: c })} />}
       </>
     );

@@ -12,6 +12,7 @@ import * as bOpenings from '../building/openings';
 import * as bFurniture from '../building/furniture';
 import * as bRoofs from '../building/roofs';
 import * as bStairs from '../building/stairs';
+import { STAIR_LOOKS } from '../building/stairTools';
 import * as demo4 from '../building/demo4';
 import * as demo6 from '../building/demo6';
 import * as templates6 from '../building/templates6';
@@ -225,11 +226,11 @@ async function plants(list: { k: string; x: number; y: number; dia?: number; h?:
 }
 
 /** A plan (kind 'plan'), section or elevation of a building as an image, drawn by the app's own renderers. */
-async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; dims?: boolean }) {
-  const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[0].id;
+async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; dims?: boolean; level?: number }) {
+  const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[o.level ?? 0].id;
   const world = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
   let body: (ctx: ViewCtx) => ReactNode;
-  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, { furniture: true }); } else {
+  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, { furniture: true, dims: o.dims }); } else {
     const box = bPlan.buildingBox(d, m), ln = o.kind === 'section' ? { a: { x: o.a![0], y: o.a![1] }, b: { x: o.b![0], y: o.b![1] }, side: 1 as const } : bSection.elevationLine(box, o.kind);
     const r = bSection.computeBSection(d, m, { id: 'x', label: 'A', mode: o.kind === 'section' ? 'section' : 'elevation', ...ln, depth: o.depth ?? 60000, showDims: o.dims ?? true, showLevels: true, showFurniture: true })!;
     Object.assign(world, bSecDraw.bSectionBox(r));
@@ -300,15 +301,33 @@ async function thumb(id: string, o: { w?: number; h?: number; spp?: number; turn
   const white = new THREE.MeshStandardMaterial({ color: '#f4f4f4', roughness: 1 }), plane = (mat: THREE.Matrix4) => { const q = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), white); q.applyMatrix4(mat); root.add(q); };
   if (wall) plane(new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(0, f.d / 2 + 1, 0));
   else if (!hang) plane(new THREE.Matrix4().setPosition(0, 0, -0.5));
+  const z1 = x.hang ? Math.min(f.h, x.h * x.hang[0] * 1.5) : f.h, lit = x.light ? designs.designLight(x, f.w, f.d, f.h) : null;
+  // From the front, a little from the side and from above, as furniture is photographed.
+  return photo(root, g, { W, H, spp: o.spp, z1, size: Math.max(f.w, f.d, z1), turn: o.turn ?? (wall ? -16 : flat ? -28 : -32), up: o.up ?? (wall ? 3 : hang ? -7 : flat ? 42 : f.h < 700 && Math.max(f.w, f.d) > f.h ? 24 : 15), hang, wall, lit, bright: hang && !wall ? 0.8 : wall && x.light ? 0.74 : undefined });
+}
+
+/** A picture of a stair with one of the ready-made looks, for the cards of its panel (scripts/library/thumbs.cjs stairs). */
+async function stairThumb(look: string, o: { w?: number; h?: number; spp?: number } = {}) {
+  const d = bMigrate.emptyBuilding('l'), s = { ...bFactories.newStair('t', d, { ...d.levels[0], ceilingHeight: 1900, slabThickness: 200 }, { x: 0, y: 0 }), rise: 1875, risers: 11, width: 1000, cutUpper: false, ...STAIR_LOOKS.find((l) => l.id === look)!.look() };
+  Object.assign(d.levels[0], { autoFloor: false, autoCeiling: false }); d.stairs = [s];
+  setTextureQuality('high'); bThree.setBuildingLook(true, true);
+  const g = new THREE.Group(), root = new THREE.Group();
+  for (const q of bThree.visibleSolids(bModel.buildModel(d), { levels: null, roofs: true, ceilings: true, furniture: true })) g.add(solidObject(d, q, { detail: true, wind: false, texKey: 'thumb' }));
+  root.add(g);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), new THREE.MeshStandardMaterial({ color: '#f4f4f4', roughness: 1 })); floor.position.z = -0.5; root.add(floor);
+  return photo(root, g, { W: o.w ?? 400, H: o.h ?? 340, spp: o.spp, z1: 1e5, size: 3000, turn: -30, up: 12 });
+}
+
+/** The studio: what is on the picture (g, up to the height z1) with everything around it (root), seen from an angle. */
+async function photo(root: THREE.Group, g: THREE.Object3D, o: { W: number; H: number; spp?: number; z1: number; size: number; turn: number; up: number; hang?: boolean; wall?: boolean; lit?: readonly number[] | null; bright?: number }) {
+  const { W, H, z1, hang, lit } = o;
   root.updateMatrixWorld(true);
-  // The camera: from the front, a little from the side and from above, as furniture is photographed.
-  const turn = ((o.turn ?? (wall ? -16 : flat ? -28 : -32)) * Math.PI) / 180, up = ((o.up ?? (wall ? 3 : hang ? -7 : flat ? 42 : f.h < 700 && Math.max(f.w, f.d) > f.h ? 24 : 15)) * Math.PI) / 180;
-  const z1 = x.hang ? Math.min(f.h, x.h * x.hang[0] * 1.5) : f.h, mid = new THREE.Vector3(0, 0, z1 / 2);
+  const turn = (o.turn * Math.PI) / 180, up = (o.up * Math.PI) / 180, mid = new THREE.Vector3(0, 0, Math.min(z1, o.size) / 2);
   const cam = new THREE.PerspectiveCamera(20, W / H, 10, 1e6);
   cam.up.set(0, 0, 1);
   const dir = new THREE.Vector3(Math.sin(turn) * Math.cos(up), -Math.cos(turn) * Math.cos(up), Math.sin(up)), pts: THREE.Vector3[] = [];
   g.traverse((q) => { const p = (q as THREE.Mesh).geometry?.getAttribute('position'); if (p) for (let i = 0, n = Math.ceil(p.count / 1500); i < p.count; i += n) if (p.getZ(i) <= z1 + 1) pts.push(new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i))); });
-  let dist = Math.max(f.w, f.d, z1) * 6;
+  let dist = o.size * 6;
   for (let k = 0; k < 8; k++) { // as near as the picture allows, in its middle
     cam.position.copy(mid).addScaledVector(dir, dist); cam.lookAt(mid); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
     let a = 9, b = 9, c = -9, e = -9;
@@ -325,7 +344,6 @@ async function thumb(id: string, o: { w?: number; h?: number; spp?: number; turn
     const v = 0.42 + 0.2 * d.z + 5 * glow(d, key, 0.42) + 1.6 * glow(d, fill, 0.35) + 1.7 * glow(d, top, 0.55);
     px[j * ew + i] = rgb9e5(v, v, v * 1.01);
   }
-  const lit = x.light ? designs.designLight(x, f.w, f.d, f.h) : null;
   const scene = await extractScene({ roots: [root], lamps: lit ? [{ id: 'item', p: lit, i: [22000, 17000, 11000], range: 0, type: 'point', r: 30 } as never] : [], portals: [], holes: [], inside: [0, 0, 0, 0, 0, 0], env: { w: ew, h: eh, px, k: 1 }, sun: { dir: [0, 0, 1], e: [0, 0, 0], radius: 0.01 }, lampK: lit ? 1 : 0 }, { texMax: 1024, texBudget: 96e6 });
   const job = new RenderJob({ w: W, h: H, scene, camera: (w, h) => traceCamera(cam, w, h), plate: (_W, _H, _x, _y, w, h) => new Float32Array(w * h * 3).fill(hang ? 0.95 : 1.6), samples: o.spp ?? 24, settle: 0, depth: 6, threads: 3, spawn: () => new TraceWorker() as unknown as Thread, weights: loadWeights() });
   await job.run();
@@ -335,7 +353,7 @@ async function thumb(id: string, o: { w?: number; h?: number; spp?: number; turn
   const floor: number[] = [];
   for (let i = 0; i < W; i++) floor.push(T[P[i * 3 + 1]], T[P[((H - 1) * W + i) * 3 + 1]]);
   floor.sort((a, b) => a - b);
-  const ex = hang && !wall ? 0.8 : (wall && x.light ? 0.74 : 1.06) / Math.max(0.05, floor[Math.floor(floor.length * 0.6)]);
+  const ex = hang && !o.wall ? o.bright! : (o.bright ?? 1.06) / Math.max(0.05, floor[Math.floor(floor.length * 0.6)]);
   for (let i = 0; i < W * H; i++) {
     for (let k = 0; k < 3; k++) { let v = T[P[i * 3 + k]] * ex; v = v < 0.7 ? v : 0.7 + 0.3 * (1 - Math.exp(-(v - 0.7) / 0.22)); img.data[i * 4 + k] = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055); }
     img.data[i * 4 + 3] = 255;
@@ -360,7 +378,7 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky, land,
-  THREE, building, site, plants, draw, trace, liveCells, thumb, apart, id: () => `L${++k}`, engine: () => eng,
+  THREE, building, site, plants, draw, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },

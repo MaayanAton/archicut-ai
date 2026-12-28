@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { STAIR_LOOKS } from '../../src/building/stairTools';
 import { DESIGNS, designById } from '../../src/library/designs';
 import { readPack } from '../../src/library/pack';
 
@@ -15,7 +16,9 @@ describe('6.1 the files of the library', () => {
       expect(fs.statSync(path.join(LIB, 'thumbs', `${x.id}.webp`)).size, x.id).toBeGreaterThan(300);
     }
     expect(fs.readdirSync(path.join(LIB, 'models')).length).toBe(DESIGNS.length);
-    expect(fs.readdirSync(path.join(LIB, 'thumbs')).length).toBe(DESIGNS.length);
+    // Besides the designs there are the pictures of the ready-made looks of stairs.
+    expect(fs.readdirSync(path.join(LIB, 'thumbs')).filter((f) => !f.startsWith('stair-')).length).toBe(DESIGNS.length);
+    for (const l of STAIR_LOOKS) expect(fs.statSync(path.join(LIB, 'thumbs', `stair-${l.id}.webp`)).size, l.id).toBeGreaterThan(300);
   });
 });
 

@@ -372,7 +372,7 @@ function WaterColour({ name, value, onChange }: { name: string; value: string; o
 
 interface Light { on: boolean; dim: number; temp: string }
 /** Lit or not, strength and tone of a light. */
-function LightFields({ l, onChange }: { l: Light; onChange: (patch: Partial<Light>, record?: boolean) => void }) {
+export function LightFields({ l, onChange }: { l: Light; onChange: (patch: Partial<Light>, record?: boolean) => void }) {
   const custom = l.temp !== 'warm' && l.temp !== 'neutral' && l.temp !== 'cold';
   return (
     <>

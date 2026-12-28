@@ -4,7 +4,7 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
-import type { BuildingData, CeilingDesign, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, ViewState, Wall, WallZone } from './types';
+import type { BuildingData, CeilingDesign, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, Stair, ViewState, Wall, WallZone } from './types';
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
 import { mat } from '../materials/catalog';
@@ -17,7 +17,9 @@ import { openingSolids } from './openingSolids';
 import { pocketCells } from './doors61';
 import { faceAt, faceNet, graphFaces, grossOutlines, wallGraph, wallOutlines, type Face } from './geom';
 import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './openings';
-import { stairGeom, type StairGeom } from './stairs';
+import { goingOf, stairGeom, type StairGeom } from './stairs';
+import { floorRails, stairRails, type NearWall, type RailLine, type StairPlace } from './railings';
+import { stairBody, stairLight, type Loft } from './stairs61';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
 import { furn, itemLights, itemParts, partColor, type LightDef, type Part } from './furniture';
 import { boxesMeet, difference, intersection } from '../geometry/polybool';
@@ -43,6 +45,8 @@ export interface BSolid {
   id: string; type: SolidType; levelId: string; phase: Phase; prims: BPrim[];
   /** 6.1: the pieces the 3D view draws, when they differ: a wall without the hidden cavities of its pocket doors. */
   view?: BPrim[];
+  /** 6.1: handrails, cables and panes of glass that only the 3D view draws (prims has simple pieces in their place, view has none). */
+  lofts?: Loft[];
   /** 6.1: identifies the content without comparing all pieces (roofs with hundreds of pieces). */
   key?: string;
   /** 6.1: a lowered part of a ceiling: the room goes on above it. */
@@ -64,6 +68,8 @@ export interface LevelModel {
   grossArea: number;
   netArea: number;
   stairs: { id: string; g: StairGeom }[];
+  /** 6.1: railings of stairs, balconies and openings that stand on this level. */
+  rails: (RailLine & { id: string })[];
   roofs: { id: string; g: RoofGeom }[];
 }
 
@@ -238,17 +244,11 @@ function cutWorktops(items: Furniture[], solids: BSolid[], levelZ: number) {
 /**
  * 6.1: every spot of the floor shows one finish. Floor zones are cut by the zones drawn after them, the room's floor by
  * all of them (in the 3D pieces), and everything, slabs too, by the openings of sunken pools and tubs. Before this,
- * layers that shared a height flickered through each other in 3D (a lawn showing through a path).
+ * layers that shared a height flickered through each other in 3D (a lawn showing through a path). open: openings that
+ * the slabs already have (of stairs, of a double height): the finishes end there too.
  */
-function openFloors(solids: BSolid[], zones: string[], sunk: Vec2[][], z: number) {
-  if (!zones.length && !sunk.length) return;
-  const cut = (ps: BPrim[], by: Vec2[][], ex: { z0?: Lin } = {}): BPrim[] => ps.flatMap((q): BPrim[] => {
-    if (q.t !== 'prism') return [q];
-    const p = { ...q, ...ex };
-    const near = by.filter((c) => boxesMeet(p.poly, c));
-    if (!near.length) return [p];
-    return difference(p.poly, [...(p.holes ?? []), ...near]).map((r) => ({ ...p, poly: r.outer, holes: r.holes.length ? r.holes : undefined }));
-  });
+function openFloors(solids: BSolid[], zones: string[], sunk: Vec2[][], z: number, open: Vec2[][]) {
+  if (!zones.length && !sunk.length && !open.length) return;
   const order = new Map(zones.map((id, i) => [id, i]));
   const shapes = solids.flatMap((s) => { const i = s.type === 'room' ? order.get(s.id) : undefined, p = s.prims[0]; return i !== undefined && p.t === 'prism' ? [{ i, poly: p.poly }] : []; });
   for (const s of solids) {
@@ -256,12 +256,20 @@ function openFloors(solids: BSolid[], zones: string[], sunk: Vec2[][], z: number
       const own = order.get(s.id);
       const over = shapes.filter((x) => own === undefined || x.i > own).map((x) => x.poly);
       const base = s.prims;
-      s.prims = cut(base, own === undefined ? sunk : [...over, ...sunk]);
+      const deep = [...sunk, ...open];
+      s.prims = cutOut(base, own === undefined ? deep : [...over, ...deep]);
       // In 3D a zone fills the opening it makes in the room's floor, down to the slab.
-      s.view = cut(base, [...over, ...sunk], own === undefined ? {} : { z0: flat(z) });
-    } else if (s.type === 'slab' && sunk.length) s.prims = cut(s.prims, sunk);
+      s.view = cutOut(base, [...over, ...deep], own === undefined ? {} : { z0: flat(z) });
+    } else if (s.type === 'slab' && sunk.length) s.prims = cutOut(s.prims, sunk);
   }
 }
+/** 6.1: pieces without the parts that lie in some outlines. */
+const cutOut = (ps: BPrim[], by: Vec2[][], ex: { z0?: Lin } = {}): BPrim[] => ps.flatMap((q): BPrim[] => {
+  if (q.t !== 'prism') return [q];
+  const p = { ...q, ...ex }, near = by.filter((c) => boxesMeet(p.poly, c));
+  if (!near.length) return [p];
+  return difference(p.poly, [...(p.holes ?? []), ...near]).map((r) => ({ ...p, poly: r.outer, holes: r.holes.length ? r.holes : undefined }));
+});
 
 /** Plan outline of a furniture item (its footprint rectangle). */
 export function furnitureOutline(f: Furniture): Vec2[] {
@@ -372,6 +380,14 @@ function lampsOfItem(f: Furniture, def: LightDef, levelZ: number): SceneLight[] 
   });
 }
 
+/** 6.1: walls as railings see them: low ones do not take the place of a railing. */
+const nearWalls = (walls: Wall[], level: Level): NearWall[] => walls.map((w) => { const h = wallHeight(w, level); return { a: w.a, b: w.b, t: w.thickness, top: h > level.ceilingHeight - 100 ? Infinity : level.elevation + h }; });
+/** 6.1: has a level a floor at a place? */
+function floorOf(d: BuildingData, l: LevelModel, show: (p: Phase) => boolean, holes: Vec2[][]): (p: Vec2) => boolean {
+  const slabs = d.slabs.filter((s) => s.levelId === l.level.id && show(s.phase) && s.pts.length >= 3), solid = [...(l.level.autoFloor ? l.gross : []), ...slabs.filter((s) => s.kind === 'floor' || s.kind === 'balcony').map((s) => s.pts)], open = [...holes, ...slabs.filter((s) => s.kind === 'void').map((s) => s.pts)];
+  return (p) => solid.some((q) => pointInPoly(p, q)) && !open.some((q) => pointInPoly(p, q));
+}
+
 export function buildModel(d: BuildingData, state: ViewState = 'proposed'): BuildingModel {
   const parts = partsOf(d);
   if (cache && cache.state === state && sameParts(cache.parts, parts)) return cache.m;
@@ -384,18 +400,20 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
   const solidShow = (ph: Phase) => inState(ph, sState, ren);
   const levels = sortedLevels(d);
   const levelModels: LevelModel[] = [];
+  const risers: { s: Stair; g: StairGeom; z: number; walls: NearWall[] }[] = [];
 
-  // Stair openings cut in the slab of the level they reach.
-  const stairHoles = new Map<string, Vec2[][]>();
+  // Stair openings cut in the slab of the level they reach. 6.1: ceilings below an opening are open too (by the level they belong to).
+  const stairHoles = new Map<string, Vec2[][]>(), openAbove = new Map<string, Vec2[][]>(), addTo = (m: Map<string, Vec2[][]>, id: string, p: Vec2[]) => { const l = m.get(id); if (l) l.push(p); else m.set(id, [p]); };
   for (const s of d.stairs) {
     if (!solidShow(s.phase) || !s.cutUpper) continue;
     const l = levelOf(d, s.levelId);
     const top = l.elevation + s.rise;
     const target = levels.find((x) => x.id !== l.id && Math.abs(x.elevation - top) < 30);
     if (!target) continue;
-    const g = stairGeom(s);
-    if (g.outline.length >= 3) { if (!stairHoles.has(target.id)) stairHoles.set(target.id, []); stairHoles.get(target.id)!.push(g.outline); }
+    const g = stairGeom(s), hole = g.hole ?? g.outline;
+    if (hole.length >= 3) { addTo(stairHoles, target.id, hole); addTo(openAbove, l.id, hole); }
   }
+  for (const s of d.slabs) { const i = s.kind === 'void' && solidShow(s.phase) && s.pts.length >= 3 ? levels.findIndex((l) => l.id === s.levelId) : 0; if (i > 0) addTo(openAbove, levels[i - 1].id, s.pts); }
 
   for (const level of levels) {
     const L = level.id;
@@ -477,10 +495,11 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       const center = labelPoint(net);
       rms.push({ room, net, area, perimeter: polylineLength(net, true), center });
       solids.push({ id: room.id, type: 'room', levelId: L, phase: 'existing', prims: [{ t: 'prism', poly: net, z0: flat(z), z1: flat(z + 6), color: room.floor.color, role: 'finish', floor: room.floor }] });
-      if (room.ceiling) solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: ceilingPrims(net, room.ceiling, z + level.ceilingHeight) });
+      const up = openAbove.get(L) ?? [];
+      if (room.ceiling) solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: cutOut(ceilingPrims(net, room.ceiling, z + level.ceilingHeight), up) });
       if (room.ceiling?.cove) {
         if (coveShape(net, room.ceiling.cove)) {
-          solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: covePrims(net, room.ceiling, z + level.ceilingHeight), hang: true });
+          solids.push({ id: room.id, type: 'ceiling', levelId: L, phase: 'existing', prims: cutOut(covePrims(net, room.ceiling, z + level.ceilingHeight), up), hang: true });
           lights.push(...coveLights(room, net, L, z + level.ceilingHeight));
         } else warnings.push({ id: room.id, msg: `"${room.name}": החדר קטן מדי לתקרה עם תאורה נסתרת.` });
       }
@@ -493,15 +512,18 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     const grossArea = gross.reduce((a, p) => a + polyArea(p), 0);
 
     // Slabs: automatic floor from the outline, plus drawn slabs.
+    const rails: LevelModel['rails'] = [];
     const holes = [
       ...(stairHoles.get(L) ?? []),
       ...d.slabs.filter((s) => s.levelId === L && s.kind === 'void' && solidShow(s.phase) && s.pts.length >= 3).map((s) => s.pts),
     ];
-    if (level.autoFloor) gross.forEach((g, i) => solids.push({ id: `auto-floor-${L}-${i}`, type: 'slab', levelId: L, phase: 'existing', prims: [{ t: 'prism', poly: g, holes: holesIn(holes, g), z0: flat(z - level.slabThickness), z1: flat(z), color: '#d9d6cf', role: 'slab' }] }));
+    if (level.autoFloor) gross.forEach((g, i) => solids.push({ id: `auto-floor-${L}-${i}`, type: 'slab', levelId: L, phase: 'existing', prims: cutOut([{ t: 'prism', poly: g, holes: holesIn(holes, g), z0: flat(z - level.slabThickness), z1: flat(z), color: '#d9d6cf', role: 'slab' }], overEdge(holes, g)) }));
     for (const s of d.slabs.filter((x) => x.levelId === L && x.kind !== 'void' && solidShow(x.phase) && x.pts.length >= 3 && shownEl(d, x))) {
       const [a, b] = levelSlabZ(s, level);
-      const prims: BPrim[] = [{ t: 'prism', poly: s.pts, holes: s.kind === 'floor' ? holesIn(holes, s.pts) : undefined, z0: flat(a), z1: flat(b), color: s.color, role: s.kind === 'ceiling' ? 'ceiling' : 'slab' }];
-      if (s.kind === 'balcony' && s.railing > 0) {
+      const prims = cutOut([{ t: 'prism', poly: s.pts, holes: s.kind === 'floor' ? holesIn(holes, s.pts) : undefined, z0: flat(a), z1: flat(b), color: s.color, role: s.kind === 'ceiling' ? 'ceiling' : 'slab' }], s.kind === 'floor' ? overEdge(holes, s.pts) : []);
+      const rail = s.rail && (s.railing > 0 || s.kind !== 'balcony') ? floorRails(s.pts, false, b, { ...s.rail, h: s.railing || s.rail.h }, nearWalls(wallsSolid, level)) : null;
+      if (rail) rails.push(...rail.lines.map((l) => ({ ...l, id: s.id })));
+      if (!rail && s.kind === 'balcony' && s.railing > 0) {
         const ring = [...s.pts, s.pts[0]];
         for (let i = 0; i + 1 < ring.length; i++) {
           const mid = v2((ring[i].x + ring[i + 1].x) / 2, (ring[i].y + ring[i + 1].y) / 2);
@@ -509,7 +531,13 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
           for (const q of segmentQuads([ring[i], ring[i + 1]], 50)) prims.push({ t: 'prism', poly: q.quad, z0: flat(b), z1: flat(b + s.railing), color: '#a9cde0', role: 'railing' });
         }
       }
-      solids.push({ id: s.id, type: s.kind === 'ceiling' ? 'ceiling' : 'slab', levelId: L, phase: s.phase, prims });
+      solids.push({ id: s.id, type: s.kind === 'ceiling' ? 'ceiling' : 'slab', levelId: L, phase: s.phase, prims: rail ? [...prims, ...rail.o.prims] : prims, ...(rail ? { view: [...prims, ...rail.o.view], lofts: rail.o.lofts } : {}) });
+    }
+    // 6.1: a railing around an opening in the floor.
+    for (const s of d.slabs.filter((x) => x.levelId === L && x.kind === 'void' && x.rail && solidShow(x.phase) && x.pts.length >= 3 && shownEl(d, x))) {
+      const { o, lines } = floorRails(s.pts, true, z, s.rail!, nearWalls(wallsSolid, level));
+      rails.push(...lines.map((l) => ({ ...l, id: s.id })));
+      solids.push({ id: s.id, type: 'slab', levelId: L, phase: s.phase, ...o });
     }
     const roofsHere = d.roofs.filter((r) => r.levelId === L && solidShow(r.phase));
     if (level.autoCeiling && !roofsHere.length) {
@@ -524,9 +552,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       const g = stairGeom(s);
       sts.push({ id: s.id, g });
       for (const e of g.errors) warnings.push({ id: s.id, msg: `מדרגות: ${e}` });
-      if (!solidShow(s.phase) || g.errors.length) continue;
-      const waist = 180;
-      solids.push({ id: s.id, type: 'stair', levelId: L, phase: s.phase, prims: g.treads.map((t) => ({ t: 'prism' as const, poly: t.poly, z0: flat(z + Math.max(0, t.top - g.riser - waist)), z1: flat(z + t.top), color: s.color, role: 'stair' as const })) });
+      if (solidShow(s.phase) && !g.errors.length) risers.push({ s, g, z, walls: nearWalls(wallsSolid, level) });
     }
 
     // Roofs
@@ -546,7 +572,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       if (it.light && (f.light?.on ?? true)) lights.push(...lampsOfItem(f, it.light, z));
     }
     cutWorktops(furnShown, solids.slice(furnFirst), z);
-    openFloors(solids.slice(levelFirst, furnFirst), (d.floorZones ?? []).filter((x) => x.levelId === L).map((x) => x.id), furnShown.flatMap((f) => (f.elev < 100 ? [sunkOutline(f)] : [])).filter((x) => x !== null), z);
+    openFloors(solids.slice(levelFirst, furnFirst), (d.floorZones ?? []).filter((x) => x.levelId === L).map((x) => x.id), furnShown.flatMap((f) => (f.elev < 100 ? [sunkOutline(f)] : [])).filter((x) => x !== null), z, holes);
     for (const c of d.columns.filter((x) => x.levelId === L && solidShow(x.phase) && shownEl(d, x))) {
       const h = c.height ?? level.ceilingHeight;
       solids.push({ id: c.id, type: 'column', levelId: L, phase: c.phase, prims: [c.round ? { t: 'cyl', c: c.p, r: c.w / 2, z0: z, z1: z + h, color: c.color, role: 'column' } : { t: 'prism', poly: columnOutline(c), z0: flat(z), z1: flat(z + h), color: c.color, role: 'column' }] });
@@ -558,7 +584,20 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       solids.push({ id: b.id, type: 'beam', levelId: L, phase: b.phase, prims: [{ t: 'prism', poly: q.quad, z0: flat(top - b.h), z1: flat(top), color: b.color, role: 'beam' }] });
     }
 
-    levelModels.push({ level, walls: wms, faces, rooms: rms, gross, grossArea, netArea: rms.reduce((a, r) => a + r.area, 0), stairs: sts, roofs: rfs });
+    levelModels.push({ level, walls: wms, faces, rooms: rms, gross, grossArea, netArea: rms.reduce((a, r) => a + r.area, 0), stairs: sts, rails, roofs: rfs });
+  }
+  // Stairs last: what they need depends on their own level and on the one they lead to.
+  for (const { s, g, z, walls } of risers) {
+    const up = levels.find((x) => x.id !== s.levelId && Math.abs(x.elevation - z - s.rise) < 30), own = levelModels.find((x) => x.level.id === s.levelId)!, on = levelModels.find((x) => x.level === up);
+    const upper: StairPlace['upper'] = up && on ? { z: up.elevation, slab: up.slabThickness, walls: nearWalls(on.walls.filter((x) => solidShow(x.w.phase)).map((x) => x.w), up), floor: floorOf(d, on, solidShow, stairHoles.get(up.id) ?? []), starts: risers.flatMap((q) => (q.s.levelId === up.id && q.g.flights.length ? [[q.g.flights[0].at(0, -q.s.width / 2), q.g.flights[0].at(0, q.s.width / 2)] as [Vec2, Vec2]] : [])) } : null;
+    const R = stairRails(s, g, { z, walls, upper }), light = stairLight(s, g, z, R.edges, lightColor(s.led?.temp));
+    const body = [...stairBody(s, g, z, upper && s.cutUpper ? { z: upper.z, slab: upper.slab } : null, R.edges, goingOf(s)), ...light.prims];
+    own.rails.push(...R.lines.map((l) => ({ ...l, id: s.id })));
+    lights.push(...light.lights);
+    solids.push({ id: s.id, type: 'stair', levelId: s.levelId, phase: s.phase, prims: [...body, ...R.own.prims], ...(R.own.prims.length ? { view: [...body, ...R.own.view], lofts: R.own.lofts } : {}) });
+    if (!R.linesAbove.length || !up || !on) continue;
+    on.rails.push(...R.linesAbove.map((l) => ({ ...l, id: s.id })));
+    solids.push({ id: s.id, type: 'stair', levelId: up.id, phase: s.phase, ...R.above });
   }
   const m: BuildingModel = { levels: levelModels, solids, lights, warnings, state };
   cache = { parts, state, m };
@@ -601,6 +640,8 @@ function holesIn(holes: Vec2[][], outline: Vec2[]): Vec2[][] | undefined {
   const inside = holes.filter((h) => h.every((p) => pointIn(p, outline)));
   return inside.length ? inside : undefined;
 }
+/** 6.1: holes that lie over the edge of a slab. */
+const overEdge = (holes: Vec2[][], outline: Vec2[]) => holes.filter((h) => !h.every((p) => pointIn(p, outline)) && boxesMeet(h, outline));
 function pointIn(p: Vec2, poly: Vec2[]) {
   let c = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {

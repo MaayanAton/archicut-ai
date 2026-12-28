@@ -175,7 +175,7 @@ export function spaceAt(m: SpaceMap, tops: Float32Array, x: number, y: number, z
 }
 
 /** From which height on a level counts, mm: its floor; the lowest one also holds what is sunk into it (a pool, a pit). */
-export const floorOf = (m: SpaceMap, level: number) => m.levels[level].z - (level ? 40 : 3000);
+export const floorOf = (m: SpaceMap, level: number) => m.levels[level].z - (level ? 10 : 3000);
 
 /** The ceiling's height for every cell when nothing else is known. */
 export function flatTops(m: SpaceMap): Float32Array {
@@ -236,12 +236,13 @@ export function gridsOf(m: SpaceMap, tops: Float32Array, gap = 650, most = 7000,
     for (let c = 0; c < nz; c++) for (let q = 0; q < nx * ny; q++, i++) {
       const px = base2[q * 3], py = base2[q * 3 + 1], cell = base2[q * 3 + 2];
       let z = g.o[2] + c * g.step[2];
-      const top = cell < 0 ? -Infinity : tops[base + cell] - 90;
+      // (Right under a step, or inside one, there is no place for a point.)
+      const top = cell < 0 || tops[base + cell] < m.levels[L].z + 500 ? -Infinity : tops[base + cell] - 90;
       // Under a low part of a sloped ceiling the points move down a little.
       const put = z <= top || z - top < g.step[2] * 0.6;
       if (z > top) z = Math.max(g.o[2], top);
       pts.set([px, py, put ? z : g.o[2], g.space], i * 4);
-      ok[i] = cell >= 0 && put ? 1 : 0;
+      ok[i] = top > -Infinity && put ? 1 : 0;
     }
   }
   return { grids, pts, ok };

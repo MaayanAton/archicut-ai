@@ -305,9 +305,43 @@ export interface Slab extends ElExtra {
   color: string;
   material: string;
   phase: Phase;
+  /** 6.1: the railing of a balcony (its height is `railing`). Absent: the glass panes of older versions. */
+  rail?: RailDesign;
+}
+
+/** 6.1: what fills a railing: upright bars, glass, cables, flat rails, or a built wall. */
+export type RailKind = 'bars' | 'glass' | 'cables' | 'slats' | 'wall';
+export const RAIL_LABELS: Record<RailKind, string> = { bars: 'מוטות', glass: 'זכוכית', cables: 'כבלים', slats: 'פסים אופקיים', wall: 'קיר בנוי' };
+
+export interface RailDesign {
+  kind: RailKind;
+  /** Height above the steps (at their front edges) or above the floor, mm. */
+  h: number;
+  /** The handrail. */
+  grip: 'round' | 'flat' | 'none';
+  /** Finish of the handrail, of the metal parts, and of a built wall. */
+  gripFin?: Finish;
+  metalFin?: Finish;
+  wallFin?: Finish;
+  /** Colour of the glass. */
+  tint?: string;
+}
+
+/** 6.1: where the railing of a stair goes. auto: on every side without a wall. */
+export interface StairRail extends RailDesign {
+  sides: 'auto' | 'left' | 'right' | 'both' | 'none';
+  /** Around the opening in the floor above. */
+  top: boolean;
+  /** A handrail also where the side runs along a wall. */
+  wall?: boolean;
 }
 
 export type StairShape = 'straight' | 'L' | 'U';
+/** 6.1: stairs that turn all the way. Older versions, which do not know them, show the shape of `shape`. */
+export type StairForm = 'curved' | 'spiral';
+/** 6.1: how a stair is built: cast, between two side beams, on one beam in the middle, or steps that float. */
+export type StairBuild = 'solid' | 'sides' | 'mono' | 'float';
+export const BUILD_LABELS: Record<StairBuild, string> = { solid: 'יצוקות', sides: 'קורות צד', mono: 'קורה מרכזית', float: 'מרחפות' };
 
 export const STAIR_SHAPE_LABELS: Record<StairShape, string> = { straight: 'ישרות', L: 'בצורת L', U: 'בצורת U' };
 
@@ -336,6 +370,24 @@ export interface Stair extends ElExtra {
   color: string;
   material: string;
   phase: Phase;
+  /** 6.1: a curved or a spiral stair, how far it turns (degrees), and its inner radius (of the pole of a spiral one), mm. */
+  form?: StairForm;
+  sweep?: number;
+  radius?: number;
+  /** 6.1: how it is built. Absent: the plain blocks of older versions. */
+  build?: StairBuild;
+  /** 6.1: thickness of the steps, mm. */
+  tread?: number;
+  /** 6.1: the gaps between the steps are closed with boards. */
+  closed?: boolean;
+  /** 6.1: finish of the steps, and of what carries them. */
+  treadFin?: Finish;
+  bodyFin?: Finish;
+  rail?: StairRail;
+  /** 6.1: a strip of light under every step. */
+  led?: LightState;
+  /** 6.1: the plan of its own level stops at the usual cut line and shows the steps above it dashed. */
+  cutLine?: boolean;
 }
 
 export type RoofShape = 'flat' | 'shed' | 'gable';

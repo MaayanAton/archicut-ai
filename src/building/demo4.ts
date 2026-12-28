@@ -12,6 +12,7 @@ import { applyRoomFinish } from './design';
 import { buildModel } from './model';
 import { B } from './demo';
 import { richFinish } from '../materials/finish';
+import { STAIR_LOOKS } from './stairTools';
 
 export const DEMO4_APARTMENT_NAME = 'הדגמה 4.0: דירה מודרנית עם ממ״ד';
 export const DEMO4_HOUSE_NAME = 'הדגמה 4.0: בית יוקרה עם כניסה מקושתת';
@@ -198,7 +199,7 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.preset(v2(12000, 9850), 'win-rect', { width: 1600, height: 1300, sill: 1000 });
   b.preset(v2(13850, 7000), 'win-rect', { width: 1200 });
 
-  const stair = { ...newStair(id(), b.d, g, v2(12900, 3900), 180), risers: 20, going: 260, width: 1000, color: '#e2dccf', material: 'travertine' };
+  const stair = { ...newStair(id(), b.d, g, v2(12900, 3900), 180), risers: 20, going: 260, width: 1000, color: '#e2dccf', material: 'travertine', ...STAIR_LOOKS.find((l) => l.id === 'marble')!.look(), treadFin: richFinish('travertine') };
   b.d.stairs.push(stair);
 
   b.manual('סלון', R(300, 300, 6925, 5400), 'parquet', { floor: floor('oak-natural', { layout: 'herringbone' }), ceiling: ceiling('gypsum', { beams: 5, beamW: 180, beamH: 250, beamDir: 90 }) });
@@ -323,9 +324,6 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.item('wardrobe-sliding', 3880, 2100, 90, L);
   b.item('wardrobe-sliding', 6595, 2100, -90, L);
   b.item('ottoman', 5200, 2100, 0, L);
-  b.item('railing-glass', 9195, 3370, 0, { ...L, w: 2470 });
-  b.item('railing-glass', 11665, 3370, 0, { ...L, w: 2470 });
-  b.item('railing-glass', 12930, 3900, 90, { ...L, w: 1000 });
   b.item('armchair-swivel', 12000, 1200, 0, L);
   b.item('armchair-swivel', 13000, 1200, 0, L);
   b.item('chandelier', 10400, 2000, 0, L);

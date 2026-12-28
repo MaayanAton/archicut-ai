@@ -20,6 +20,7 @@ import { openAmount, pocketOf } from '../doors61';
 import { wallLength } from '../openings';
 import { stairGeom } from '../stairs';
 import { coveShape } from '../cove61';
+import { railDrawing, stairDown, stairUp, type StairDrawing } from './stairPlan';
 
 export const SEL = '#e8590c';
 const RED = '#d02f2f', GREEN = '#2f8f4e';
@@ -235,11 +236,13 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     if (showFurn && isRich(fz.floor)) nodes.push(floorPattern(fz.floor, fz.pts, ctx, `fp${fz.id}`));
   }
 
-  // Stairs.
+  // Stairs. 6.1: new ones have a break line, their opening above is open, and railings show.
+  const put = (key: string, s: StairDrawing) => nodes.push(<g key={key}>{s.nodes}</g>, ...s.marks.map((q, i) => <Txt key={`${key}m${i}`} p={q.p} ctx={ctx} size={q.size} color={q.color}>{q.text}</Txt>));
   for (const st of dd.stairs.filter((x) => x.levelId === levelId && inState(x.phase, state, ren) && shownEl(dd, x))) {
     const g = stairGeom(st);
     const isSel = sel.has(st.id);
     const col = isSel ? SEL : phaseStyle(st.phase, state, ren) === 'demolish' ? RED : '#333';
+    if (st.cutLine && g.flights.length) { put(st.id, stairUp(st, g, ctx, { line: col, bw }, !!o.dims)); continue; }
     for (const [i, t] of g.treads.entries()) nodes.push(<path key={`${st.id}t${i}`} data-el={st.id} d={d(t.poly, ctx)} fill={bw ? '#fff' : tone(st.color, false, 0.55)} stroke={col} strokeWidth={pw(0.15)} />);
     if (g.path.length >= 2) {
       nodes.push(<path key={`${st.id}p`} d={d(g.path, ctx, false)} fill="none" stroke={col} strokeWidth={pw(0.18)} />);
@@ -260,6 +263,7 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     const g = stairGeom(st);
     if (!g.treads.length) continue;
     const col = '#6b6b6b';
+    if (st.cutLine) { put(`${st.id}b`, stairDown(st, g, ctx, { line: col, bw })); continue; }
     for (const [i, t] of g.treads.entries()) nodes.push(<path key={`${st.id}bt${i}`} d={d(t.poly, ctx)} fill="none" stroke={col} strokeWidth={pw(0.1)} />);
     if (g.path.length >= 2) {
       nodes.push(<path key={`${st.id}bp`} d={d(g.path, ctx, false)} fill="none" stroke={col} strokeWidth={pw(0.13)} strokeDasharray={`${pw(1)} ${pw(0.7)}`} />);
@@ -269,6 +273,14 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
       nodes.push(<Txt key={`${st.id}bd`} p={g.path[g.path.length - 1]} ctx={ctx} size={1.8} color={col}>{'ירידה'}</Txt>);
     }
   }
+
+  const railsOf = (l: LevelModel | undefined, own: boolean) => l?.rails.forEach((r, i) => {
+    const s = dd.stairs.find((x) => x.id === r.id), from = s && s.levelId === l.level.id;
+    if (own ? s && !shownEl(dd, s) : !from || !shownEl(dd, s!)) return;
+    nodes.push(railDrawing(r, ctx, { line: sel.has(r.id) ? SEL : own ? '#333' : '#6b6b6b', bw }, `rl${r.id}${own ? '' : 'b'}${i}`, r.id, own && from ? { s: s!, g: stairGeom(s!), z: l.level.elevation } : undefined));
+  });
+  if (below) railsOf(m.levels.find((l) => l.level.id === below.id), false);
+  railsOf(lm, true);
 
   // 6.1: light comes in under the glass part of a roof: a pale tint on the floor there.
   if (!bw) for (const r of lm.roofs) r.g.glass?.forEach((g, i) => nodes.push(<path key={`rgf${r.id}-${i}`} data-roof-glass={r.id} d={d(g, ctx)} fill="#bfe0ee" fillOpacity={0.4} stroke="none" pointerEvents="none" />));

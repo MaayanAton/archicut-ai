@@ -42,9 +42,13 @@ const size = (p: Vec2[]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1)
 /** The legs of a table or a chair: the model has them as a thin fence around an empty middle, but one sees through between them. */
 const isFrame = (p: BPrim) => p.t === 'prism' && !!p.holes?.length && p.holes.reduce((s, h) => s + size(h), 0) > size(p.poly) * 0.5 && p.z1.c - p.z0.c > 100;
 
+/** Bars and posts of railings: light passes between them. */
+const isThin = (p: BPrim) => (p.t === 'cyl' ? p.r < 15 : p.role === 'frame' && size(p.poly) < 2000);
+
 function piecesOf(s: BSolid, soft: boolean): Piece[] {
   const key = `${soft ? 's' : ''}${solidKey(s)}`, hit = pieces.get(key);
   if (hit) return hit;
+  if (s.lofts) s = { ...s, prims: s.prims.filter((p) => !isThin(p)) };
   const by = new Map<string, { pos: number[]; m: TraceMat }>(), frames = s.type === 'furniture' ? s.prims.filter(isFrame) : [];
   for (const airy of frames.length ? [false, true] : [false]) solidFaces(frames.length ? { ...s, prims: airy ? frames : s.prims.filter((p) => !isFrame(p)) } : s, (pos, color, role, tex, glass) => {
     let m = matOf(color, role, tex, glass, soft);
@@ -70,7 +74,8 @@ export function bakeShape(solids: BSolid[], o: { ground: Ground; lamps: Set<stri
     let obj = ids.get(name);
     if (obj === undefined) { obj = Math.min(65000, ids.size + 1); ids.set(name, obj); }
     if (o.lamps.has(s.id)) objFlag[obj] |= 1;
-    if (COVER.has(s.type)) objFlag[obj] |= s.hang ? 6 : 2;
+    // (2: closes a room from above; 4: but the room goes on over it; 8: and it is not part of the shell of the house.)
+    if (COVER.has(s.type)) objFlag[obj] |= s.type === 'stair' ? 14 : s.hang ? 6 : 2;
     for (const p of piecesOf(s, s.type === 'furniture' && o.soft(s.id))) list.push({ p, obj });
   }
   // The ground: far enough that the land in the picture of the sky takes over.

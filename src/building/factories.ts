@@ -7,6 +7,8 @@ import { richFinish } from '../materials/finish';
 import { defaultMats, furn } from './furniture';
 import { material } from './materials';
 import { sortedLevels } from './model';
+import { newRail } from './railings';
+import { STAIR_LOOKS } from './stairTools';
 
 export const WALL_DEFAULTS: Record<WallKind, { thickness: number; core: string }> = {
   exterior: { thickness: 250, core: '#d9d6cf' },
@@ -95,7 +97,8 @@ export function riseToNext(d: BuildingData, level: Level): number {
 export function newStair(id: string, d: BuildingData, level: Level, p: Vec2, rot = 0, phase: Phase = 'new'): Stair {
   const rise = riseToNext(d, level);
   const risers = Math.max(2, Math.ceil(rise / 175));
-  return { id, levelId: level.id, shape: 'straight', p, rot, width: 1000, rise, risers, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', phase };
+  // 6.1: cast, with oak steps and a railing of bars; the plan shows the usual cut line.
+  return { id, levelId: level.id, shape: 'straight', p, rot, width: 1000, rise, risers, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', phase, ...STAIR_LOOKS[0].look(), cutLine: true };
 }
 
 export const newColumn = (id: string, levelId: string, p: Vec2, phase: Phase = 'new'): Column => ({ id, levelId, p, w: 300, d: 300, round: false, rot: 0, height: null, color: '#cfcac0', phase });
@@ -106,6 +109,7 @@ export function newSlab(id: string, levelId: string, kind: SlabKind, pts: Vec2[]
     id, levelId, kind, pts, thickness: kind === 'ceiling' ? 200 : kind === 'balcony' ? 200 : level.slabThickness,
     top: kind === 'ceiling' ? level.ceilingHeight : 0, railing: kind === 'balcony' ? 1050 : 0,
     color: kind === 'balcony' ? '#cfc8bb' : '#d9d6cf', material: kind === 'balcony' ? 'stone' : 'concrete', phase,
+    ...(kind === 'balcony' ? { rail: newRail('glass') } : {}),
   };
 }
 

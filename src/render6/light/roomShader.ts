@@ -83,7 +83,20 @@ RoomHit roomOf( const in highp vec3 p ) {
 		for ( int l = int( uRoomAt.w ) - 2; l >= 0; l -- ) {
 			if ( p.z < uRoomZ[ l ].x ) continue;
 			uvec4 m = texelFetch( uRoomMap, ivec3( c, l ), 0 );
-			if ( m.r > 0u && p.z < uRoomZ[ l ].y + float( m.g ) ) return RoomHit( int( m.r ), int( m.b ), float( m.a ) / 65535.0 );
+			if ( m.r > 0u && p.z < uRoomZ[ l ].y + float( m.g ) ) {
+				if ( m.a == 0u ) return RoomHit( int( m.r ), 0, 0.0 );
+				// Near a door the light of both rooms blends, without steps from one cell of the map to the next.
+				highp vec2 f = q - 0.5, o = floor( f );
+				vec2 t = f - o, sum = vec2( 0.0 );
+				for ( int k = 0; k < 4; k ++ ) {
+					ivec2 e = ivec2( k & 1, k >> 1 );
+					uvec4 n = texelFetch( uRoomMap, ivec3( clamp( ivec2( o ) + e, ivec2( 0 ), ivec2( uRoomSize.xy ) - 1 ), l ), 0 );
+					float w = ( e.x == 1 ? t.x : 1.0 - t.x ) * ( e.y == 1 ? t.y : 1.0 - t.y ), v = float( n.a ) / 65535.0;
+					if ( n.r == m.r && ( n.b == m.b || n.a == 0u ) ) sum += w * vec2( v, 1.0 );
+					else if ( n.r == m.b && n.b == m.r ) sum += w * vec2( 1.0 - v, 1.0 );
+				}
+				return RoomHit( int( m.r ), int( m.b ), sum.x / max( sum.y, 1e-4 ) );
+			}
 		}
 	}
 	return RoomHit( 0, 0, 0.0 );
@@ -191,6 +204,9 @@ C.lights_fragment_begin += /* glsl */`
 			#ifndef USE_SHADOWMAP
 				// Without shadows the sun would shine through the walls: in rooms only what surfaces throw back remains of it.
 				reflectedLight.directDiffuse = reflectedLight.directSpecular = vec3( 0.0 );
+			#elif defined( CLEAR_GLASS )
+				// The sun goes through clear glass and leaves no light on it.
+				reflectedLight.directDiffuse = vec3( 0.0 );
 			#endif
 		}
 		for ( int side = 0; side < 2; side ++ ) {

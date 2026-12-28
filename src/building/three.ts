@@ -8,6 +8,7 @@ import { presetDir, setupLights, type ViewPreset } from '../site/three';
 import { signedArea } from '../site/poly';
 import type { BuildingData, FloorFinish } from './types';
 import type { BPrim, BSolid, BuildingModel } from './model';
+import type { Loft, V3 } from './stairs61';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, inFinalMaterials, setV6, v6 } from '../materials/three';
@@ -316,6 +317,24 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
   }
 }
 
+/** 6.1: something long by its outlines: a skin from each to the next, and its two ends. */
+function loftInto(l: Loft, out: Buckets) {
+  const pos: number[] = [], uvs: number[] = [], cap = l.top ?? Infinity, rings = l.rings.map((r) => r.map(([x, y, z]): V3 => [x, y, Math.min(z, cap)])), n = rings[0].length;
+  const mid = (r: V3[]): V3 => [0, 1, 2].map((k) => r.reduce((s, p) => s + p[k], 0) / n) as V3, far = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const round = [0];
+  for (let j = 0; j < n; j++) round.push(round[j] + far(rings[0][j], rings[0][(j + 1) % n]));
+  const face = (...q: [V3, number, number][]) => { for (const [p, u, v] of q) { pos.push(...p); if (l.tex) uvs.push(...uvOf(l.tex, u, v)); } };
+  let s = 0;
+  for (let i = 0; i + 1 < rings.length; i++) {
+    const a = rings[i], b = rings[i + 1], t = s + far(mid(a), mid(b));
+    for (let j = 0; j < n; j++) { const k = (j + 1) % n, [v0, v1] = [round[j], round[j + 1]]; face([a[j], s, v0], [a[k], s, v1], [b[k], t, v1]); face([a[j], s, v0], [b[k], t, v1], [b[j], t, v0]); }
+    s = t;
+  }
+  const [a, b] = [rings[0], rings[rings.length - 1]];
+  for (let j = 1; j + 1 < n; j++) { face([a[0], 0, 0], [a[j + 1], 0, round[j + 1]], [a[j], 0, round[j]]); face([b[0], 0, 0], [b[j], 0, round[j]], [b[j + 1], 0, round[j + 1]]); }
+  out.add(l.color, l.role, pos, l.tex ? uvs : undefined, undefined, l.tex);
+}
+
 /** Builds one group per solid: one mesh per material. Groups are cached by their content. */
 const groupCache = new Map<string, THREE.Group>();
 /** Drops the cached groups (after the texture quality changes). */
@@ -324,7 +343,9 @@ const primKeys = new WeakMap<BPrim[], string>();
 const keyOf = (p: BPrim[]) => { let k = primKeys.get(p); if (k === undefined) { k = JSON.stringify(p); primKeys.set(p, k); } return k; };
 
 /** The content of a solid as a word: equal for solids that look the same. */
-export const solidKey = (s: BSolid) => s.key ?? keyOf(s.prims);
+export const solidKey = (s: BSolid) => s.key ?? (s.lofts?.length ? `${keyOf(s.prims)}|${loftKey(s.lofts)}` : keyOf(s.prims));
+const loftKeys = new WeakMap<Loft[], string>();
+const loftKey = (l: Loft[]) => { let k = loftKeys.get(l); if (k === undefined) { k = JSON.stringify(l); loftKeys.set(l, k); } return k; };
 
 /** 6.1: the faces of a solid as plain triangles (their corners, one after the other), by colour, finish and role: for the light in the rooms. */
 export function solidFaces(s: BSolid, add: (pos: number[], color: string, role: string, tex?: FinishLike, glass?: string) => void): void {
@@ -341,7 +362,7 @@ export function solidFaces(s: BSolid, add: (pos: number[], color: string, role: 
 }
 
 export function solidGroup(s: BSolid): THREE.Group {
-  const key = `${s.id}|${s.type === 'roof' && bV6.on ? tileDetail(false) : ''}|${s.key ?? keyOf(s.prims)}`;
+  const key = `${s.id}|${s.type === 'roof' && bV6.on ? tileDetail(false) : ''}|${solidKey(s)}`;
   const hit = bV6.fresh ? undefined : groupCache.get(key);
   if (hit) return hit;
   const buckets = new Map<string, { mat: THREE.Material; pos: number[]; uv: number[] | null; role: string; smooth: boolean; lawn: Lawn | null }>();
@@ -367,7 +388,7 @@ export function solidGroup(s: BSolid): THREE.Group {
     else {
       const h = pr.z1 - pr.z0;
       if (h <= 0 || pr.r <= 0) continue;
-      const g = new THREE.CylinderGeometry(pr.r, pr.r, h, bV6.on ? 40 : 20).toNonIndexed();
+      const g = new THREE.CylinderGeometry(pr.r, pr.r, h, !bV6.on ? 20 : pr.r < 9 ? 10 : 40).toNonIndexed();
       g.rotateX(Math.PI / 2);
       g.translate(pr.c.x, pr.c.y, pr.z0 + h / 2);
       if (pr.tex) {
@@ -381,6 +402,7 @@ export function solidGroup(s: BSolid): THREE.Group {
       g.dispose();
     }
   }
+  for (const l of s.lofts ?? []) loftInto(l, out);
   const group = new THREE.Group();
   group.userData.id = s.id;
   group.userData.type = s.type;
@@ -407,7 +429,8 @@ export function solidGroup(s: BSolid): THREE.Group {
     if (b.lawn) mesh.userData.lawn = b.lawn;
     const clear = (b.role === 'glass' && b.mat !== mirrorGlass()) || b.role === 'railing' || b.role === 'screen' || b.role === 'water';
     mesh.castShadow = !clear;
-    mesh.receiveShadow = !clear;
+    // (In a room, glass that is not in the shadow of the walls would shine in the sun.)
+    mesh.receiveShadow = !clear || bV6.on;
     if (clear) mesh.renderOrder = 2;
     group.add(mesh);
   }
@@ -489,7 +512,7 @@ export interface View3DOpts {
 
 export function visibleSolids(m: BuildingModel, o: View3DOpts): BSolid[] {
   const list = m.solids.filter((s) => (!o.levels || o.levels.has(s.levelId)) && (o.roofs || s.type !== 'roof') && (o.ceilings || s.type !== 'ceiling') && (o.furniture || s.type !== 'furniture'))
-    .map((s) => (s.view ? { id: s.id, type: s.type, levelId: s.levelId, phase: s.phase, prims: s.view } : s));
+    .map((s) => (s.view ? { id: s.id, type: s.type, levelId: s.levelId, phase: s.phase, prims: s.view, ...(s.lofts?.length ? { lofts: s.lofts } : {}) } : s));
   return o.cutZ === undefined ? list : list.map((s) => cutSolid(s, o.cutZ!)).filter((s): s is BSolid => !!s);
 }
 
@@ -505,7 +528,8 @@ function cutSolid(s: BSolid, z: number): BSolid | null {
     // Sloped tops are not cut exactly; they are flattened at the cut (roofs are hidden in a cut view anyway).
     prims.push({ ...pr, z1: { c: z, cx: 0, cy: 0 } });
   }
-  return prims.length ? { ...s, prims, ...(s.key ? { key: `${s.key}|cut${z}` } : {}) } : null;
+  const lofts = s.lofts?.filter((l) => l.rings.some((r) => r.some((p) => p[2] < z))).map((l) => ({ ...l, top: z }));
+  return prims.length ? { ...s, prims, ...(lofts ? { lofts } : {}), ...(s.key ? { key: `${s.key}|cut${z}` } : {}) } : null;
 }
 
 export function solidsBounds(solids: BSolid[]): { c: THREE.Vector3; R: number; box: THREE.Box3 } {

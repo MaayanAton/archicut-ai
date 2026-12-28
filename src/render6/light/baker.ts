@@ -6,7 +6,7 @@
 import { packPortals, PROBE, type TracePortal, type TraceScene } from '../../tracer/core';
 import type { BakeShape } from './bakeScene';
 import type { BakeAnswer, BakeLight, BakeOrder } from './bakeWorker';
-import { fillGaps, flatTops, gridsOf, type Grid, type SpaceMap } from './spaces';
+import { fillGaps, flatTops, floorOf, gridsOf, type Grid, type SpaceMap } from './spaces';
 
 export interface BakePort { postMessage(o: BakeOrder, move?: Transferable[]): void; onmessage: ((e: MessageEvent<BakeAnswer>) => void) | null; onerror?: ((e: ErrorEvent) => void) | null; terminate(): void }
 
@@ -32,6 +32,8 @@ interface Task { grid: number; from: number; count: number; pass: number }
 export const PASSES = [32, 96, 384];
 /** Points per order: some ten milliseconds. */
 const PART = [96, 48, 20];
+/** A ceiling this close under the next floor, mm: only the slab is between them. */
+const SLAB = 700;
 
 export class Baker {
   private ports: BakePort[] = [];
@@ -63,7 +65,7 @@ export class Baker {
   get busy() { return this.queue.length > 0 || this.jobs.size > 0 || !!this.waitingLight; }
 
   /** A new building (or other things shown of it). near: the space to begin with. */
-  setBuilding(map: SpaceMap | null, shape: BakeShape, portals: TracePortal[], inside: TraceScene['inside'], light: BakeLight, near = 0) {
+  setBuilding(map: SpaceMap | null, shape: BakeShape, portals: TracePortal[], inside: TraceScene['inside'], light: BakeLight, near = 0, uneven?: Set<number>) {
     this.gen++; this.queue = []; this.waitingLight = null; this.jobs.clear();
     if (!map || !map.spaces.length) { this.light = null; this.stop(); return; }
     this.t0 = performance.now();
@@ -81,18 +83,23 @@ export class Baker {
       open++;
       this.ask(open - 1, (id) => ({ t: 'above', id, pts, none: -1e9 }), (out) => {
         some.forEach((i, k) => { if (out[2 * k] > -1e8) low[i] = out[2 * k] + 10; if (out[2 * k + 1] > -1e8) tops[i] = out[2 * k + 1] + 10; });
-        if (--open === 0 && gen === this.gen) this.begin(map, tops, low, near);
+        if (--open === 0 && gen === this.gen) this.begin(map, tops, low, near, uneven);
       });
     }
   }
 
-  /** tops: up to where each cell belongs to its room; low: the lowered part of a ceiling that is in the way before that. */
-  private begin(map: SpaceMap, tops: Float32Array, low: Float32Array, near: number) {
+  /** tops: up to where each cell belongs to its room; low: the lowered part of a ceiling, or a stair, that is in the way before that. */
+  private begin(map: SpaceMap, tops: Float32Array, low: Float32Array, near: number, uneven?: Set<number>) {
     const N = map.w * map.h;
+    // Seen up through the opening of a stair: from the floor above on, its own space counts. The slab between two rooms
+    // belongs to the lower one, so that nothing at the edge of an opening counts as outside.
+    for (let l = 0; l + 1 < map.levels.length; l++) for (let j = 0, end = floorOf(map, l + 1) + 10; j < N; j++) if (map.id[(l + 1) * N + j]) {
+      const i = l * N + j;
+      if (tops[i] > end - SLAB) tops[i] = end;
+      if (low[i] > end) low[i] = end;
+    }
     // Cells in walls end where the free cell next to them does.
     for (let i = 0; i < tops.length; i++) { const j = i % N; if (map.from[i] !== j) tops[i] = tops[i - j + map.from[i]]; }
-    const uneven = new Set<number>();
-    for (let i = 0; i < tops.length; i++) if (map.from[i] === i % N && low[i] < tops[i] - 50) uneven.add(map.id[i]);
     const { grids, pts, ok } = gridsOf(map, low, undefined, undefined, uneven);
     this.pts = pts; this.place = ok;
     this.raw = new Float32Array((pts.length / 4) * PROBE);
@@ -180,8 +187,13 @@ export class Baker {
     }
     fillGaps(one, v, SH, ok);
     if (pass === 0) even(v, nx, ny, nz);
-    L.sh.set(v, g.at * SH);
+    // Two passes tell how far off the light still is.
+    const before = this.kept.get(k);
+    this.kept.set(k, v);
+    L.sh.set(pass && before ? calm(v, before, PASSES[pass] / PASSES[pass - 1], nx, ny, nz) : v, g.at * SH);
   }
+  /** The light of each room as the last pass gave it. */
+  private kept = new Map<number, Float32Array>();
 
   private ask(port: number, order: (id: number) => BakeOrder, done: (out: Float32Array) => void) {
     const id = this.next++;
@@ -210,6 +222,34 @@ export class Baker {
     for (const p of this.ports) p.terminate();
     this.ports = [];
   }
+}
+
+/**
+ * Takes the grain out of the light in a room without blurring its shape: what a point has more or less than the points
+ * around it stays as far as it is more than chance. How much is chance is seen from the pass before, which had `more`
+ * times fewer samples.
+ */
+export function calm(v: Float32Array, before: Float32Array, more: number, nx: number, ny: number, nz: number): Float32Array {
+  const n = nx * ny * nz, out = v.slice(), mean = new Float32Array(SH), off = new Float32Array(n);
+  // (The difference of two passes holds the grain of both.)
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < SH; k++) { const d = v[i * SH + k] - before[i * SH + k]; s += d * d; } off[i] = s / (1 + more); }
+  for (let c = 0; c < nz; c++) for (let b = 0; b < ny; b++) for (let a = 0; a < nx; a++) {
+    const i = (c * ny + b) * nx + a;
+    let all = 0, chance = 0, spread = 0;
+    mean.fill(0);
+    const around = (fn: (j: number, w: number) => void) => {
+      for (let r = -1; r <= 1; r++) for (let q = -1; q <= 1; q++) for (let p = -1; p <= 1; p++) {
+        const A = a + p, B = b + q, C = c + r;
+        if (A >= 0 && B >= 0 && C >= 0 && A < nx && B < ny && C < nz) fn((C * ny + B) * nx + A, (p ? 1 : 2) * (q ? 1 : 2) * (r ? 1 : 2));
+      }
+    };
+    around((j, w) => { all += w; chance += w * off[j]; for (let k = 0; k < SH; k++) mean[k] += w * v[j * SH + k]; });
+    for (let k = 0; k < SH; k++) mean[k] /= all;
+    around((j, w) => { for (let k = 0; k < SH; k++) { const d = v[j * SH + k] - mean[k]; spread += w * d * d; } });
+    const keep = spread > 0 ? Math.max(0, 1 - chance / spread) : 0;
+    for (let k = 0; k < SH; k++) out[i * SH + k] = mean[k] + keep * (v[i * SH + k] - mean[k]);
+  }
+  return out;
 }
 
 /** One step of evening out along every axis (1 : 2 : 1). */

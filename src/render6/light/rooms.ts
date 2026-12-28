@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import type { BSolid } from '../../building/model';
+import { linAt } from '../../site/prims';
 import { packLamps } from '../../tracer/core';
 import { toHalfSigned } from '../../tracer/half';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
@@ -131,12 +132,14 @@ export class Rooms {
     const { shape, ids } = bakeShape(s.solids, { ground: { ...s.ground, color: [g.r, g.g, g.b] }, lamps: s.lamps, soft: s.soft });
     this.ids = ids;
     this.closeUp(shape);
-    this.baker.setBuilding(map, shape, portalsOf(this.eng), insideOf(this.eng), this.lightNow(), this.near);
+    // Where the light changes quickly from the floor to the ceiling: rooms with a lowered part of the ceiling.
+    const own = this.map, plain = flatTops(own), uneven = new Set(s.solids.flatMap((x) => { const p = x.hang && x.prims[0]; return p && p.t === 'prism' ? [spaceAt(own, plain, p.poly[0].x, p.poly[0].y, linAt(p.z0, p.poly[0]))] : []; }));
+    this.baker.setBuilding(own, shape, portalsOf(this.eng), insideOf(this.eng), this.lightNow(), this.near, uneven);
   }
 
   private closeUp({ pos, tobj, objFlag }: BakeShape) {
     const out: number[] = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
-    for (let t = 0; t < tobj.length; t++) if (objFlag[tobj[t]] & 2) {
+    for (let t = 0; t < tobj.length; t++) if ((objFlag[tobj[t]] & 10) === 2) {
       a.fromArray(pos, t * 9); b.fromArray(pos, t * 9 + 3); c.fromArray(pos, t * 9 + 6);
       n.subVectors(b, a).cross(u.subVectors(c, a)).normalize().multiplyScalar(-INSET);
       for (const p of [a, b, c]) { p.add(n); out.push(p.x, p.y, p.z); }

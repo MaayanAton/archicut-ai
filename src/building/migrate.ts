@@ -6,7 +6,7 @@ import { repairSinks } from './place';
 import { cleanMeasures } from '../measure/model';
 
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
-import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
+import { BUILD_LABELS, BUILDING_SCHEMA, RAIL_LABELS, type BuildingData, type Level, type RailDesign, type RailKind, type SheetInfo, type StairRail, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 import { COVE_LIMITS, NEW_COVE } from './cove61';
 
@@ -71,6 +71,36 @@ function clean4<T extends Record<string, unknown>>(x: T): T {
   if ('hidden' in o && typeof o.hidden !== 'boolean') delete o.hidden;
   if ('layer' in o && !isStr(o.layer)) delete o.layer;
   return x;
+}
+
+const RAILS = new Set(Object.keys(RAIL_LABELS)), BUILDS = new Set(Object.keys(BUILD_LABELS));
+/** Heights a railing may have, mm. */
+export const RAIL_HEIGHT = [200, 2500] as const;
+const within = (x: unknown, lo: number, hi: number) => (isNum(x) ? Math.max(lo, Math.min(hi, x)) : null);
+
+/** 6.1: a railing with only valid values, or null. */
+function cleanRail(r: unknown): RailDesign | null {
+  if (!isObj(r) || !isStr(r.kind) || !RAILS.has(r.kind)) return null;
+  const fin = (k: string, material: string, color: string) => (isObj(r[k]) ? { [k]: cleanFinish(r[k], { material, color }) } : {});
+  return {
+    kind: r.kind as RailKind, h: within(r.h, ...RAIL_HEIGHT) ?? 1050, grip: r.grip === 'flat' || r.grip === 'none' ? r.grip : 'round',
+    ...fin('gripFin', 'fw-oak', '#c8a878'), ...fin('metalFin', 'steel-black', '#2f3134'), ...fin('wallFin', 'plaster', '#f1eee8'), ...(isStr(r.tint) && HEX.test(r.tint) ? { tint: r.tint } : {}),
+  };
+}
+
+/** 6.1 fields of a stair: kept only when valid. */
+function cleanStair(s: BuildingData['stairs'][number]): BuildingData['stairs'][number] {
+  if ('form' in s && s.form !== 'curved' && s.form !== 'spiral') delete s.form;
+  for (const [k, lo, hi] of [['sweep', 20, 1440], ['radius', 20, 20000], ['tread', 10, 400]] as const) if (k in s) { const v = within(s[k], lo, hi); if (v === null) delete s[k]; else s[k] = v; }
+  if ('build' in s && !BUILDS.has(s.build as string)) delete s.build;
+  for (const k of ['closed', 'cutLine'] as const) if (k in s && typeof s[k] !== 'boolean') delete s[k];
+  for (const k of ['treadFin', 'bodyFin'] as const) if (k in s) { if (isObj(s[k])) s[k] = cleanFinish(s[k], { material: 'stone', color: '#cfc8bb' }); else delete s[k]; }
+  if ('led' in s) { if (isObj(s.led)) s.led = cleanLight(s.led); else delete s.led; }
+  if ('rail' in s) {
+    const r = s.rail as unknown as Record<string, unknown>, c = cleanRail(r);
+    if (c) s.rail = { ...c, sides: isStr(r.sides) && ['left', 'right', 'both', 'none'].includes(r.sides) ? (r.sides as StairRail['sides']) : 'auto', top: r.top !== false, ...(r.wall === true ? { wall: true } : {}) }; else delete s.rail;
+  }
+  return s;
 }
 
 /** Accepts building data from storage or a file. Throws BuildingDataError for data from a newer version. */
@@ -148,8 +178,12 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('safeRoom' in r && typeof r.safeRoom !== 'boolean') delete r.safeRoom;
       return r;
     }),
-    slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['slabs'][number]),
-    stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => ({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) }) as BuildingData['stairs'][number]),
+    slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => {
+      const s = { kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['slabs'][number];
+      if ('rail' in s) { const r = cleanRail(s.rail); if (r) s.rail = r; else delete s.rail; }
+      return s;
+    }),
+    stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => cleanStair({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) } as BuildingData['stairs'][number])),
     roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => {
       const r = { shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['roofs'][number];
       // 5.0 roof fields: kept only when valid.
