@@ -12,6 +12,7 @@ import { richFinish } from '../../materials/finish';
 import type { BuildingData } from '../../building/types';
 import { buildModel, type BuildingModel } from '../../building/model';
 import { renderBSnapshot } from '../../building/three';
+import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { ALL_PARTS, MAX_ALTERNATIVES, STYLES6, alternativeDiff, applyStyle, makeAlternative, restoreAlternative, styleById, type StyleDef, type StyleParts } from '../../building/styles6';
 import { ISSUE_LABELS, checkRoomLayout, furnishRoom, type LayoutIssue } from '../../building/furnish6';
 import { ROOM_USES, roomUseOf, type RoomUse } from '../../building/roomUse';
@@ -21,13 +22,14 @@ import { useBldUi } from './bldUi';
 type BProject = Extract<Project, { type: 'building' }>;
 
 /** A picture of the design of one level (or the house) seen from above without roofs, rendered from the project. */
-export function designShot(d: BuildingData, levelId: string | null, w = 640, h = 400, q = 0.85): string | null {
+export async function designShot(d: BuildingData, levelId: string | null, w = 640, h = 400, q = 0.85): Promise<string | null> {
+  await modelsReady(d);
   try {
     const m = buildModel(d, 'proposed');
     const nets = m.levels.filter((l) => !levelId || l.level.id === levelId).flatMap((l) => l.rooms.map((r) => ({ net: r.net, z: l.level.elevation, h: l.level.ceilingHeight }))).filter((r) => r.net);
     const xs = nets.flatMap((r) => r.net!.map((p) => p.x)), ys = nets.flatMap((r) => r.net!.map((p) => p.y));
     const focus = nets.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), z0: Math.min(...nets.map((r) => r.z)), z1: Math.max(...nets.map((r) => r.z + r.h)) } : undefined;
-    return renderBSnapshot(d, m, 'persp', w, h, { levels: levelId ? new Set([levelId]) : null, roofs: false, ceilings: false, furniture: true }, false, { rich: true, jpeg: q, focus, dir: [-0.42, -0.75, 1.25] });
+    return renderBSnapshot(d, m, 'persp', w, h, { levels: levelId ? new Set([levelId]) : null, roofs: false, ceilings: false, furniture: true }, false, { rich: true, jpeg: q, focus, dir: [-0.42, -0.75, 1.25], solid: pictureSolid(d) });
   } catch {
     return null;
   }
@@ -97,11 +99,12 @@ export function SmartDesignPanel({ project, model, setData, levelId, roomId }: {
     return { data: st.data, rooms: st.rooms, surfaces: st.surfaces, items: st.items + added, furnished };
   };
 
-  const apply = () => {
+  const apply = async () => {
     if (!ids.length) { toast('אין חדרים סגורים בהיקף שנבחר. סגרי חדר בקירות או שרטטי את גבולו.'); return; }
+    const shot = keepBefore ? await designShot(d, shotLevel, 320, 200, 0.75) : null;
     let info = { rooms: 0, surfaces: 0, items: 0, furnished: 0 };
     setData((dd) => {
-      const before = keepBefore ? makeAlternative(dd, `לפני ${s.label}`, undefined, designShot(dd, shotLevel, 320, 200, 0.75) ?? undefined) : null;
+      const before = keepBefore ? makeAlternative(dd, `לפני ${s.label}`, undefined, shot ?? undefined) : null;
       const r = styled(dd);
       info = r;
       const alts = before ? [...(dd.alternatives ?? []), before].slice(-MAX_ALTERNATIVES) : dd.alternatives;
@@ -112,8 +115,8 @@ export function SmartDesignPanel({ project, model, setData, levelId, roomId }: {
 
   const doPreview = () => {
     setBusy(true);
-    setTimeout(() => {
-      const before = designShot(d, shotLevel), after = designShot(styled(d).data, shotLevel);
+    setTimeout(async () => {
+      const before = await designShot(d, shotLevel), after = await designShot(styled(d).data, shotLevel);
       setBusy(false);
       if (!before || !after) { toast('לא ניתן ליצור תמונה מקדימה במכשיר הזה (אין תמיכה בתלת־ממד).'); return; }
       setPreview({ before, after });
@@ -243,17 +246,17 @@ function AlternativesSection({ project, setData, levelId }: { project: BProject;
   const alts = d.alternatives ?? [];
   const [name, setName] = useState('');
   const [cmp, setCmp] = useState<{ before: string; after: string; title: string } | null>(null);
-  const save = () => {
+  const save = async () => {
     const nm = name.trim() || `חלופה ${alts.length + 1}`;
     if (alts.length >= MAX_ALTERNATIVES) { toast(`אפשר לשמור עד ${MAX_ALTERNATIVES} חלופות. מחקי חלופה ישנה.`); return; }
-    const thumb = designShot(d, levelId, 320, 200, 0.75) ?? undefined;
+    const thumb = (await designShot(d, levelId, 320, 200, 0.75)) ?? undefined;
     setData((dd) => ({ ...dd, alternatives: [...(dd.alternatives ?? []), makeAlternative(dd, nm, undefined, thumb)] }));
     setName('');
     toast(`החלופה "${nm}" נשמרה.`);
   };
-  const compare = (i: number) => {
+  const compare = async (i: number) => {
     const a = alts[i];
-    const before = designShot(restoreAlternative(d, a), levelId), after = designShot(d, levelId);
+    const before = await designShot(restoreAlternative(d, a), levelId), after = await designShot(d, levelId);
     if (!before || !after) { toast('לא ניתן ליצור תמונה להשוואה במכשיר הזה.'); return; }
     setCmp({ before, after, title: `${a.name} מול העיצוב הנוכחי` });
   };

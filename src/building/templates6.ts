@@ -10,11 +10,18 @@ import { B4 } from './demo4';
 import { furnishRoom } from './furnish6';
 import { applyStyle } from './styles6';
 import { roomUseOf } from './roomUse';
+import { roomViews } from './viewpoints';
 
 type Id = () => string;
 
 const R = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v2(x0, y0), v2(x1, y0), v2(x1, y1), v2(x0, y1)];
 const cam = (id: Id, name: string, pos: [number, number, number], target: [number, number, number], fov: number, o: Partial<SavedCamera> = {}): SavedCamera => ({ id: id(), name, pos, target, fov, ...o });
+
+/** 6.1: a saved camera at the best place of a room, by its furniture (or the given one, when the room has no good place). */
+function eyeCam(id: Id, d: BuildingData, room: string, name: string, or: SavedCamera): SavedCamera {
+  const r = d.rooms.find((x) => x.name === room), v = r && roomViews(d, buildModel(d), r.id, 1)[0];
+  return v ? cam(id, name, v.pos, v.target, v.fov, { eye: true }) : { ...or, name };
+}
 
 /** Furnishes every room for its use and finishes the whole project in a style. */
 export function furnishAll(d: BuildingData, style: string): BuildingData {
@@ -116,9 +123,9 @@ function house(id: Id, v: HouseVariant): BuildingData {
   };
   d.viz = land[v];
   d.cameras = [
-    cam(id, 'סלון – גובה העיניים', [5600, 5000, 1500], [1500, 300, 1100], 60, { eye: true }),
-    cam(id, 'מטבח ופינת אוכל', [9000, 5000, 1550], [6500, 800, 950], 60, { eye: true }),
-    cam(id, 'חדר הורים', [10200, 5000, 1500], [13500, 800, 1000], 62, { eye: true }),
+    eyeCam(id, d, 'סלון', 'סלון – גובה העיניים', cam(id, '', [5600, 5000, 1500], [1500, 300, 1100], 60, { eye: true })),
+    eyeCam(id, d, 'מטבח ופינת אוכל', 'מטבח ופינת אוכל', cam(id, '', [9000, 5000, 1550], [6500, 800, 950], 60, { eye: true })),
+    eyeCam(id, d, 'חדר הורים', 'חדר הורים', cam(id, '', [10200, 5000, 1500], [13500, 800, 1000], 62, { eye: true })),
     cam(id, 'מבט על – ללא גג', [7500, -13000, 17000], [7500, 4500, 0], 42),
     cam(id, 'החזית והגינה', [-4000, -15000, 2000], [7500, 2000, 1800], 55),
   ];
@@ -166,7 +173,7 @@ function apartment(id: Id): BuildingData {
   const d = furnishAll(b.d, 'scandi');
   d.viz = { landscape: 'urban', viewDir: -90, hour: 15, day: 120, lat: 32, clouds: 0.3 };
   d.cameras = [
-    cam(id, 'סלון', [5200, 4000, 1500], [1500, 300, 1100], 60, { eye: true }),
+    eyeCam(id, d, 'סלון', 'סלון', cam(id, '', [5200, 4000, 1500], [1500, 300, 1100], 60, { eye: true })),
     cam(id, 'מבט על – ללא גג', [5500, -9000, 13000], [5500, 4000, 0], 42),
   ];
   return d;
@@ -186,7 +193,7 @@ function singleRoom(id: Id, o: { name: string; w: number; h: number; style: stri
   const d = furnishAll(b.d, o.style);
   d.viz = { landscape: o.land, viewDir: -90, hour: o.hour, day: 200, lat: 32, clouds: 0.2 };
   d.cameras = [
-    cam(id, `${o.name} – גובה העיניים`, [o.w - 700, o.h - 700, 1500], [o.w * 0.35, 400, 1000], 64, { eye: true }),
+    eyeCam(id, d, o.name, `${o.name} – גובה העיניים`, cam(id, '', [o.w - 700, o.h - 700, 1500], [o.w * 0.35, 400, 1000], 64, { eye: true })),
     cam(id, 'מבט על – ללא גג', [o.w / 2, -o.h * 1.1, o.h * 1.9], [o.w / 2, o.h / 2, 0], 42),
   ];
   return d;

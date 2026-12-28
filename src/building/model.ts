@@ -19,6 +19,7 @@ import { checkWallOpenings, openingDef, wallLength, type OpeningDef } from './op
 import { stairGeom, type StairGeom } from './stairs';
 import { roofGeom, type RoofGeom, type RoofPrim } from './roofs';
 import { furn, itemParts, optOf, partColor, type Part } from './furniture';
+import { designLight, designOf } from '../library/designs';
 import { boxesMeet, difference } from '../geometry/polybool';
 import { sunkOutline } from './sunken';
 
@@ -494,8 +495,10 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       solids.push({ id: f.id, type: 'furniture', levelId: L, phase: f.phase, prims: furnitureSolids(f, z) });
       const it = furn(f.kind);
       if (it.light && (f.light?.on ?? true)) {
-        const lz = it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
-        const c = rotatePt(v2(f.p.x, f.p.y), f.rot, f.p);
+        // 6.1: a lamp with a design lights from the middle of its own shade.
+        const x = designOf(f), own = x && designLight(x, f.w, f.d, f.h, f.flip);
+        const lz = own ? own[2] : it.light.at ? it.light.at(f.w, f.d, f.h, optOf(f)) : it.light.z * (it.h > 0 ? f.h / it.h : 1);
+        const c = rotatePt(v2(f.p.x + (own ? own[0] : 0), f.p.y + (own ? own[1] : 0)), f.rot, f.p);
         const ra = (f.rot * Math.PI) / 180;
         lights.push({ id: f.id, levelId: L, x: c.x, y: c.y, z: z + f.elev + lz, color: itemLightColor(f), power: it.light.power * (f.light?.dim ?? 1), type: it.light.type, decorative: !!it.light.decorative, ...(it.light.reach ? { range: it.light.reach * Math.max(f.w, f.d) } : {}), ...(it.light.type === 'strip' ? { half: [Math.cos(ra) * f.w * 0.47, Math.sin(ra) * f.w * 0.47, 0] as [number, number, number] } : {}) });
       }

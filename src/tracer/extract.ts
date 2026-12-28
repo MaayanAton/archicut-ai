@@ -22,6 +22,8 @@ export interface TraceInput {
 export interface ExtractOpts {
   /** Longest side of a picture, px, and the most memory all pictures may take, bytes. */
   texMax: number; texBudget: number;
+  /** How large (px) something of a size (mm) around a point can appear in the picture: models that are far away or small need less. */
+  seen?: (at: THREE.Vector3, r: number) => number;
 }
 
 interface Draw { g: THREE.BufferGeometry; m: THREE.Material; start: number; count: number; mw: THREE.Matrix4; obj: number; }
@@ -40,24 +42,44 @@ function bubbleInstances(o: THREE.Mesh): THREE.Matrix4[] {
   return out;
 }
 
+interface Dye { k: number; keep: number }
+/** The brightest shade a dyed picture can hold, times the new colour. */
+const DYE_TOP = 2.2;
+const toLinear = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+const toByte = Uint8Array.from({ length: 4097 }, (_, i) => { const v = i / 4096; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
+/** The same rule as the 3D view's shader (render6/models/design.ts). */
+function dyeRow(px: Uint8Array, at: number, w: number, d: Dye) {
+  for (let i = at, e = at + w * 4; i < e; i += 4) {
+    const l = 0.2126 * toLinear[px[i]] + 0.7152 * toLinear[px[i + 1]] + 0.0722 * toLinear[px[i + 2]], s = Math.max(0, Math.min(DYE_TOP, 1 + (l * d.k - 1) * d.keep));
+    px[i] = px[i + 1] = px[i + 2] = toByte[Math.round((s / DYE_TOP) * 4096)];
+  }
+}
+
 class Textures {
   private at = new Map<string, number>();
   private list: { px: Uint8Array; w: number; h: number; kind: number }[] = [];
   private max: number;
+  /** The largest useful size of some pictures, px, by their source. */
+  need = new Map<string, number>();
   bytes = 0;
   constructor(max: number) { this.max = max; }
 
-  /** kind 0 = colour, 1 = plain RGBA, 2 = relief, 3 = one channel (green). */
-  add(t: THREE.Texture | null | undefined, kind: number): number {
+  /**
+   * kind 0 = colour, 1 = plain RGBA, 2 = relief, 3 = one channel (green; blue for the packed pictures of the designs).
+   * dye: only the shades of the picture, as a grey picture (see DYE_TOP), for a part that was given another colour.
+   */
+  add(t: THREE.Texture | null | undefined, kind: number, o: { dye?: Dye; blue?: boolean } = {}): number {
     const img = t?.image as (HTMLCanvasElement & HTMLImageElement & ImageBitmap & { data?: Uint8Array | Uint8ClampedArray }) | undefined;
     if (!t || !img) return -1;
     if (kind === 0 && t.colorSpace !== THREE.SRGBColorSpace) kind = 1;
-    const key = `${t.source.uuid}|${kind}|${t.flipY}`;
+    const key = `${t.source.uuid}|${kind}|${t.flipY}|${o.blue ? 'b' : ''}${o.dye ? `${o.dye.k.toFixed(4)}/${o.dye.keep.toFixed(4)}` : ''}`;
     const hit = this.at.get(key);
     if (hit !== undefined) return hit;
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
     if (!w0 || !h0) return -1;
-    const lim = kind === 2 ? Math.min(this.max, 1024) : this.max, k = Math.min(1, lim / Math.max(w0, h0));
+    const lim = kind === 2 ? Math.min(this.max, 1024) : this.max, big = Math.max(w0, h0), need = this.need.get(t.source.uuid);
+    let k = Math.min(1, lim / big);
+    if (need) while (big * k > 128 && big * k * 0.5 >= need) k *= 0.5;
     let w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
     let src: Uint8Array | Uint8ClampedArray;
     if (img.data && k === 1) src = img.data;
@@ -75,9 +97,9 @@ class Textures {
     const n = kind === 2 ? 2 : kind === 3 ? 1 : 4, out = new Uint8Array(w * h * n);
     for (let y = 0; y < h; y++) {
       const from = (t.flipY ? h - 1 - y : y) * w * 4, to = y * w * n;
-      if (n === 4) out.set(src.subarray(from, from + w * 4), to);
+      if (n === 4) { out.set(src.subarray(from, from + w * 4), to); if (o.dye) dyeRow(out, to, w, o.dye); }
       else if (n === 2) for (let x = 0; x < w; x++) { out[to + x * 2] = src[from + x * 4]; out[to + x * 2 + 1] = src[from + x * 4 + 1]; }
-      else for (let x = 0; x < w; x++) out[to + x] = src[from + x * 4 + 1];
+      else for (let x = 0; x < w; x++) out[to + x] = src[from + x * 4 + (o.blue ? 2 : 1)];
     }
     if (w < 2) { w = 1; } if (h < 2) { h = 1; }
     this.list.push({ px: out, w, h, kind });
@@ -150,10 +172,15 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
     out.cc = m.clearcoat; out.ccRough = m.clearcoatRoughness;
     if (m.sheen > 0) { out.sheen = m.sheen; out.sheenRough = m.sheenRoughness; out.sheenC = rgb(m.sheenColor); }
   }
-  out.tex = tex.add(m.map, 0);
+  const dye = u.dye as Dye | undefined, uv1 = u.uv1 as [number, number, number, number] | undefined;
+  out.tex = tex.add(m.map, 0, { dye });
+  if (dye && out.tex >= 0) out.base = rgb(col, DYE_TOP);
   out.ntex = tex.add(m.normalMap, 2);
   if (out.ntex >= 0) out.nscale = m.normalScale.x;
-  out.rtex = tex.add(m.roughnessMap, 3);
+  // The models of the library keep direction and roughness in one picture.
+  out.rtex = u.packed ? tex.add(m.normalMap, 3, { blue: true }) : tex.add(m.roughnessMap, 3);
+  // A catalogue material over the folds of a model: the relief has its own places in its picture.
+  if (uv1 && out.ntex >= 0) { flags |= MAT.UV1; out.uv1 = uv1; }
   out.etex = tex.add(m.emissiveMap, 0);
   const src = m.map ?? m.normalMap ?? m.roughnessMap;
   if (src) { if (src.matrixAutoUpdate) src.updateMatrix(); const e = src.matrix.elements; out.uvm = [e[0], e[3], e[6], e[1], e[4], e[7]]; }
@@ -216,6 +243,13 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
 
   // A shape that appears several times is stored once and placed many times; the rest becomes one world mesh.
   const tex = new Textures(o.texMax);
+  if (o.seen) for (const { d } of placed) {
+    const m = d.m as THREE.MeshStandardMaterial, u = m.userData;
+    if (!u.packed && !u.uv1) continue;
+    // The picture covers all sides of a model, about six times what is seen of it at once.
+    const b = d.g.boundingSphere ?? (d.g.computeBoundingSphere(), d.g.boundingSphere!), px = 2.4 * o.seen(b.center.clone().applyMatrix4(d.mw), b.radius * d.mw.getMaxScaleOnAxis());
+    for (const t of [u.packed ? m.map : null, m.normalMap]) if (t) tex.need.set(t.source.uuid, Math.max(px, tex.need.get(t.source.uuid) ?? 0));
+  }
   const mats: TraceMat[] = [], matIx = new Map<string, number>();
   const lampObjs = new Set([...lampIds].map((id) => ids.get(id)).filter((n) => n !== undefined));
   const matIndex = (d: Draw): number => {
@@ -263,6 +297,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
     if (k === 0 || k >= world.length) meshes.push(at / 3, 0);
     const { d, mat } = all[k], g = d.g, ix = g.index, inWorld = k < world.length;
     const P = g.getAttribute('position'), N = g.getAttribute('normal'), U = g.getAttribute('uv'), C = mats[mat].flags! & MAT.VCOL ? g.getAttribute('color') : undefined;
+    const U1 = mats[mat].flags! & MAT.UV1 ? g.getAttribute('uv1') : undefined, r1 = mats[mat].uv1!;
     const mw = d.mw.elements;
     if (inWorld) nm.getNormalMatrix(d.mw);
     const flat = !N || !!(mats[mat].flags! & MAT.FLAT);
@@ -275,6 +310,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
       fv[0] = x; fv[1] = y; fv[2] = z; fv[3] = U ? U.getX(vi) : 0; fv[4] = U ? U.getY(vi) : 0;
       let cc = -1;
       if (C) { c.fromBufferAttribute(C as THREE.BufferAttribute, vi); const q = (t: number) => Math.round(Math.sqrt(Math.max(0, Math.min(2, t)) / 2) * 255); cc = (q(c.r) | (q(c.g) << 8) | (q(c.b) << 16) | (255 << 24)); }
+      else if (U1) { const q = (t: number, k: number) => Math.max(0, Math.min(65535, Math.round(((t - r1[k]) / r1[k + 2]) * 65535))); cc = q(U1.getX(vi), 0) | (q(U1.getY(vi), 1) << 16); }
       iv[5] = cc;
       let h = Math.imul(iv[0], 73856093) ^ Math.imul(iv[1], 19349663) ^ Math.imul(iv[2], 83492791) ^ Math.imul(oi[0], 2654435761 | 0) ^ Math.imul(iv[3], 39916801) ^ Math.imul(iv[4], 479001599) ^ cc;
       h = (h ^ (h >>> 15)) & mask;

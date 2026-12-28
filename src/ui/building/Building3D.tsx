@@ -33,9 +33,11 @@ import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { finalObjects, interiorAt, lampDefs, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
+import { finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, solidObject, walkStep, wallSegments, windowLights } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
+import { dropFinal, tidyDesigns } from '../../render6/models/design';
+import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
 import { fmtHour } from '../../render6/sun';
 import { UnitsToggle, Values } from '../measure/MeasurePanel';
 import { fmtLenU } from '../../site/units';
@@ -430,6 +432,16 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   // ---------- 4.0: custom images ----------
   useEffect(() => { setCustomImages(d.images); }, [d.images]);
   useEffect(() => onTextureLoaded(() => st.current?.render()), []);
+  // 6.1: the models of the furniture come one by one; the view takes in those that have arrived a few times a second.
+  const [arrived, setArrived] = useState(0);
+  const [left, setLeft] = useState({ coming: 0, failed: 0 });
+  useEffect(() => {
+    let t = 0;
+    const more = () => { if (!t) t = window.setTimeout(() => { t = 0; setArrived((k) => k + 1); }, 150); };
+    const off = onModel(more), online = () => { retryModels(); more(); };
+    window.addEventListener('online', online);
+    return () => { off(); clearTimeout(t); window.removeEventListener('online', online); };
+  }, []);
 
   // ---------- 6.0: quality mode (the look of materials follows it; the automatic mode watches the frame rate) ----------
   useEffect(() => {
@@ -437,6 +449,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (!s) return;
     setBuildingLook(q.mode !== 'performance');
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    setViewLook(q.mode === 'performance' ? 'low' : q.mode === 'pro' ? 'full' : 'view');
     s.batcher.clear();
     s.eng.setQuality(q.mode);
     s.live.reset();
@@ -450,7 +463,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (!s || !qKey) return;
     const solids = visibleSolids(model, opts);
     const q6 = s.eng.q;
-    const so = { detail: q6.detail && !cut, wind: q6.wind, texKey: String(q6.texPx) };
+    const so = { detail: q6.detail, wind: q6.wind, texKey: String(q6.texPx), cutZ: opts.cutZ };
     const keep = new Set<THREE.Object3D>();
     for (const x of solids) {
       const g = solidObject(d, x, so);
@@ -480,7 +493,10 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();
-  }, [model, optsKey, d.groundLevel, levelId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const used = modelsIn(d, all), now = modelsLeft(modelsIn(d, solids));
+    tidyDesigns(used);
+    setLeft((o) => (o.coming === now.coming && o.failed === now.failed ? o : now));
+  }, [model, optsKey, d.groundLevel, levelId, arrived]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
@@ -754,12 +770,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         </div>
       )}
       <div className="three-wrap">
-        <div className="three-host" ref={host} data-testid="bld-3d" />
+        <div className="three-host" ref={host} data-testid="bld-3d" data-models={left.coming} />
         <div className="room-tags" ref={tagsRef} aria-hidden={!tags.length}>
           {tags.map((t) => <div key={t.id} className="room-tag"><b>{t.name || 'חדר'}</b><span>{t.area.toFixed(1)} מ״ר</span></div>)}
         </div>
         <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
         {waiting && <Preparing />}
+        {!waiting && left.coming > 0 && <div className="models-wait" role="status"><i aria-hidden="true" />מביא את הרהיטים המפורטים…</div>}
+        {!waiting && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור">
@@ -820,7 +838,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts)), holes: holesOf(d) })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && (
           <div className="three-hint small top">

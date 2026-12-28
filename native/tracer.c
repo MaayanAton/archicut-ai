@@ -153,7 +153,7 @@ INL void pair(const Samp *s, uint32_t dim, float *a, float *b) {
 
 // ------------------------------------------------------------------ scene
 
-enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048 };
+enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048, M_UV1 = 4096 };
 
 typedef struct {
   float base[3], opacity;        // linear colour (glass, water and tints: colour of the light let through)
@@ -164,7 +164,7 @@ typedef struct {
   float uvm[6], bump, foam;
   int32_t tex, ntex, atex, etex; // textures: colour, relief, opacity, emission (-1 = none)
   int32_t flags, lamp, rtex, r1; // lamp: 1 when a lamp of the scene stands for this glowing part; rtex: roughness picture
-  float spare[4];
+  float uv1[4];                  // with M_UV1 the relief has its own place in the picture, kept in the corner colours: first u, v and step per unit
 } Mat;                           // 160 bytes
 
 typedef struct { int32_t off, w, h, kind; } Tex; // kind 0 = sRGB RGBA8, 1 = linear RGBA8, 2 = relief xy (2 bytes), 3 = one byte
@@ -484,6 +484,12 @@ static float texel1(const Tex *t, float u, float v) {
   return (float)S.px[t->off + y * t->w + x] * 0.003921569f;
 }
 INL void uvOf(const Mat *m, float u, float v, float *a, float *b) { *a = m->uvm[0] * u + m->uvm[1] * v + m->uvm[2]; *b = m->uvm[3] * u + m->uvm[4] * v + m->uvm[5]; }
+
+/** The second place in a picture of a corner (two 16-bit numbers where other materials keep a colour). */
+INL void uv1Of(const Mat *m, uint32_t i, float *o) {
+  const uint8_t *c = &S.col[i * 4];
+  o[0] = m->uv1[0] + (float)(c[0] | c[1] << 8) * m->uv1[2]; o[1] = m->uv1[1] + (float)(c[2] | c[3] << 8) * m->uv1[3];
+}
 
 INL void triUV(uint32_t t, float u, float v, float *a, float *b) {
   const float *q0 = &S.uv[S.tri[t * 3] * 2], *q1 = &S.uv[S.tri[t * 3 + 1] * 2], *q2 = &S.uv[S.tri[t * 3 + 2] * 2];
@@ -902,11 +908,11 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
     ns = norm(V(ns.x + 0.6f * (noise3(V(q.x + 3.1f, q.y + 3.1f, q.z + 3.1f)) - 0.5f), ns.y + 0.6f * (noise3(V(q.x + 7.7f, q.y + 7.7f, q.z + 7.7f)) - 0.5f), ns.z + 0.6f * (noise3(V(q.x + 11.3f, q.y + 11.3f, q.z + 11.3f)) - 0.5f)));
   }
   if (m->ntex >= 0) {
-    float o[2];
-    texel2(&S.tex[m->ntex], tu, tv, o);
-    float du1, dv1, du2, dv2, a, b, c, d;
-    uvOf(m, q0[0], q0[1], &a, &b); uvOf(m, q1[0], q1[1], &c, &d); du1 = c - a; dv1 = d - b;
-    uvOf(m, q2[0], q2[1], &c, &d); du2 = c - a; dv2 = d - b;
+    float o[2], a[2], b[2], c[2];
+    if (m->flags & M_UV1) { uv1Of(m, t[0], a); uv1Of(m, t[1], b); uv1Of(m, t[2], c); }
+    else { uvOf(m, q0[0], q0[1], &a[0], &a[1]); uvOf(m, q1[0], q1[1], &b[0], &b[1]); uvOf(m, q2[0], q2[1], &c[0], &c[1]); }
+    texel2(&S.tex[m->ntex], a[0] * w + b[0] * h->u + c[0] * h->v, a[1] * w + b[1] * h->u + c[1] * h->v, o);
+    float du1 = b[0] - a[0], dv1 = b[1] - a[1], du2 = c[0] - a[0], dv2 = c[1] - a[1];
     float det = du1 * dv2 - du2 * dv1;
     if (ffabs(det) > 1e-20f) {
       float k = det < 0.0f ? -1.0f : 1.0f;

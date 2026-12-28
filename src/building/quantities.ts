@@ -1,6 +1,7 @@
 // Tables and quantities computed from the model's geometry. They are geometric estimates for study and planning,
 // not a verified bill of quantities for construction.
 
+import { designOf } from '../library/designs';
 import type { BuildingData } from './types';
 import type { BuildingModel } from './model';
 import { openingDef } from './openings';
@@ -48,8 +49,9 @@ export function quantities(d: BuildingData, m: BuildingModel) {
   }
   const fmap = new Map<string, CountRow>();
   for (const f of d.furniture) {
-    const k = `${f.kind}|${f.w}|${f.d}|${f.h}`;
-    const row = fmap.get(k) ?? { key: k, label: furn(f.kind).label, count: 0, detail: `${f.w}×${f.d}×${f.h} מ״מ` };
+    // 6.1: items with a detailed design are counted by it.
+    const x = designOf(f), k = `${f.kind}|${f.w}|${f.d}|${f.h}${x ? `|${x.id}` : ''}`;
+    const row = fmap.get(k) ?? { key: k, label: x ? `${furn(f.kind).label}: ${x.label}` : furn(f.kind).label, count: 0, detail: `${f.w}×${f.d}×${f.h} מ״מ` };
     row.count++;
     fmap.set(k, row);
   }

@@ -12,6 +12,7 @@ import { dimText, fmtArea } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
 import { furn, itemParts, optOf, partBottom, partColor, partTop } from '../furniture';
+import { designOf } from '../../library/designs';
 import { isRich, resolveFinish } from '../../materials/finish';
 import type { FloorFinish } from '../types';
 import { faceRange } from '../wall4';
@@ -58,6 +59,9 @@ function phaseStyle(phase: Phase, state: ViewState, ren: boolean): 'normal' | 'e
   return 'normal';
 }
 
+/** 6.1: what covers what from above: rugs lie under the furniture, lamps and vases stand on it. Items of one layer keep their order. */
+const planLayer = (f: Furniture) => (f.elev <= 20 && f.h <= 40 ? 0 : f.elev < 300 ? 1 : 2 + f.elev / 1e4);
+
 /** Top view of a furniture item (exactly its solids), in world coordinates. */
 export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: string; dashed?: boolean; key?: string } = {}): ReactNode {
   const item = furn(f.kind);
@@ -79,7 +83,8 @@ export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: stri
     const c = ctx.T(T(p.cx, p.cy));
     return <circle key={i} cx={c.x} cy={c.y} r={p.r * ctx.k} fill={fill} stroke={stroke} strokeWidth={w} strokeDasharray={pd} />;
   });
-  for (const [i, l] of (item.lines?.(f.w, f.d, optOf(f)) ?? []).entries()) {
+  // 6.1: the shape of a design says it all; the lines of the kind are for the plain drawing.
+  for (const [i, l] of ((designOf(f)?.blocks ? null : item.lines?.(f.w, f.d, optOf(f))) ?? []).entries()) {
     const a = ctx.T(T(l[0], l[1])), b = ctx.T(T(l[2], l[3]));
     nodes.push(<line key={`l${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={w * 0.8} strokeDasharray={dash} />);
   }
@@ -268,7 +273,7 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
   if (!bw) for (const r of lm.roofs) r.g.glass?.forEach((g, i) => nodes.push(<path key={`rgf${r.id}-${i}`} data-roof-glass={r.id} d={d(g, ctx)} fill="#bfe0ee" fillOpacity={0.4} stroke="none" pointerEvents="none" />));
 
   // Furniture (under the walls' outline so that items touching walls look tidy).
-  if (showFurn) for (const f of dd.furniture.filter((x) => x.levelId === levelId && inState(x.phase, state, ren) && shownEl(dd, x))) {
+  if (showFurn) for (const f of dd.furniture.filter((x) => x.levelId === levelId && inState(x.phase, state, ren) && shownEl(dd, x)).sort((a, b) => planLayer(a) - planLayer(b))) {
     const ps = phaseStyle(f.phase, state, ren);
     const isSel = sel.has(f.id);
     nodes.push(<g key={`f${f.id}`} data-el={f.id}>{furnitureSymbol(f, ctx, { color: isSel ? SEL : ps === 'demolish' ? RED : ps === 'new' ? GREEN : undefined, dashed: ps === 'demolish' })}</g>);

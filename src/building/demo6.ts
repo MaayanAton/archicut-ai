@@ -7,6 +7,8 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingData, CeilingDesign, FloorFinish, SavedCamera } from './types';
 import { newRoof, richFloor, richWall } from './factories';
 import { B4 } from './demo4';
+import { buildModel } from './model';
+import { roomViews } from './viewpoints';
 
 export const DEMO6_SEASIDE_NAME = 'הדגמה 6.0: בית יוקרתי מול הים';
 export const DEMO6_APARTMENT_NAME = 'הדגמה 6.0: דירת גן בסגנון ים תיכוני';
@@ -165,11 +167,12 @@ export function demoSeasideHouse(id: Id): BuildingData {
   b.sheet('גיליון 1 – תוכנית, חתכים וחזיתות', 'A1', 'בית יוקרתי מול הים – הדגמה לימודית');
 
   // ---- 6.0: the view settings and saved cameras of the project ----
+  const master = b.d.rooms.find((r) => r.name === 'חדר הורים'), best = master && roomViews(b.d, buildModel(b.d), master.id, 1)[0];
   b.d.viz = { landscape: 'sea', viewDir: -90, hour: 17.6, day: 230, lat: 32, clouds: 0.2 };
   b.d.cameras = [
     cam(id, 'סלון מול הים – גובה העיניים', [7600, 5700, 1450], [2500, 200, 1150], 58, { eye: true }),
     cam(id, 'מטבח ופינת אוכל', [13100, 1300, 1550], [9300, 5700, 1000], 60, { eye: true }),
-    cam(id, 'חדר הורים', [14000, 5900, 1500], [16400, 500, 1100], 62, { eye: true }),
+    cam(id, 'חדר הורים', best?.pos ?? [14000, 5900, 1500], best?.target ?? [16400, 500, 1100], best?.fov ?? 62, { eye: true }),
     cam(id, 'מרפסת ובריכה', [-2500, -13000, 1700], [9000, -2000, 1300], 55),
     cam(id, 'מבט על הבית – ללא גג', [9000, -17000, 18000], [9000, 4500, 0], 42),
     cam(id, 'שקיעה מול הים', [3000, 3600, 1350], [3200, -30000, 2500], 55, { eye: true, hour: 18.45 }),

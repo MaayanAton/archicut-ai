@@ -31,7 +31,7 @@ fs.writeFileSync(path.join(root, 'src/credits/licences.txt'), [...groups.values(
 
 const md = ['# Works of others in ArchiCut AI', '', 'Written by `scripts/licences.mjs`; the full licence texts are in [src/credits/licences.txt](src/credits/licences.txt) and in the app (home page, "קרדיטים ורישיונות").', '',
   '## Data, pictures and models', '', '| Work | By | Licence | Changes |', '|---|---|---|---|',
-  ...CREDITS.map((c) => `| [${c.name}](${c.url}) | ${c.by} | ${c.licence} | ${c.changes ?? '—'} |`), '',
+  ...CREDITS.map((c) => `| [${c.name}](${c.url}) | ${c.by} | ${c.licenceUrl ? `[${c.licence}](${c.licenceUrl})` : c.licence} | ${c.changes ?? '—'} |`), '',
   '## Libraries', '', '| Package | Version | Licence |', '|---|---|---|', ...rows.map((r) => `| ${r.url ? `[${r.name}](${r.url})` : r.name} | ${r.version} | ${r.licence} |`), ''];
 fs.writeFileSync(path.join(root, 'THIRD_PARTY.md'), md.join('\n'));
 console.log(rows.length, 'libraries,', CREDITS.length, 'works,', groups.size, 'licence texts');

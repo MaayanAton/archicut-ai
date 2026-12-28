@@ -516,7 +516,7 @@ export function groundMesh(d: BuildingData, box: THREE.Box3): THREE.Mesh {
 }
 
 /** Renders a still image of the building (for submission sheets). Returns a PNG data URL, or null without WebGL. */
-export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number] } = {}): string | null {
+export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number]; /** 6.1: another drawing of some solids (null: the usual one). */ solid?: (s: BSolid) => THREE.Object3D | null } = {}): string | null {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -534,7 +534,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     const scene = new THREE.Scene();
     const solids = visibleSolids(model, o);
     for (const s of solids) {
-      const g = solidGroup(s).clone();
+      const g = (extra.solid?.(s) ?? solidGroup(s)).clone();
       g.traverse((o) => { o.visible = true; }); // the live 3D view may have hidden them behind its joined meshes
       scene.add(g);
     }

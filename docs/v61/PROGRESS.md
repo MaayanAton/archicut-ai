@@ -56,6 +56,25 @@ Nothing here is merged or published without the owner's explicit approval.
       cut, projection, quality); night is a button of the hours bar.
 - [x] `buildModel` keeps the solids of items that did not change: dragging one item does not build the others again.
 
+## Stage 3: materials, furniture, nature
+- [x] 3a Detailed furniture. 202 designs of real furniture (`src/library/designs.json`), from photographed models under open
+      licences (Amazon Berkeley Objects, CC BY 4.0; Poly Haven, CC0; credits in `src/credits`), simplified and packed by
+      `scripts/library/` (`cook.mjs`: three levels of detail, pictures of colour, relief and roughness in WebP; `.acm` files
+      in `public/library/models`, about 100 KB each) and photographed by our own light simulation (`thumbs.cjs`).
+      A design is `Furniture.model` (optional; unknown ids are kept, older versions show the basic shape), `flip` mirrors it.
+      `src/library/store.ts` brings the models in a worker, only those that are needed; `render6/models/design.ts` makes
+      meshes that are joined with the rest; the final render uses the full models. Sizes: `designSize`, `fitDesign` (what
+      hangs from a cable stretches the cable only). Parts are `Furniture.mats` / `colors` as before: dyed by colour, or any
+      material of the catalogue. Plan symbols and hidden-line drawings come from outlines made with the model.
+- [x] Library: shelves of designs (`Designs.tsx`), parts (`DesignSlots.tsx`), an offer to upgrade the basic items of a project
+      (`UpgradeOffer`: place and sizes stay). `looks61.ts`: a matching set for each of the 14 styles, used by the automatic
+      furnishing (`furnish6.ts`) and by "apply a style" (`styles6.ts`: designs of the style return to their own colours).
+- [x] In an open plan nothing hangs or leans where there is no wall (`Edge.walls`, `backed`); plans draw rugs under the rest.
+- [x] `viewpoints.ts`: the best places to photograph a room from (templates' cameras; the photo mode will offer them).
+- [x] Pictures of the 3D model on sheets and thumbnails wait for the models (`modelsReady`, `pictureSolid`).
+- [x] The offline file carries the library inside (`libraryInside()` in `vite.config.ts`, blocks `lib:<path>`): about 36 MB.
+- [x] Large renders (over 4.3 Mpx) repeated parts of the picture in the wrong band: fixed in `tracer/job.ts`.
+
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
 It is not part of the build.

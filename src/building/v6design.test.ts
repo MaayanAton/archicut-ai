@@ -113,7 +113,7 @@ describe('6.0 automatic furnishing', () => {
     const r = furnishRoom(d, m, 'living', undefined, 'modern');
     expect(r.use).toBe('living');
     const kinds = r.added.map((f) => f.kind);
-    for (const k of ['sofa-modular', 'coffee-square', 'tv-unit', 'curtain-wave', 'pendant']) expect(kinds).toContain(k);
+    for (const k of ['sofa-3', 'coffee-square', 'tv-unit', 'curtain-wave', 'pendant']) expect(kinds).toContain(k);
     expect(r.added.every((f) => f.auto === r.run)).toBe(true);
     const issues = checkRoomLayout(r.data, buildModel(r.data), 'living');
     expect(issues.filter((i) => i.kind !== 'passage')).toEqual([]);

@@ -15,7 +15,8 @@ export type BTool =
   | { t: 'opening'; kind: OpeningKind; preset?: string }
   /** 4.0: a part of a floor with its own finish. */
   | { t: 'floorZone' }
-  | { t: 'furniture'; kind: string }
+  /** model: the design that the new item gets (6.1). */
+  | { t: 'furniture'; kind: string; model?: string }
   | { t: 'stair' }
   | { t: 'column' }
   | { t: 'beam' }

@@ -52,7 +52,7 @@ async function cropToContent(url: string, w: number, h: number): Promise<string>
 async function renderPreview(t: Template6): Promise<string | null> {
   try {
     const d = templatePreviewData(t);
-    if (t.type === 'building') return designShot(d as BuildingData, null, PW, PH, 0.82);
+    if (t.type === 'building') return await designShot(d as BuildingData, null, PW, PH, 0.82);
     const sd = d as SiteData;
     const png = renderSnapshot(sd, buildSiteModel(sd), 'persp', PW * 2, PH * 2);
     return png ? await cropToContent(png, PW, PH) : null;

@@ -12,7 +12,7 @@ import { roofFrame } from '../../building/roofs';
 import { fmtLenU, fmtM, mToStr } from '../../site/units';
 import { Dialog, toast } from '../common';
 import { Icons } from '../icons';
-import type { BuildingData } from '../../building/types';
+import type { Furniture, BuildingData } from '../../building/types';
 import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { renderBuildingPlan, levelBox, furnitureSymbol, SEL } from '../../building/render/plan';
@@ -24,6 +24,7 @@ import { openingDef, openingPreset, fitOpening, wallLength } from '../../buildin
 import { placeItem } from '../../building/place';
 import { nextBSectionLabel } from '../../building/section';
 import { furn } from '../../building/furniture';
+import { designById, designPatch } from '../../library/designs';
 import { measureHandles, measureKind } from '../../measure/model';
 import { autoDimRoom, autoDims, bakeMeasures, levelMeasures, shownMeasurePts, type DrawnMeasure } from '../../building/measures';
 import { renderPlanDims } from '../../building/render/measures';
@@ -56,6 +57,9 @@ export function toolHint(t: ReturnType<typeof useBldUi.getState>['tool'], drafti
     case 'text': return 'לחצי במקום הטקסט.';
   }
 }
+
+/** 6.1: what a new item takes from the chosen design. */
+const itemOf = (tool: { model?: string }): Partial<Furniture> => { const x = designById(tool.model); return x ? designPatch(x) : {}; };
 
 export function PlanEditor({ project, model, setData, levelId, plain = false }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string; /** 6.1: without the measurements (the small plan beside a section). */ plain?: boolean }) {
   const d = project.data, noM = plain || !!d.measureView?.hide;
@@ -284,10 +288,10 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
         }
         case 'furniture': {
           const id = uid();
-          const pl = placeItem(d, model, level, tool.kind, p, ui.presets.furnRot);
+          const own = itemOf(tool), pl = placeItem(d, model, level, tool.kind, p, ui.presets.furnRot, own.w ? (own as { w: number; d: number; h: number }) : undefined);
           if (pl.note) toast(pl.note);
           else if (pl.on) { const u = d.furniture.find((x) => x.id === pl.on); if (u) toast(`הפריט הונח על "${furn(u.kind).label}" בגובה ${(pl.elev / 1000).toFixed(2)} מ׳.`); }
-          add1((dd) => ({ ...dd, furniture: [...dd.furniture, newFurniture(id, levelId, tool.kind, pl.p, pl.rot, phase, { elev: pl.elev })] }));
+          add1((dd) => ({ ...dd, furniture: [...dd.furniture, newFurniture(id, levelId, tool.kind, pl.p, pl.rot, phase, { ...own, elev: pl.elev })] }));
           return true;
         }
         case 'stair': {
@@ -438,8 +442,8 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
       }
     }
     if (hp && tool.t === 'furniture') {
-      const pl = placeItem(d, model, level, tool.kind, hp, ui.presets.furnRot);
-      const f = newFurniture('pv', levelId, tool.kind, pl.p, pl.rot, 'new', { elev: pl.elev });
+      const own = itemOf(tool), pl = placeItem(d, model, level, tool.kind, hp, ui.presets.furnRot, own.w ? (own as { w: number; d: number; h: number }) : undefined);
+      const f = newFurniture('pv', levelId, tool.kind, pl.p, pl.rot, 'new', { ...own, elev: pl.elev });
       nodes.push(<g key="fpv" opacity={0.6}>{furnitureSymbol(f, ctx, { color: SEL })}</g>);
     }
     if (hp && hover?.kind) {
@@ -459,7 +463,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
       <div className="hint-bar small" role="status">
         {Icons.info}<span>{hint}</span>
         {drafting && (LENGTH_TOOLS.has(tool.t) || ms.typed) && <LengthEntry inputRef={lenRef} onEnter={typedLength} />}
-        {tool.t === 'furniture' && <span style={{ marginInlineStart: 'auto' }}>{furn(tool.kind).label} · סיבוב {ui.presets.furnRot}°</span>}
+        {tool.t === 'furniture' && <span style={{ marginInlineStart: 'auto' }}>{designById(tool.model)?.label ?? furn(tool.kind).label} · סיבוב {ui.presets.furnRot}°</span>}
       </div>
       <PanZoomCanvas box={box} fitKey={`${project.id}-${levelId}`}  margin={36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
         label={<span>{level.name} · {d.renovation ? ({ existing: 'מצב קיים', demolition: 'תוכנית הריסה', proposed: 'מצב מוצע', compare: 'השוואה' } as const)[ui.state] : 'תוכנית'}</span>} />

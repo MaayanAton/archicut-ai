@@ -18,6 +18,7 @@ import * as bThree from '../building/three';
 import * as bModel from '../building/model';
 import * as bPlan from '../building/render/plan';
 import * as bSection from '../building/section';
+import * as bViews from '../building/viewpoints';
 import * as bSecDraw from '../building/render/section';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement, ReactNode } from 'react';
@@ -30,14 +31,19 @@ import * as sThree from '../site/three';
 import type { BuildingData, VizData } from '../building/types';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
-import { solidObject, windowLights } from './buildingScene';
+import { finalObjects, modelsIn, solidObject, windowLights } from './buildingScene';
+import * as designs from '../library/designs';
+import { loadModel, loadModels, setViewLook } from '../library/store';
+import { designGroup } from './models/design';
+import { halfTable } from '../tracer/half';
+import { rgb9e5 } from '../tracer/core';
 import { holesOf, setGroundHoles } from './groundHoles';
 import type { QualityMode } from './quality';
 import type { LandscapeId } from './landscape';
 import { setTextureQuality } from '../materials/three';
 import { envOf, vizFrom } from '../ui/view3d/viz';
 import { extractScene, sceneBytes } from '../tracer/extract';
-import { renderSource, traceInput } from '../tracer/input';
+import { renderSource, traceCamera, traceInput } from '../tracer/input';
 import { develop, prepare, type Develop } from '../tracer/picture';
 import { FINAL, type FinalLevel } from '../ui/view3d/proStore';
 import { RenderJob, type Thread } from '../tracer/job';
@@ -47,7 +53,7 @@ import TraceWorker from '../tracer/worker?worker&inline';
 export interface Shot {
   pos?: [number, number, number]; target?: [number, number, number]; fov?: number; w?: number; h?: number;
   q?: QualityMode; hour?: number; day?: number; land?: LandscapeId; samples?: number; look?: 'v5' | 'v6'; detail?: boolean;
-  roofs?: boolean; ceilings?: boolean; night?: boolean; interior?: boolean; levels?: string[]; exposure?: number;
+  roofs?: boolean; ceilings?: boolean; night?: boolean; interior?: boolean; /** Bring the models of the furniture first (default), and with which pictures. */ models?: boolean; pics?: 'low' | 'view' | 'full'; /** The objects of the final render. */ final?: boolean; levels?: string[]; exposure?: number;
 }
 
 const host = document.getElementById('view')!;
@@ -97,12 +103,15 @@ async function building(d: BuildingData, s: Shot = {}) {
   setTextureQuality(s.look === 'v5' ? 'basic' : 'high');
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
+  setViewLook(s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
+  if (s.models !== false) await loadModels(modelsIn(d, solids), s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
   e.setCamera(camera(s, b.box, W / H));
   e.setBounds(b.c, b.R, d.groundLevel, b.box);
   e.setEnv(envFor(d.viz, d.north, s));
   e.interior = s.interior ? 1 : 0;
   setGroundHoles(holes = holesOf(d));
-  for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx) }); g.userData.lab = true; e.scene.add(g); }
+  if (s.final) for (const g of await finalObjects(d, solids)) { g.userData.lab = true; e.scene.add(g); }
+  else for (const x of solids) { const g = solidObject(d, x, { detail: s.detail ?? (s.look !== 'v5' && e.q.detail), wind: false, texKey: String(e.q.texPx) }); g.userData.lab = true; e.scene.add(g); }
   e.setWindows(windowLights(m, null));
   e.setLamps(m.lights.filter((l) => !l.decorative));
   return finish(e, s, W, H);
@@ -179,6 +188,65 @@ async function trace(o: { w?: number; h?: number; spp?: number; settle?: number;
   return { img: c.toDataURL('image/png'), info: { phase: job.phase, error: job.error, extract: Math.round(t1 - t0), log: log.join(' | '), total: Math.round(t2 - t1), develop: Math.round(performance.now() - t2), spp: +job.spp.toFixed(1), exposure: +ex.toFixed(3), cast: +job.cast.toFixed(3), live: +e.renderer.toneMappingExposure.toFixed(3), sceneMB: +(sceneBytes(scene) / 1e6).toFixed(1), tris: scene.tri.length / 3, inst: scene.inst.byteLength / 128, texMB: +(scene.texPx.length / 1e6).toFixed(1), fov: cam.fov } };
 }
 
+/**
+ * A photo of one design in a white studio, for the library's cards (scripts/library/thumbs.cjs). The model is lit by large
+ * soft lamps; what hangs on a wall gets a wall, what hangs from the ceiling gets nothing, the rest stands on a white floor.
+ */
+async function thumb(id: string, o: { w?: number; h?: number; spp?: number; turn?: number; up?: number } = {}) {
+  const W = o.w ?? 400, H = o.h ?? 340, x = designs.designById(id)!, kind = x.kinds[0], m = await loadModel(id, 'full');
+  const f = bFactories.newFurniture('t', 'l', kind, { x: 0, y: 0 }, 0, 'new', { ...designs.designPatch(x), light: { on: true, dim: 1, temp: 'warm' } });
+  setTextureQuality('high'); bThree.setBuildingLook(true);
+  const g = designGroup(f, x, m, { look: 'full', far: false }, !!x.light), root = new THREE.Group();
+  g.userData.id = 'item';
+  root.add(g);
+  const wall = /^(wall-|art-|mirror-(?!tall)|clock-|vanity-|shelf-round)/.test(id), hang = !!x.hang || /^(chand|pend|island|ceil)/.test(id), flat = f.h < 40;
+  const white = new THREE.MeshStandardMaterial({ color: '#f4f4f4', roughness: 1 }), plane = (mat: THREE.Matrix4) => { const q = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), white); q.applyMatrix4(mat); root.add(q); };
+  if (wall) plane(new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(0, f.d / 2 + 1, 0));
+  else if (!hang) plane(new THREE.Matrix4().setPosition(0, 0, -0.5));
+  root.updateMatrixWorld(true);
+  // The camera: from the front, a little from the side and from above, as furniture is photographed.
+  const turn = ((o.turn ?? (wall ? -16 : flat ? -28 : -32)) * Math.PI) / 180, up = ((o.up ?? (wall ? 3 : hang ? -7 : flat ? 42 : f.h < 700 && Math.max(f.w, f.d) > f.h ? 24 : 15)) * Math.PI) / 180;
+  const z1 = x.hang ? Math.min(f.h, x.h * x.hang[0] * 1.5) : f.h, mid = new THREE.Vector3(0, 0, z1 / 2);
+  const cam = new THREE.PerspectiveCamera(20, W / H, 10, 1e6);
+  cam.up.set(0, 0, 1);
+  const dir = new THREE.Vector3(Math.sin(turn) * Math.cos(up), -Math.cos(turn) * Math.cos(up), Math.sin(up)), pts: THREE.Vector3[] = [];
+  g.traverse((q) => { const p = (q as THREE.Mesh).geometry?.getAttribute('position'); if (p) for (let i = 0, n = Math.ceil(p.count / 1500); i < p.count; i += n) if (p.getZ(i) <= z1 + 1) pts.push(new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i))); });
+  let dist = Math.max(f.w, f.d, z1) * 6;
+  for (let k = 0; k < 8; k++) { // as near as the picture allows, in its middle
+    cam.position.copy(mid).addScaledVector(dir, dist); cam.lookAt(mid); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+    let a = 9, b = 9, c = -9, e = -9;
+    for (const p of pts) { const q = p.clone().project(cam); a = Math.min(a, q.x); c = Math.max(c, q.x); b = Math.min(b, q.y); e = Math.max(e, q.y); }
+    const t = Math.tan((10 * Math.PI) / 180), r = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), u = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    mid.addScaledVector(r, ((a + c) / 2) * dist * t * (W / H)).addScaledVector(u, ((b + e) / 2) * dist * t);
+    dist *= Math.max(c - a, e - b) / 2 / 0.9;
+  }
+  cam.position.copy(mid).addScaledVector(dir, dist); cam.lookAt(mid); cam.updateMatrixWorld();
+  const ew = 256, eh = 128, px = new Uint32Array(ew * eh), glow = (d: THREE.Vector3, at: THREE.Vector3, size: number) => THREE.MathUtils.smoothstep(d.dot(at), Math.cos(size * 1.35), Math.cos(size * 0.75));
+  const key = new THREE.Vector3(-0.75, -0.55, 0.75).normalize(), fill = new THREE.Vector3(0.95, -0.3, 0.35).normalize(), top = new THREE.Vector3(0.1, 0.25, 1).normalize();
+  for (let j = 0; j < eh; j++) for (let i = 0; i < ew; i++) {
+    const th = ((j + 0.5) / eh) * Math.PI, ph = ((i + 0.5) / ew - 0.5) * 2 * Math.PI, d = new THREE.Vector3(Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th));
+    const v = 0.42 + 0.2 * d.z + 5 * glow(d, key, 0.42) + 1.6 * glow(d, fill, 0.35) + 1.7 * glow(d, top, 0.55);
+    px[j * ew + i] = rgb9e5(v, v, v * 1.01);
+  }
+  const lit = x.light ? designs.designLight(x, f.w, f.d, f.h) : null;
+  const scene = await extractScene({ roots: [root], lamps: lit ? [{ id: 'item', p: lit, i: [22000, 17000, 11000], range: 0, type: 'point', r: 30 } as never] : [], portals: [], holes: [], inside: [0, 0, 0, 0, 0, 0], env: { w: ew, h: eh, px, k: 1 }, sun: { dir: [0, 0, 1], e: [0, 0, 0], radius: 0.01 }, lampK: lit ? 1 : 0 }, { texMax: 1024, texBudget: 96e6 });
+  const job = new RenderJob({ w: W, h: H, scene, camera: (w, h) => traceCamera(cam, w, h), plate: (_W, _H, _x, _y, w, h) => new Float32Array(w * h * 3).fill(hang ? 0.95 : 1.6), samples: o.spp ?? 24, settle: 0, depth: 6, threads: 3, spawn: () => new TraceWorker() as unknown as Thread, weights: loadWeights() });
+  await job.run();
+  const T = halfTable(), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const q = c.getContext('2d')!, img = q.createImageData(W, H), P = job.pic.px;
+  // The white floor comes out just above white, so that only the soft shadow under the item remains of it.
+  const floor: number[] = [];
+  for (let i = 0; i < W; i++) floor.push(T[P[i * 3 + 1]], T[P[((H - 1) * W + i) * 3 + 1]]);
+  floor.sort((a, b) => a - b);
+  const ex = hang && !wall ? 0.8 : (wall && x.light ? 0.74 : 1.06) / Math.max(0.05, floor[Math.floor(floor.length * 0.6)]);
+  for (let i = 0; i < W * H; i++) {
+    for (let k = 0; k < 3; k++) { let v = T[P[i * 3 + k]] * ex; v = v < 0.7 ? v : 0.7 + 0.3 * (1 - Math.exp(-(v - 0.7) / 0.22)); img.data[i * 4 + k] = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055); }
+    img.data[i * 4 + 3] = 255;
+  }
+  q.putImageData(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
 const pics = new Map<string, { job: RenderJob; d: Develop }>();
 /** How far a kept picture is from another one, in grey levels of the screen (both developed like the second one). */
 function apart(a: string, ref: string) {
@@ -195,7 +263,8 @@ function apart(a: string, ref: string) {
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = {
-  THREE, building, site, draw, trace, apart, id: () => `L${++k}`, engine: () => eng,
-  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel },
+  THREE, building, site, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
+  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
+  l: designs,
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
 };

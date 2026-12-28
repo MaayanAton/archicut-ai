@@ -449,6 +449,10 @@ export interface Furniture extends ElExtra {
   fins?: (Finish | null)[];
   /** 6.0: added by automatic furnishing (the run's id). "Furnish again" replaces only such items in the room. */
   auto?: string;
+  /** 6.1: the detailed design it shows (src/library/designs.ts). Without one the item is drawn by its kind. */
+  model?: string;
+  /** 6.1: the design is mirrored (its chaise longue is on the other side). */
+  flip?: boolean;
 }
 
 export interface Column extends ElExtra {

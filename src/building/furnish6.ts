@@ -15,6 +15,8 @@ import { newFurniture } from './factories';
 import { surfaceTop } from './place';
 import { roomUseOf, type RoomUse } from './roomUse';
 import { styleById, styleItem, STYLES6, type StyleDef } from './styles6';
+import { designPatch, designSize, type Design } from '../library/designs';
+import { lookFor } from './looks61';
 
 // ---------------------------------------------------------------- geometry
 
@@ -44,7 +46,7 @@ function rectInside(rect: Vec2[], net: Vec2[], tol = 5): boolean {
   return !net.some((p) => pointInPoly(p, inner));
 }
 
-interface Edge { a: Vec2; b: Vec2; u: Vec2; n: Vec2; len: number; i: number; ops: { s0: number; s1: number; o: Opening }[] }
+interface Edge { a: Vec2; b: Vec2; u: Vec2; n: Vec2; len: number; i: number; ops: { s0: number; s1: number; o: Opening }[]; /** 6.1: the parts of the edge that have a real wall behind them (an open plan has edges with none). */ walls: [number, number][] }
 
 interface Body { id: string; poly: Vec2[]; z0: number; z1: number; soft: boolean; kind: string }
 
@@ -66,13 +68,15 @@ function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: F
   const edges: Edge[] = net.map((a, i) => {
     const b = net[(i + 1) % net.length], u = norm(sub(b, a)), len = Math.hypot(b.x - a.x, b.y - a.y);
     const n = ccw ? v2(-u.y, u.x) : v2(u.y, -u.x);
-    const ops: Edge['ops'] = [];
+    const ops: Edge['ops'] = [], solid: Edge['walls'] = [];
     for (const w of walls) {
       const wu = norm(sub(w.b, w.a));
       if (Math.abs(dot(wu, u)) < 0.98) continue;
       // The wall runs along this edge: the edge is one of its faces.
       const off = Math.abs(dot(sub(a, w.a), v2(-wu.y, wu.x)));
       if (Math.abs(off - w.thickness / 2) > 40) continue;
+      const t0 = dot(sub(w.a, a), u), t1 = dot(sub(w.b, a), u), pad = w.thickness / 2 + 20;
+      if ((w.height ?? 3000) >= 1800) solid.push([Math.min(t0, t1) - pad, Math.max(t0, t1) + pad]);
       for (const o of d.openings.filter((x) => x.wallId === w.id && shownEl(d, x))) {
         const c = add(w.a, mul(wu, o.pos));
         const t = dot(sub(c, a), u), hw = (o.width / 2) * Math.abs(dot(wu, u));
@@ -80,7 +84,7 @@ function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: F
         ops.push({ s0: t - hw, s1: t + hw, o });
       }
     }
-    return { a, b, u, n, len, i, ops };
+    return { a, b, u, n, len, i, ops, walls: solid.sort((x, y) => x[0] - y[0]) };
   });
   const bodies: Body[] = d.furniture.filter((f) => f.levelId === lm.level.id && shownEl(d, f) && !(skip && skip(f))).map((f) => ({ id: f.id, poly: furnitureOutline(f), z0: f.elev, z1: f.elev + f.h, soft: SOFT.test(f.kind) || f.h <= 20, kind: f.kind }));
   for (const c of d.columns.filter((x) => x.levelId === lm.level.id)) bodies.push({ id: c.id, poly: columnOutline(c), z0: 0, z1: 1e5, soft: false, kind: 'column' });
@@ -134,9 +138,18 @@ function fits(ctx: RoomCtx, c: Cand, o: Check = {}): boolean {
   return true;
 }
 
+/** Is there a wall behind this part of an edge. */
+function backed(e: Edge, s0: number, s1: number): boolean {
+  let at = s0;
+  for (const [a, b] of e.walls) if (a <= at + 30 && b > at) at = b;
+  return at >= s1 - 30;
+}
+
 interface WallPref {
   /** Cost of using an edge (null = never). */
   edge?: (e: Edge) => number | null;
+  /** 6.1: cost of a place with no wall behind it, in an open plan (null = never; what hangs always needs a wall). */
+  open?: number | null;
   /** Where along the edge: the middle, near a corner, or near a point (projected on the edge). */
   at?: 'center' | 'corner' | Vec2;
   gap?: number;
@@ -145,7 +158,7 @@ interface WallPref {
 /** The best place for an item against a wall of the room. */
 function onWall(ctx: RoomCtx, size: { w: number; d: number; h: number; elev: number }, pref: WallPref, chk: Check): Cand | null {
   let best: { c: Cand; cost: number } | null = null;
-  const gap = pref.gap ?? 15;
+  const gap = pref.gap ?? 15, open = pref.open !== undefined ? pref.open : size.elev > 300 ? null : 0;
   for (const e of ctx.edges) {
     if (e.len < size.w + 20) continue;
     const ec = pref.edge ? pref.edge(e) : 0;
@@ -157,6 +170,7 @@ function onWall(ctx: RoomCtx, size: { w: number; d: number; h: number; elev: num
       if (at === 'center') cost += Math.abs(t - e.len / 2) * 0.5;
       else if (at === 'corner') cost += Math.min(t - size.w / 2, e.len - t - size.w / 2) * 0.8;
       else { const target = dot(sub(at, e.a), e.u); cost += Math.abs(t - target) * 0.8; }
+      if (!backed(e, t - size.w / 2, t + size.w / 2)) { if (open === null) continue; cost += open; }
       if (best && cost >= best.cost) continue;
       const c: Cand = { p: add(add(e.a, mul(e.u, t)), mul(e.n, size.d / 2 + gap)), rot: rotFacing(e.n), ...size };
       if (fits(ctx, c, chk)) best = { c, cost };
@@ -194,15 +208,23 @@ class Furnisher {
   run: string;
   constructor(ctx: RoomCtx, s: StyleDef, run: string) { this.ctx = ctx; this.s = s; this.run = run; }
 
+  /** 6.1: the detailed design of a kind in this style: one for all items of the kind (null: the basic shape). */
+  design(kind: string): Design | null { return lookFor(this.s.id, kind); }
+
   /** Adds an item at a place (and makes it an obstacle for the next ones). */
-  put(kind: string, c: Cand, extra: Partial<Furniture> = {}): Furniture {
+  put(kind: string, c: Cand, more: Partial<Furniture> = {}): Furniture {
+    const x = this.design(kind), extra: Partial<Furniture> = { ...(x ? designPatch(x, false) : {}), ...more };
     const f = newFurniture(`${this.run}-${(this.n++).toString(36)}`, this.ctx.levelId, kind, v2(Math.round(c.p.x), Math.round(c.p.y)), c.rot, this.ctx.d.drawPhase ?? 'new', { w: Math.round(c.w), d: Math.round(c.d), h: Math.round(c.h), elev: Math.round(c.elev), auto: this.run, ...extra });
     this.added.push(f);
     this.ctx.bodies.push({ id: f.id, poly: furnitureOutline(f), z0: f.elev, z1: f.elev + f.h, soft: SOFT.test(kind) || f.h <= 20, kind });
     return f;
   }
 
-  size(kind: string, w?: number) { const it = furn(kind); return { w: w ?? it.w, d: it.d, h: it.h, elev: it.elev }; }
+  /** The size of a kind: of its design where it has one. A width that is asked for is kept when the design's own is far from it. */
+  size(kind: string, w?: number) {
+    const it = furn(kind), x = this.design(kind), z = x ? designSize(x) : it;
+    return { w: w === undefined || (x && z.w <= w * 1.08 && z.w >= w * 0.72) ? z.w : w, d: z.d, h: z.h, elev: it.elev };
+  }
 
   /** Against a wall, trying the sizes in order; reports the item when nothing fits. */
   wall(kinds: (string | [string, number])[], pref: WallPref, chk: Check, label?: string): Furniture | null {
@@ -216,8 +238,8 @@ class Furnisher {
   }
 
   /** An item placed relative to another one (local offset from its centre, own rotation offset). */
-  rel(kind: string, host: Furniture, local: Vec2, drot: number, chk: Check, w?: number): Furniture | null {
-    const sz = this.size(kind, w);
+  rel(kind: string, host: Furniture, local: Vec2, drot: number, chk: Check, o: { w?: number; h?: number; elev?: number } = {}): Furniture | null {
+    const own = this.size(kind, o.w), sz = { ...own, ...(o.h ? { h: o.h } : {}), ...(o.elev !== undefined ? { elev: o.elev } : {}) };
     const p = add(add(host.p, mul(right(host.rot), local.x)), mul(front(host.rot), -local.y));
     const c: Cand = { p, rot: host.rot + drot, ...sz };
     return fits(this.ctx, c, chk) ? this.put(kind, c) : null;
@@ -225,16 +247,18 @@ class Furnisher {
 
   /** A rug under a point, as large as fits (down to 60%). */
   rug(kind: string, at: Vec2, rot: number, w: number, dd: number) {
+    const x = this.design(kind), own = x ? designSize(x) : null, D = own ? Math.min(dd * 1.1, (w * own.d) / own.w) : dd;
     for (let k = 1; k >= 0.6; k -= 0.1) {
-      const c: Cand = { p: at, rot, w: Math.round((w * k) / 10) * 10, d: Math.round((dd * k) / 10) * 10, h: 10, elev: 0 };
-      if (rectInside(rectAround(c.p, c.w, c.d, c.rot), this.ctx.net, 60)) { this.put(kind, c, { color: this.s.rug }); return; }
+      const c: Cand = { p: at, rot, w: Math.round((w * k) / 10) * 10, d: Math.round((D * k) / 10) * 10, h: own?.h ?? 10, elev: 0 };
+      if (rectInside(rectAround(c.p, c.w, c.d, c.rot), this.ctx.net, 60)) { this.put(kind, c, own ? {} : { color: this.s.rug }); return; }
     }
   }
 
-  /** A ceiling light (pick of the style, or the given kind) at a point, if the room has none there. */
-  lamp(at: Vec2, kind = this.s.pick.lamp) {
+  /** A ceiling light (pick of the style, or the given kind) at a point, if the room has none there. Over a table a hanging lamp comes down to about 85 cm above it. */
+  lamp(at: Vec2, kind = this.s.pick.lamp, table?: Furniture) {
     if (this.ctx.bodies.some((b) => /lamp|pendant|chandelier|ceiling-|downlight|globe|spots/.test(b.kind) && b.z0 > 1500 && pointInPoly(at, b.poly))) return;
     const sz = this.size(kind);
+    if (table && this.design(kind)?.hang) sz.h = Math.max(sz.h, Math.min(1500, Math.round(this.ctx.ceiling - table.h - 850)));
     this.put(kind, { p: at, rot: 0, ...sz, elev: Math.max(0, this.ctx.ceiling - sz.h) });
   }
 
@@ -278,18 +302,24 @@ class Furnisher {
     const back = mul(front(host.rot), -1);
     const p = add(host.p, mul(back, host.d / 2 - sz.d / 2 - 2));
     const z = elev ?? Math.max(sz.elev, host.elev + host.h + 200);
+    if (!this.wallAt(p, front(host.rot), sz.w)) return;
     const c: Cand = { p, rot: host.rot, ...sz, elev: Math.min(z, this.ctx.ceiling - sz.h - 50) };
     if (fits(this.ctx, c, { noZones: false })) this.put(kind, c);
   }
 
+  /** Is there a wall just behind a point, for an item of this width that looks along `n`. */
+  wallAt(p: Vec2, n: Vec2, w: number): boolean {
+    return this.ctx.edges.some((e) => { const t = dot(sub(p, e.a), e.u); return dot(e.n, n) > 0.98 && Math.abs(dot(sub(p, e.a), e.n)) < 200 && backed(e, t - w / 2, t + w / 2); });
+  }
+
   /** A table with chairs around it. */
   diningSet(table: string, chair: string, near?: Vec2): Furniture | null {
-    const it = furn(table), ch = furn(chair);
+    const it = this.size(table), ch = this.size(chair);
     const round = /round/.test(table);
     const n = round ? 4 : it.w >= 2000 ? 3 : 2;
     const ext = ch.d - 120;
     const c = freeSpot(this.ctx, it.w + (round ? 2 * ext : 0), it.d + 2 * ext, it.h, near, { sides: 0 });
-    if (!c) { this.missing.push(it.label); return null; }
+    if (!c) { this.missing.push(furn(table).label); return null; }
     const t = this.put(table, { ...c, w: it.w, d: it.d, h: it.h, elev: 0 });
     const R = right(t.rot), F = front(t.rot);
     const seats: { p: Vec2; rot: number }[] = [];
@@ -299,64 +329,77 @@ class Furnisher {
       const dir = mul(F, side);
       seats.push({ p: add(add(t.p, mul(R, x)), mul(dir, it.d / 2 + ch.d / 2 - 120)), rot: rotFacing(dir) + 180 });
     }
-    for (const sp of seats) {
-      // Chairs face the table: their front (−y) points back to it.
-      const c2: Cand = { p: sp.p, rot: sp.rot, w: ch.w, d: ch.d, h: ch.h, elev: 0 };
-      if (fits(this.ctx, c2, { noZones: false, ignoreKinds: new RegExp(`^${table}$`) })) this.put(chair, c2);
-    }
+    // 6.1: a table of 1.60 m and more also seats one at each end, where the room lets it.
+    if (!round && it.w >= 1600) for (const side of [-1, 1]) { const dir = mul(R, side); seats.push({ p: add(t.p, mul(dir, it.w / 2 + ch.d / 2 - 60)), rot: rotFacing(dir) + 180 }); }
+    // Chairs face the table: their front (−y) points back to it.
+    const seat = (sp: { p: Vec2; rot: number }): Cand => ({ p: sp.p, rot: sp.rot, w: ch.w, d: ch.d, h: ch.h, elev: 0 });
+    const free = (sp: { p: Vec2; rot: number }) => fits(this.ctx, seat(sp), { noZones: false, ignoreKinds: new RegExp(`^${table}$`) });
+    const ends = !round && it.w >= 1600 ? seats.splice(-2) : [];
+    for (const sp of [...seats, ...(ends.every(free) ? ends : [])]) if (free(sp)) this.put(chair, seat(sp));
     return t;
   }
 }
 
 const hasOp = (e: Edge, door: boolean) => e.ops.some((x) => isDoor(x.o) === door);
+/** Is there a wall (for the television) opposite an edge. */
+const facingWall = (ctx: RoomCtx, e: Edge) => ctx.edges.some((o) => dot(o.n, e.n) < -0.9 && o.len > 1200 && backed(o, o.len / 2 - 600, o.len / 2 + 600));
 const opsCost = (e: Edge, doorCost: number, winCost: number) => (hasOp(e, true) ? doorCost : 0) + (hasOp(e, false) ? winCost : 0);
 
 function living(F: Furnisher) {
   const { s, ctx } = F;
   F.curtains();
-  const sofa = F.wall([s.pick.sofa, ['sofa-3', 2200], ['sofa-2', 1600]], { edge: (e) => opsCost(e, 2500, 900) - Math.min(e.len, 6000) * 0.3 }, { front: 1300 });
+  const sofa = F.wall([s.pick.sofa, ['sofa-3', 2200], ['sofa-2', 1600]], { edge: (e) => opsCost(e, 2500, 900) - Math.min(e.len, 6000) * 0.3 + (facingWall(ctx, e) ? 0 : 2500), open: 300 }, { front: 1300 });
   let coffee: Furniture | null = null;
   if (sofa) {
-    const cd = furn(s.pick.coffee).d;
-    coffee = F.rel(s.pick.coffee, sofa, v2(0, -(sofa.d / 2 + 420 + cd / 2)), 0, {}) ?? F.rel('coffee-round', sofa, v2(0, -(sofa.d / 2 + 420 + 400)), 0, {});
+    const at = (k: string) => v2(0, -(sofa.d / 2 + 420 + F.size(k).d / 2));
+    coffee = F.rel(s.pick.coffee, sofa, at(s.pick.coffee), 0, {}) ?? F.rel('coffee-round', sofa, at('coffee-round'), 0, {});
     if (!coffee) F.missing.push('שולחן סלון');
     const Fd = front(sofa.rot);
     // TV unit on the wall the sofa looks at.
-    const tv = F.wall([['tv-unit', 2000], ['tv-unit', 1600], ['tv-unit', 1200]], { edge: (e) => (dot(e.n, Fd) < -0.9 ? 0 : null), at: sofa.p }, { front: 500 }, 'מזנון טלוויזיה');
-    if (tv) F.rel('tv', tv, v2(0, tv.d / 2 - 60), 0, { noZones: true });
+    const tv = F.wall([['tv-unit', 2000], ['tv-unit', 1600], ['tv-unit', 1200]], { edge: (e) => (dot(e.n, Fd) < -0.9 ? 0 : null), at: sofa.p, open: 3000 }, { front: 500 }, 'מזנון טלוויזיה');
+    // The screen is not wider than its unit; it hangs above it, or stands on it where there is no wall.
+    if (tv) { const t = furn('tv'), w = Math.min(t.w, Math.max(1000, tv.w - 80)); F.rel('tv', tv, v2(0, tv.d / 2 - 60), 0, { noZones: true }, { w, h: Math.round((t.h * w) / t.w), elev: F.wallAt(sub(tv.p, mul(front(tv.rot), tv.d / 2)), front(tv.rot), tv.w) ? Math.max(t.elev, tv.h + 110) : tv.h }); }
     F.rug(s.pick.rug, add(sofa.p, mul(Fd, sofa.d / 2 + 600)), sofa.rot, Math.max(2000, sofa.w + 300), 1900);
     if (ctx.area >= 14e6 && coffee) {
-      const aw = furn(s.pick.armchair).w;
+      const aw = F.size(s.pick.armchair).w;
       for (const side of [1, -1]) {
         const a = F.rel(s.pick.armchair, coffee, v2(side * (coffee.w / 2 + 350 + aw / 2), 0), -side * 90, {});
         if (a) break;
       }
     }
     F.above('wall-art', sofa, 1350);
-    F.rel('side-table', sofa, v2(sofa.w / 2 + 280, sofa.d / 2 - 260), 0, {});
+    const st = F.size('side-table'), side = F.rel('side-table', sofa, v2(sofa.w / 2 + 50 + st.w / 2, sofa.d / 2 - 20 - st.d / 2), 0, {});
+    if (side) F.onTop('lamp-table', side);
+    // 6.1: a standing lamp on the other side.
+    const fl = F.size('lamp-floor');
+    if (ctx.area >= 14e6 && !s.pick.decor.includes('lamp-floor')) F.rel('lamp-floor', sofa, v2(-(sofa.w / 2 + 60 + fl.w / 2), sofa.d / 2 - 40 - fl.d / 2), 0, {});
   }
   for (const k of s.pick.decor) if (!/wall-art|mirror|shelf|vase|flowers/.test(k)) F.corner(k);
-  if (coffee) F.onTop(s.pick.decor.includes('flowers-vase') ? 'flowers-vase' : 'vase', coffee);
+  if (coffee) {
+    const wide = coffee.w >= 1000 && coffee.d >= 480;
+    F.onTop(s.pick.decor.includes('flowers-vase') ? 'flowers-vase' : 'vase', coffee, v2(wide ? coffee.w * 0.22 : 0, 0));
+    if (wide) F.onTop('bowl', coffee, v2(-coffee.w * 0.2, 0));
+  }
   F.lamp(coffee?.p ?? ctx.center, s.pick.lamp === 'globe-lights' ? 'pendant' : s.pick.lamp);
 }
 
 function bedroom(F: Furnisher, kids: boolean) {
   const { s, ctx } = F;
   F.curtains();
-  const beds: (string | [string, number])[] = kids ? ['bed-kids', 'bed-single'] : [s.pick.bed, 'bed-queen', 'bed-double', 'bed-single'];
-  const bed = F.wall(beds, { edge: (e) => opsCost(e, 4000, 1500) - Math.min(e.len, 4500) * 0.2, at: kids ? 'corner' : 'center' }, { front: 650, sides: kids ? 0 : 550, bothSides: false });
+  const beds: (string | [string, number])[] = kids ? ['bed-kids', 'bed-single'] : [s.pick.bed, ['bed-queen', 1760], ['bed-double', 1600], ['bed-double', 1400], 'bed-single'];
+  const bed = F.wall(beds, { edge: (e) => opsCost(e, 4000, 1500) - Math.min(e.len, 4500) * 0.2, at: kids ? 'corner' : 'center', open: 3000 }, { front: 650, sides: kids ? 0 : 550, bothSides: false });
   if (bed && !kids) {
     for (const side of [-1, 1]) {
-      const ns = F.rel('nightstand', bed, v2(side * (bed.w / 2 + 60 + 225), bed.d / 2 - 200), 0, {});
+      const z = F.size('nightstand'), ns = F.rel('nightstand', bed, v2(side * (bed.w / 2 + 50 + z.w / 2), bed.d / 2 - 10 - z.d / 2), 0, {});
       if (ns) F.onTop('lamp-table', ns);
     }
     F.rug(s.pick.rug === 'rug-round' ? 'rug' : s.pick.rug, add(bed.p, mul(front(bed.rot), bed.d * 0.22)), bed.rot, bed.w + 1000, 1800);
     F.above('wall-art', bed, Math.max(1350, bed.h + 250));
   }
-  F.wall([['wardrobe-sliding', 2400], ['wardrobe-sliding', 1800], ['wardrobe', 1200]], { edge: (e) => opsCost(e, 300, 2500), at: 'corner' }, { front: 700 }, 'ארון בגדים');
+  F.wall([['wardrobe-sliding', 2400], ['wardrobe-sliding', 1800], ['wardrobe', 1200]], { edge: (e) => opsCost(e, 300, 2500), at: 'corner', open: 4000 }, { front: 700 }, 'ארון בגדים');
   if (kids) {
-    const desk = F.wall([['desk-computer', 1200]], { edge: (e) => (hasOp(e, false) ? -500 : 0) }, { front: 750 }, 'שולחן כתיבה');
-    if (desk) F.rel('office-chair', desk, v2(0, -(desk.d / 2 + 150)), 180, { ignoreKinds: /^desk/ });
+    const desk = F.wall([['desk', 1200], ['desk', 1000]], { edge: (e) => (hasOp(e, false) ? -500 : 0) }, { front: 750 }, 'שולחן כתיבה');
+    if (desk) { F.rel('office-chair', desk, v2(0, -(desk.d / 2 + 150)), 180, { ignoreKinds: /^desk/ }); F.onTop('lamp-table', desk, v2(-desk.w * 0.36, desk.d * 0.15)); }
     F.rug('rug-round', ctx.center, 0, 1600, 1600);
   } else if (ctx.area >= 13e6) F.wall([['dresser', 1200]], { edge: (e) => opsCost(e, 800, 0) }, { front: 600 }, '');
   F.corner(s.pick.decor.find((k) => /plant/.test(k)) ?? 'plant-snake');
@@ -367,7 +410,9 @@ function kitchen(F: Furnisher) {
   const { s, ctx } = F;
   const hasRun = ctx.bodies.some((b) => /^kitchen-(straight|l|u|base)/.test(b.kind));
   if (!hasRun) {
-    const run = F.wall([['kitchen-straight', 3600], ['kitchen-straight', 3000], ['kitchen-straight', 2400], ['kitchen-straight', 1800]], { edge: (e) => opsCost(e, 5000, 200) - e.len * 0.5 }, { front: 1000 }, 'מטבח');
+    // Wall cabinets need a wall behind them; on the open side of a plan only the low cabinets can stand.
+    const edge = (e: Edge) => opsCost(e, 900, 200) - e.len * 0.5;
+    const run = F.wall([['kitchen-straight', 3600], ['kitchen-straight', 3000], ['kitchen-straight', 2400], ['kitchen-straight', 1800]], { edge, open: null }, { front: 1000 }, '') ?? F.wall([['kitchen-base', 3000], ['kitchen-base', 2400], ['kitchen-base', 1800]], { edge }, { front: 1000 }, 'מטבח');
     if (run) {
       const fr = furn('fridge-double');
       for (const side of [1, -1]) {
@@ -377,7 +422,7 @@ function kitchen(F: Furnisher) {
   }
   if (ctx.area >= 11e6) {
     const t = F.diningSet(s.pick.dining === 'dining-oval' ? 'dining-table' : s.pick.dining, s.pick.chair);
-    if (t) { F.lamp(t.p); F.onTop('flowers-vase', t); }
+    if (t) { F.lamp(t.p, s.pick.lamp === 'ceiling-flush' ? 'pendant' : s.pick.lamp, t); F.onTop('flowers-vase', t); }
   } else F.lamp(ctx.center);
 }
 
@@ -385,16 +430,21 @@ function dining(F: Furnisher) {
   const { s } = F;
   F.curtains();
   const t = F.diningSet(s.pick.dining, s.pick.chair);
-  F.wall([['sideboard', 1800], ['sideboard', 1400]], { edge: (e) => opsCost(e, 1500, 800) }, { front: 700 }, '');
-  if (t) { F.lamp(t.p, s.pick.lamp === 'ceiling-flush' ? 'pendant' : s.pick.lamp === 'globe-lights' ? 'pendant' : s.pick.lamp); F.onTop('flowers-vase', t); }
+  const board = F.wall([['sideboard', 1800], ['sideboard', 1400]], { edge: (e) => opsCost(e, 1500, 800) }, { front: 700 }, '');
+  if (board) { F.above('mirror-deco', board, board.h + 250); F.onTop('lamp-table', board, v2(-board.w * 0.33, 0)); F.onTop('vase', board, v2(board.w * 0.3, 0)); }
+  if (t) { F.lamp(t.p, s.pick.lamp === 'ceiling-flush' ? 'pendant' : s.pick.lamp === 'globe-lights' ? 'pendant' : s.pick.lamp, t); F.onTop('flowers-vase', t); }
 }
 
 function office(F: Furnisher) {
   const { s, ctx } = F;
   F.curtains();
-  const desk = F.wall([['desk-computer', 1400], ['desk-computer', 1200]], { edge: (e) => (hasOp(e, false) ? -800 : 0) + (hasOp(e, true) ? 2000 : 0) }, { front: 800 }, 'שולחן עבודה');
-  if (desk) F.rel('office-chair', desk, v2(0, -(desk.d / 2 + 150)), 180, { ignoreKinds: /^desk/ });
-  F.wall([['bookcase', 1200]], { edge: (e) => opsCost(e, 1500, 2500), at: 'corner' }, { front: 600 }, 'ספרייה');
+  const desk = F.wall([['desk', 1400], ['desk', 1200]], { edge: (e) => (hasOp(e, false) ? -800 : 0) + (hasOp(e, true) ? 2000 : 0) }, { front: 800 }, 'שולחן עבודה');
+  if (desk) {
+    F.rel('office-chair', desk, v2(0, -(desk.d / 2 + 150)), 180, { ignoreKinds: /^desk/ });
+    F.onTop('monitor', desk, v2(0, desk.d / 2 - F.size('monitor').d / 2 - 60));
+    F.onTop('lamp-table', desk, v2(-desk.w * 0.38, desk.d * 0.2));
+  }
+  F.wall(['bookcase', ['bookcase', 900]], { edge: (e) => opsCost(e, 1500, 2500), at: 'corner' }, { front: 600 }, 'ספרייה');
   if (ctx.area >= 10e6) F.wall([s.pick.armchair], { at: 'corner' }, { front: 500 }, '');
   F.corner('plant-large');
   F.lamp(ctx.center, 'pendant');
@@ -418,7 +468,7 @@ function balcony(F: Furnisher) {
   const { ctx } = F;
   if (ctx.area >= 8e6) {
     const sofa = F.wall(['garden-sofa'], { edge: (e) => opsCost(e, 2500, 800) - e.len * 0.2 }, { front: 1200 }, 'ספת גן');
-    if (sofa) F.rel('coffee-square', sofa, v2(0, -(sofa.d / 2 + 400 + 450)), 0, {}, 800);
+    if (sofa) F.rel('coffee-square', sofa, v2(0, -(sofa.d / 2 + 400 + 450)), 0, {}, { w: 800 });
     if (sofa) F.rel('garden-armchair', sofa, v2(sofa.w / 2 + 600, -(sofa.d / 2 + 900)), -90, {});
   } else {
     const a = F.wall(['garden-armchair'], { at: 'corner' }, { front: 500 }, 'כורסת גן');

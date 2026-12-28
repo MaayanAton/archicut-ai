@@ -24,6 +24,8 @@ import type { SetB } from './PlanEditor';
 import { useBldUi } from './bldUi';
 import { SurfacePanel } from './Surfaces5';
 import { FamilyCards, FinishSwatches, FurnOptions, quickFor } from './Furn5';
+import { DesignSlots } from './DesignSlots';
+import { designOf } from '../../library/designs';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -279,6 +281,9 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
 
 // ---------------------------------------------------------------- furniture
 
+/** Where a new item of this kind goes. */
+const mountNote = (mount?: string) => mount && mount !== 'floor' && <span className="small muted">{mount === 'wall' ? 'פריט קיר: בהצבה הוא נצמד לקיר הקרוב, גבו אל הקיר.' : mount === 'surface' ? 'פריט משטח: בהצבה הוא מונח על השולחן או המדף שמתחתיו. אפשר לשנות גובה ידנית.' : 'פריט תקרה: בהצבה הוא נתלה מתחת לתקרה.'}</span>;
+
 export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project: BProject; setData: SetB; adv: boolean }) {
   const it = furn(f.kind);
   const upd = (patch: Partial<Furniture>, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, ...patch } : x)) }), record);
@@ -287,6 +292,16 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
   const setColor = (i: number, c: string, rec: boolean) => upd(i === 0 ? { color: c } : i === 1 ? { color2: c } : { color3: c }, rec);
   const mats = f.mats ?? [];
   const [open, setOpen] = useState<number | null>(null);
+  const own = designOf(f);
+  // 6.1: a detailed design has parts of its own.
+  if (own) return (
+    <>
+      {it.note && <div className="note-demo">{it.note}</div>}
+      <DesignSlots key={`${f.id}|${own.id}`} f={f} x={own} project={project} setData={setData} adv={adv} />
+      {it.light && <LightProps f={f} setData={setData} />}
+      {mountNote(it.mount)}
+    </>
+  );
   return (
     <>
       {it.note && <div className="note-demo">{it.note}</div>}
@@ -330,7 +345,7 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
         );
       })}
       {it.light && <LightProps f={f} setData={setData} />}
-      {it.mount && it.mount !== 'floor' && <span className="small muted">{it.mount === 'wall' ? 'פריט קיר: בהצבה הוא נצמד לקיר הקרוב, גבו אל הקיר.' : it.mount === 'surface' ? 'פריט משטח: בהצבה הוא מונח על השולחן או המדף שמתחתיו. אפשר לשנות גובה ידנית.' : 'פריט תקרה: בהצבה הוא נתלה מתחת לתקרה.'}</span>}
+      {mountNote(it.mount)}
     </>
   );
 }

@@ -56,6 +56,18 @@ describe('professional render', () => {
     expect(mean(a.pic)).toBeGreaterThan(0.2);
   }, 30000);
 
+  it('puts every band of a tall picture in its own place', async () => {
+    // Bands far enough down that their rows of border no longer reach the top of the picture. (One thread: with more, the
+    // grain also depends on which of them did a tile.)
+    const tall = { w: 64, h: 384, samples: 8, threads: 1 }, a = new RenderJob(spec(tall)), b = new RenderJob(spec({ ...tall, band: 64 * 64 }));
+    await a.run(); await b.run();
+    expect([a.phase, b.phase]).toEqual(['done', 'done']);
+    expect(rms(a.pic, b.pic)).toBeLessThan(1e-3);
+    // (The picture itself changes from top to bottom, or the comparison would say nothing.)
+    const part = (p: Picture, k: number) => { const H = halfTable(), n = p.px.length / 6; let s = 0; for (let i = 0; i < n; i++) s += H[p.px[k * n + i]]; return s / n; };
+    expect(Math.max(...[0, 1, 2, 3, 4, 5].map((k) => part(a.pic, k))) - Math.min(...[0, 1, 2, 3, 4, 5].map((k) => part(a.pic, k)))).toBeGreaterThan(0.1);
+  }, 30000);
+
   it('cleans the grain and keeps the brightness', async () => {
     const weights = loadWeights();
     const rough = new RenderJob(spec({ samples: 2 })), clean = new RenderJob(spec({ samples: 2, weights })), good = new RenderJob(spec({ samples: 256 }));

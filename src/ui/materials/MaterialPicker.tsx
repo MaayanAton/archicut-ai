@@ -88,12 +88,14 @@ interface Props {
   area?: { x0: number; x1: number; z0: number; z1: number };
   /** 5.0: simple categories shown instead of the catalogue's (e.g. paint, wallpaper, plaster... for a wall surface). */
   quick?: QuickCat[];
+  /** 6.1: nothing is chosen yet: only the list, without the present material and its settings. */
+  bare?: boolean;
 }
 
 /** 5.0: a simple category of the picker: a name and which materials it shows. */
 export interface QuickCat { id: string; label: string; test: (m: MatDef) => boolean }
 
-export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId, onPreview, area, quick }: Props) {
+export function MaterialPicker({ label, value, use, kind = 'finish', onChange, projectId, adv, onImage, open: open0 = false, testId, onPreview, area, quick, bare = false }: Props) {
   const [open, setOpen] = useState(open0);
   const [cat, setCat] = useState<string>('all');
   const [style, setStyle] = useState<'all' | WpStyle>('all');
@@ -163,7 +165,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
 
   return (
     <div className="mat-picker" data-testid={testId}>
-      <div className="mat-current">
+      {!bare && <div className="mat-current">
         <FinishThumb f={value} size={44} title={def.label} />
         <div className="mat-current-text">
           <span className="small muted">{label}</span>
@@ -171,7 +173,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
           {!rich && <span className="small muted">מראה מגרסה 3.0 – ישתנה רק אם תערכי</span>}
         </div>
         <button type="button" className="btn sm" aria-expanded={open} onClick={() => { if (open) cancel(); setOpen(!open); }}>{open ? 'סגירה' : 'בחירת חומר'}</button>
-      </div>
+      </div>}
       {open && (
         <div className="mat-body">
           <input className="input" placeholder="חיפוש: פרקט אלון, שיש, טפט פרחוני…" value={q} onChange={(e) => setQ(e.target.value)} aria-label={`חיפוש חומר – ${label}`} />
@@ -216,7 +218,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
         </div>
       )}
       {/* Settings of the chosen material. */}
-      <div className="mat-settings">
+      {!bare && <div className="mat-settings">
         <div className="field">
           <span>צבע</span>
           <div className="row" style={{ gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -286,7 +288,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
           <button type="button" className="btn sm ghost" disabled={!prefs.copied} onClick={() => { const c = prefs.copied; if (!c) return; onChange(kind === 'floor' ? { ...floorSize(c), angle: c.angle ?? 0, v: 4 } : { ...c, v: 4 }); }}>הדבקת סגנון</button>
           <button type="button" className="btn sm ghost" onClick={() => onChange(makeFinish(kind, def.id, undefined, 0))}>איפוס</button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

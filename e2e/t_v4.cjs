@@ -156,7 +156,7 @@ async function pickMaterial(scope, query, label) {
   await search.fill('כורסה');
   const a2 = await page.locator('.lib-item').count();
   check(a1 > 0 && a1 === a2, `Hebrew search finds armchairs with both spellings (${a1} / ${a2})`);
-  await page.locator('.lib-star').first().click();
+  await page.locator('.lib-item + .lib-star').first().click();
   await search.fill('');
   await aside(page).getByRole('button', { name: /מועדפים \(1\)/ }).click();
   check(await page.locator('.lib-item').count() === 1, 'a starred item appears under favourites');
@@ -164,18 +164,26 @@ async function pickMaterial(scope, query, label) {
 
   // a coffee table, a vase on it, a clock snapped to a wall
   await search.fill('שולחן סלון');
-  await page.locator('.lib-item', { hasText: /^שולחן סלון$/ }).first().click();
+  // 6.1: an item with detailed designs opens its shelf; the simple shape of the earlier versions is there too.
+  const simple = async () => { await page.getByTestId('design-shelf').locator('[data-design="basic"]').click(); };
+  const library = async () => { const b = page.getByRole('button', { name: 'חזרה לספרייה' }); if (await b.count()) await b.click(); };
+  await page.locator('.lib-item', { hasText: /^שולחן סלון\s*\d+ דגמים$/ }).first().click();
+  await simple();
   await clickWorld(page, 2500, 3000, P);
+  await library();
   await search.fill('אגרטל');
-  await page.locator('.lib-item', { hasText: /^אגרטל$/ }).first().click();
+  await page.locator('.lib-item', { hasText: /^אגרטל\s*\d+ דגמים$/ }).first().click();
   await clickWorld(page, 2500, 3000, P);
   await page.waitForTimeout(250);
   check(/הונח על "שולחן סלון"/.test(await toastText(page)), 'the vase is placed on the coffee table');
+  await library();
   await search.fill('שעון קיר');
   await page.locator('.lib-item', { hasText: 'שעון קיר' }).first().click();
   await clickWorld(page, 500, 5000, P);
+  await library();
   await search.fill('ספה תלת');
   await page.locator('.lib-item', { hasText: 'ספה תלת' }).first().click();
+  await simple();
   await clickWorld(page, 2500, 1500, P);
   await esc(page);
   await clickWorld(page, 2500, 3000, P);

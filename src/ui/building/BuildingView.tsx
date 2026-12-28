@@ -18,6 +18,7 @@ import {
   RenovationPanel, SettingsPanel, SiteLinkPanel, WallToolPanel, WarningsPanel, createRectHouse,
 } from './Panels';
 import { FurnitureLibrary, OpeningPresets } from './Library4';
+import { UpgradeOffer } from './Designs';
 import { FloorsPanel, HouseWallsPanel, LayersPanel } from './Design4';
 import { SafeRoomDialog } from './SafeRoom';
 import { TablesTab } from './TablesTab';
@@ -136,7 +137,7 @@ export function BuildingView({ project }: { project: BProject }) {
         <span className="small muted">לחצי על פינות האזור (למשל שטיח אריחים בתוך פרקט, רצועת מטבח) וסיימי ב-Enter. אחר כך בחרי לו חומר. האזור אינו משנה את שטח החדר.</span>
       </div>
     );
-    if (t.t === 'furniture') return <FurnitureLibrary />;
+    if (t.t === 'furniture') return <><UpgradeOffer d={d} setData={setData} projectId={project.id} /><FurnitureLibrary /></>;
     if (t.t === 'slab') return (
       <div className="panel-section active-tool">
         <h3>{Icons.slab} משטח: רצפה, מרפסת, תקרה או פתח</h3>

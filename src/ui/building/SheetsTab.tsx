@@ -17,6 +17,7 @@ import { PLAN_KIND_LABELS, type BSheet, type BSheetItem, type BuildingData, type
 import { buildModel, sortedLevels } from '../../building/model';
 import { autoBSheet, bFitItem, bItemLabel, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES } from '../../building/render/sheet';
 import { renderBSnapshot } from '../../building/three';
+import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { BModeToggle, BPanelAside } from './Panels';
 import { bSectionTitle } from './SectionsTab';
 import { setMeasureView } from '../measure/MeasurePanel';
@@ -34,10 +35,12 @@ export function bModelKey(d: BuildingData) {
   return `${s.length}-${h >>> 0}`;
 }
 
-export function bSnapshotFor(d: BuildingData, it: Extract<BSheetItem, { type: 'view3d' }>) {
+/** The 3D picture of a sheet; waits for the detailed furniture of the project. */
+export async function bSnapshotFor(d: BuildingData, it: Extract<BSheetItem, { type: 'view3d' }>): Promise<string | null> {
+  await modelsReady(d);
   const px = (mm: number) => Math.round((mm / 25.4) * 200);
   const model = buildModel(d, 'proposed');
-  return renderBSnapshot(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich });
+  return renderBSnapshot(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich, solid: pictureSolid(d) });
 }
 
 export function SheetsTab({ project, setData }: { project: BProject; setData: SetB }) {
@@ -56,23 +59,25 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
     if (!sheet) return;
     const pending = sheet.items.filter((it) => it.type === 'view3d' && !it.image && !it.imageKey);
     if (!pending.length) return;
-    const t = window.setTimeout(() => {
+    let gone = false;
+    const t = window.setTimeout(async () => {
       for (const it of pending) if (it.type === 'view3d') {
-        const img = bSnapshotFor(d, it);
+        const img = await bSnapshotFor(d, it);
+        if (gone) return;
         setItem(it.id, { image: img, imageKey: img ? key : 'no-webgl' }, false);
       }
     }, 60);
-    return () => window.clearTimeout(t);
+    return () => { gone = true; window.clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet?.id]);
 
-  const newSheet = (auto: boolean) => {
+  const newSheet = async (auto: boolean) => {
     const base = { id: uid(), name: `גיליון ${d.sheets.length + 1}`, paper: 'A2' as const, orientation: 'landscape' as const, blackWhite: false, frame: true, ruler: true };
     let s: BSheet = { ...base, items: [] };
     if (auto) {
       s = autoBSheet(d, base, uid, '');
       const v = s.items.find((x) => x.type === 'view3d');
-      if (v && v.type === 'view3d') { v.image = bSnapshotFor(d, v); v.imageKey = key; }
+      if (v && v.type === 'view3d') { v.image = await bSnapshotFor(d, v); v.imageKey = key; }
     }
     setData((dd) => ({ ...dd, sheets: [...dd.sheets, s] }));
     setCur(s.id);
@@ -80,7 +85,7 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
   };
 
   const levelId = (sortedLevels(d).find((l) => l.elevation >= -1) ?? sortedLevels(d)[0]).id;
-  const addItem = (type: BSheetItem['type'], extra: Record<string, unknown> = {}) => {
+  const addItem = async (type: BSheetItem['type'], extra: Record<string, unknown> = {}) => {
     if (!sheet) return;
     const area = bSheetArea(sheet);
     const base = { id: uid(), x: area.x + 6, y: area.y + 6 };
@@ -93,7 +98,7 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
       it = { ...probe, scale: bFitItem(d, probe, area.w - 12, area.h - 12) ?? 200 };
     } else if (type === 'view3d') {
       it = { ...base, type: 'view3d', w: 120, h: 80, view: 'iso', image: null, imageKey: '', title: 'מבט תלת־ממדי' };
-      it.image = bSnapshotFor(d, it);
+      it.image = await bSnapshotFor(d, it);
       it.imageKey = key;
       if (!it.image) toast('המכשיר לא תומך בתלת־ממד (WebGL), ולכן אין צילום של המודל.');
     } else if (type === 'legend') it = { ...base, type: 'legend', title: 'מקרא' };
@@ -261,9 +266,9 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
                     ) : (
                       <>
                         <Seg value={item.view} options={[{ v: 'iso', label: 'איזומטרי' }, { v: 'persp', label: 'פרספקטיבה' }]} onChange={(v) => setItem(item.id, { view: v })} ariaLabel="סוג המבט" />
-                        <Check checked={!!item.rich} onChange={(v) => { const next = { ...item, rich: v || undefined }; setItem(item.id, { rich: v || undefined, image: bSnapshotFor(d, next), imageKey: key }); }}>מראה ריאליסטי (חומרים, אור וצל)</Check>
+                        <Check checked={!!item.rich} onChange={async (v) => { const next = { ...item, rich: v || undefined }; setItem(item.id, { rich: v || undefined, image: await bSnapshotFor(d, next), imageKey: key }); }}>מראה ריאליסטי (חומרים, אור וצל)</Check>
                         {item.imageKey !== key && <div className="notice warn">{Icons.warn}<span>המודל השתנה מאז הצילום.</span></div>}
-                        <button className="btn sm" onClick={() => { const img = bSnapshotFor(d, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
+                        <button className="btn sm" onClick={async () => { const img = await bSnapshotFor(d, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
                         <span className="small muted">לתמונה ריאליסטית מלאה עם נוף, שמיים ותאורת שעה: סטודיו להדמיה בלשונית תלת־ממד, ואז "הוספה לגיליון ההגשה".</span>
                       </>
                     )}

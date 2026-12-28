@@ -1,6 +1,7 @@
 // 6.1: starts a professional render: reads the scene, chooses the number of threads for this computer, and keeps the
 // window informed. Loaded only when a render starts.
 
+import * as THREE from 'three';
 import { extractScene, sceneBytes } from '../../tracer/extract';
 import { renderSource, traceInput } from '../../tracer/input';
 import { loadWeights } from '../../tracer/denoise';
@@ -18,6 +19,15 @@ export function threadsFor(cores: number, memoryGB: number, bytes: number): numb
   return Math.max(1, Math.min(cores > 3 ? cores - 2 : cores - 1, 12, Math.floor(room / (bytes * 1.35 + 60e6))));
 }
 
+/** Size in the picture, px, of something `rad` mm around a point. */
+function seenBy({ camera: c, w, h, pano }: ProRequest): (at: THREE.Vector3, rad: number) => number {
+  c.updateMatrixWorld();
+  const eye = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+  if (!(c as THREE.PerspectiveCamera).isPerspectiveCamera && !pano) { const o = c as THREE.OrthographicCamera, k = (h * o.zoom) / Math.max(1, o.top - o.bottom); return (_, rad) => 2 * rad * k; }
+  const f = pano ? w / (2 * Math.PI) : h / 2 / Math.tan(THREE.MathUtils.degToRad((c as THREE.PerspectiveCamera).getEffectiveFOV()) / 2);
+  return (at, rad) => (2 * rad * f) / Math.max(rad * 0.5, at.distanceTo(eye) - rad);
+}
+
 const infoOf = (j: RenderJob): Info => ({ phase: j.phase, progress: j.progress, left: j.left, worked: j.worked, spp: j.spp, threads: j.threads, paused: j.paused, error: j.error });
 
 /** Keeps the screen on while a render works (where the browser can). */
@@ -28,9 +38,9 @@ async function stayAwake(): Promise<() => void> {
 export async function start(r: ProRequest): Promise<void> {
   const t0 = performance.now(), f = FINAL[r.level], { eng } = r;
   try {
-    const { roots, holes } = await r.scene();
+    const { roots, holes, done } = await r.scene();
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
-    const scene = await extractScene(traceInput(eng, { roots, holes, envWidth: 1024 }), { texMax: 1024, texBudget: mem <= 4 ? 48e6 : 96e6 });
+    const scene = await extractScene(traceInput(eng, { roots, holes, envWidth: 1024 }), { texMax: 1024, texBudget: mem <= 4 ? 48e6 : 96e6, seen: seenBy(r) }).finally(done);
     // Closed while the scene was being read.
     if (!usePro.getState().preparing) return;
     const src = renderSource(eng, r.camera, scene, { w: r.w, h: r.h, lens: r.lens, focus: r.focus, pano: r.pano });

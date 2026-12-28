@@ -14,6 +14,8 @@ import { richFloor, richWall } from './factories';
 import { defaultMats, furn } from './furniture';
 import { applySurfaceFinish, wallSurfaces, type SurfRef } from './surfaces';
 import { isWet, roomUseOf, type RoomUse } from './roomUse';
+import { designOf, type Design, type DesignSlot } from '../library/designs';
+import { lookSet } from './looks61';
 
 export interface FloorSpec { mat: string; color?: string; layout?: Layout }
 export interface MatColor { mat: string; color?: string }
@@ -55,7 +57,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#f2f0eb' }, accent: { mat: 'wood-slats', color: '#a67b52' }, wet: { mat: 'porcelain-large', color: '#e8e5df' },
     uph: { mat: 'fabric', color: '#8f9497' }, bedding: { mat: 'linen', color: '#eeebe4' }, wood: 'fw-oak', metal: 'steel-black', top: 'sl-quartz-white', worktop: 'sl-quartz-white',
     front: { mat: 'mdf-matte', color: '#e9e6e0' }, curtain: { kind: 'curtain-wave', mat: 'cu-linen-white', color: '#f1eee8', sheer: 'cu-chiffon-white' }, rug: '#b9b4aa', light: 'neutral',
-    pick: P('sofa-modular', 'armchair-modern', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'wall-art']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'wall-art']),
   },
   {
     id: 'luxury', label: 'יוקרתי', desc: 'שיש לבן עם עורקי זהב, קטיפה, אגוז ופליז',
@@ -64,7 +66,7 @@ export const STYLES6: StyleDef[] = [
     ceiling: { color: '#fbf9f5' },
     uph: { mat: 'velvet', color: '#2f4a5a' }, bedding: { mat: 'linen', color: '#f3efe8' }, wood: 'fw-walnut', metal: 'gold-brushed', top: 'sl-calacatta-gold', worktop: 'sl-calacatta-gold',
     front: { mat: 'lacquer-gloss', color: '#f3f1ec' }, curtain: { kind: 'curtain-double', mat: 'cu-blackout-beige', color: '#cbbfa8', sheer: 'cu-chiffon-ivory' }, rug: '#a89c8c', light: 'warm',
-    pick: P('sofa-modular', 'armchair-swivel', 'coffee-oval', 'dining-oval', 'dining-chair-uph', 'bed-king', 'chandelier', 'rug-oval', ['sculpture-floor', 'mirror-deco']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-table', 'dining-chair-uph', 'bed-king', 'chandelier', 'rug', ['sculpture-floor', 'mirror-deco']),
   },
   {
     id: 'minimal', label: 'מינימליסטי', desc: 'בטון מוחלק, לבן נקי, מעט פריטים ובדים בהירים',
@@ -72,7 +74,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#f7f6f3' }, wet: { mat: 'porcelain-large', color: '#f0efec' },
     uph: { mat: 'boucle', color: '#ebe6dd' }, bedding: { mat: 'linen', color: '#f7f6f2' }, wood: 'fw-ash', metal: 'nickel-brushed', top: 'sl-quartz-white-matte', worktop: 'sl-quartz-white-matte',
     front: { mat: 'mdf-matte', color: '#f2f1ee' }, curtain: { kind: 'curtain-sheer', mat: 'cu-voile', color: '#f7f6f2', sheer: 'cu-voile' }, rug: '#dedad2', light: 'neutral',
-    pick: P('sofa-modular', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'ceiling-flush', 'rug', ['plant-snake']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-oval', 'dining-round', 'dining-chair', 'bed-queen', 'ceiling-flush', 'rug', ['plant-snake']),
   },
   {
     id: 'med', label: 'ים תיכוני', desc: 'אבן טרוורטין, טיח שליכט לבן, פשתן ועץ טבעי',
@@ -80,7 +82,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'shlicht', color: '#f6f1e7' }, accent: { mat: 'shlicht', color: '#e7d7bd' }, wet: { mat: 'tile-painted' },
     uph: { mat: 'linen', color: '#e9e1d2' }, bedding: { mat: 'linen', color: '#f4efe6' }, wood: 'fw-natural', metal: 'black-matte', top: 'travertine', worktop: 'sl-porcelain-stone',
     front: { mat: 'fw-painted-cream', color: '#efe6d4' }, curtain: { kind: 'curtain-flow', mat: 'cu-linen-white', color: '#f4f1ea', sheer: 'cu-chiffon-white' }, rug: '#d7c7a6', light: 'warm',
-    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug-round', ['plant-large', 'vase']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-table', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'vase']),
   },
   {
     id: 'rustic', label: 'כפרי', desc: 'עץ כפרי, קורות עץ בתקרה, טיח חם ובדי כותנה',
@@ -89,7 +91,7 @@ export const STYLES6: StyleDef[] = [
     ceiling: { color: '#f3ece0', beams: { color: '#6b4a33' } },
     uph: { mat: 'linen', color: '#cdbfa6' }, bedding: { mat: 'linen', color: '#efe8dc' }, wood: 'fw-oak-dark', metal: 'black-matte', top: 'fw-oak', worktop: 'sl-crema',
     front: { mat: 'fw-painted-sage', color: '#9fb39a' }, curtain: { kind: 'curtain-pleat', mat: 'cu-cotton', color: '#e8e1d2', sheer: 'cu-chiffon-ivory' }, rug: '#a8876a', light: 'warm',
-    pick: P('sofa-3', 'armchair-classic', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['basket', 'plant-large']),
+    pick: P('sofa-3', 'armchair-classic', 'coffee-table', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['basket', 'plant-large']),
   },
   {
     id: 'scandi', label: 'סקנדינבי', desc: 'אלון מולבן, לבן ומרווה רכה, צמר ואפור בהיר',
@@ -97,7 +99,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#f5f4f0' }, accent: { mat: 'paint', color: '#c9d3cc' }, wet: { mat: 'tile-metro', color: '#f4f3ef' },
     uph: { mat: 'fabric', color: '#c5c7c4' }, bedding: { mat: 'linen', color: '#f2f0ea' }, wood: 'fw-ash', metal: 'black-matte', top: 'fw-oak-light', worktop: 'sl-quartz-white-matte',
     front: { mat: 'mdf-matte', color: '#f4f3ef' }, curtain: { kind: 'curtain-wave', mat: 'cu-linen-white', color: '#f3f1ec', sheer: 'cu-chiffon-white' }, rug: '#e3ded4', light: 'warm',
-    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-snake', 'shelf-books']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-oval', 'dining-round', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-snake', 'shelf-books']),
   },
   {
     id: 'industrial', label: 'תעשייתי', desc: 'בטון, לבנים חשופות, עור קוניאק ופלדה שחורה',
@@ -106,7 +108,7 @@ export const STYLES6: StyleDef[] = [
     ceiling: { color: '#b9b7b2' },
     uph: { mat: 'leather', color: '#7a4e32' }, bedding: { mat: 'linen', color: '#a7a197' }, wood: 'fw-oak-dark', metal: 'steel-black', top: 'fw-oak-dark', worktop: 'sl-concrete-dark',
     front: { mat: 'fw-black', color: '#2b2b2b' }, curtain: { kind: 'curtain-wave', mat: 'cu-linen-natural', color: '#b9ad97', sheer: 'cu-chiffon-gray' }, rug: '#6f6a63', light: 'warm',
-    pick: P('sofa-3', 'armchair-classic', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['wall-shelving', 'plant-large']),
+    pick: P('sofa-3', 'armchair', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['wall-shelving', 'plant-large']),
   },
   {
     id: 'classic', label: 'קלאסי', desc: 'פרקט אדרה (הרינגבון), טפט מדליונים, קטיפה ופליז',
@@ -115,7 +117,7 @@ export const STYLES6: StyleDef[] = [
     ceiling: { color: '#faf7f1' },
     uph: { mat: 'velvet', color: '#8c6f5a' }, bedding: { mat: 'linen', color: '#f3ede2' }, wood: 'fw-cherry', metal: 'brass', top: 'marble-white', worktop: 'sl-carrara',
     front: { mat: 'lacquer', color: '#f1ece2' }, curtain: { kind: 'curtain-tie', mat: 'cu-velvet-bordeaux', color: '#6e2f35', sheer: 'cu-chiffon-ivory' }, rug: '#8b5e4a', light: 'warm',
-    pick: P('sofa-3', 'armchair-classic', 'coffee-oval', 'dining-oval', 'dining-chair-uph', 'bed-king', 'chandelier', 'rug', ['mirror-deco', 'flowers-vase']),
+    pick: P('sofa-3', 'armchair-classic', 'coffee-round', 'dining-table', 'dining-chair-uph', 'bed-king', 'chandelier', 'rug', ['mirror-deco', 'flowers-vase']),
   },
   {
     id: 'boho', label: 'בוהו', desc: 'עץ בגוון דבש, טרקוטה, ראטן, טקסטיל וצמחים',
@@ -123,7 +125,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#efe3d3' }, accent: { mat: 'paint-deco', color: '#c96f5a' }, wet: { mat: 'tile-geo' },
     uph: { mat: 'linen', color: '#d8c3a5' }, bedding: { mat: 'linen', color: '#e8d9c4' }, wood: 'fw-teak', metal: 'brass', top: 'fw-teak', worktop: 'sl-crema',
     front: { mat: 'fw-natural', color: '#d9b98f' }, curtain: { kind: 'curtain-flow', mat: 'cu-chiffon-sand', color: '#e6d9c2', sheer: 'cu-chiffon-sand' }, rug: '#b5654a', light: 'warm',
-    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'globe-lights', 'rug-round', ['plant-large', 'basket', 'plant-snake']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'basket', 'plant-snake']),
   },
   {
     id: 'japandi', label: 'ג׳פנדי (Japandi)', desc: 'אלון בהיר, סרגלי עץ, בוקלה ושחור מט, רגוע ונמוך',
@@ -131,7 +133,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'shlicht', color: '#ece6dc' }, accent: { mat: 'wood-slats', color: '#c49a68' }, wet: { mat: 'tile-stonelook', color: '#d6cfc4' },
     uph: { mat: 'boucle', color: '#e6dfd3' }, bedding: { mat: 'linen', color: '#ddd5c8' }, wood: 'fw-oak', metal: 'black-matte', top: 'fw-oak', worktop: 'sl-dekton-stone',
     front: { mat: 'fw-oak-light' }, curtain: { kind: 'curtain-sheer', mat: 'cu-chiffon-sand', color: '#ece3d3', sheer: 'cu-chiffon-sand' }, rug: '#cdbfa9', light: 'warm',
-    pick: P('sofa-modular', 'armchair-modern', 'coffee-square', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-snake', 'vase']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-oval', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-snake', 'vase']),
   },
   {
     id: 'natural', label: 'טבעי', desc: 'אלון טבעי, חיפוי אבן, פשתן, טרוורטין וצמחים',
@@ -139,7 +141,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'plaster', color: '#ece5d8' }, accent: { mat: 'stone-cladding' }, wet: { mat: 'tile-stonelook' },
     uph: { mat: 'linen', color: '#cdbfa8' }, bedding: { mat: 'linen', color: '#e6dfd2' }, wood: 'fw-oak', metal: 'black-matte', top: 'travertine', worktop: 'sl-porcelain-stone',
     front: { mat: 'fw-oak' }, curtain: { kind: 'curtain-wave', mat: 'cu-linen-natural', color: '#d7cbb5', sheer: 'cu-chiffon-sand' }, rug: '#c2b49a', light: 'warm',
-    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'plant-snake', 'basket']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-table', 'dining-table', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'plant-snake', 'basket']),
   },
   {
     id: 'warm', label: 'עיצוב חם', desc: 'טיק, טרקוטה, קטיפה חלודה ואגוז, אור חם',
@@ -147,7 +149,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#efe2cf' }, accent: { mat: 'paint-deco', color: '#b5654a' }, wet: { mat: 'tile-beige' },
     uph: { mat: 'velvet', color: '#a8643c' }, bedding: { mat: 'linen', color: '#e9dcc8' }, wood: 'fw-walnut', metal: 'brass', top: 'fw-walnut', worktop: 'sl-crema',
     front: { mat: 'fw-walnut' }, curtain: { kind: 'curtain-wave', mat: 'cu-linen-natural', color: '#d7cbb5', sheer: 'cu-chiffon-sand' }, rug: '#9c5a3c', light: 'warm',
-    pick: P('sofa-modular', 'armchair-swivel', 'coffee-oval', 'dining-oval', 'dining-chair-uph', 'bed-queen', 'pendant', 'rug-oval', ['lamp-arc', 'plant-large']),
+    pick: P('sofa-3', 'armchair-swivel', 'coffee-round', 'dining-table', 'dining-chair-uph', 'bed-queen', 'pendant', 'rug', ['lamp-floor', 'plant-large']),
   },
   {
     id: 'light', label: 'גוונים בהירים', desc: 'טראצו בהיר, לבן, תכלת עדין, שיפון וכרום',
@@ -155,7 +157,7 @@ export const STYLES6: StyleDef[] = [
     wall: { mat: 'paint', color: '#fbfaf7' }, accent: { mat: 'paint', color: '#e4ecef' }, wet: { mat: 'tile-white' },
     uph: { mat: 'boucle', color: '#f1ede6' }, bedding: { mat: 'linen', color: '#fbfaf6' }, wood: 'fw-painted-white', metal: 'chrome', top: 'marble-white', worktop: 'sl-quartz-white',
     front: { mat: 'lacquer-gloss', color: '#f8f8f6' }, curtain: { kind: 'curtain-sheer', mat: 'cu-chiffon-white', color: '#fbfaf8', sheer: 'cu-chiffon-white' }, rug: '#eeeae3', light: 'neutral',
-    pick: P('sofa-modular', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'vase']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-round', 'dining-round', 'dining-chair', 'bed-queen', 'pendant', 'rug', ['plant-large', 'vase']),
   },
   {
     id: 'dark', label: 'גוונים כהים', desc: 'אלון כהה, פחם, שיש שחור, קטיפה וזהב מוברש',
@@ -164,7 +166,7 @@ export const STYLES6: StyleDef[] = [
     ceiling: { color: '#d8d6d2' },
     uph: { mat: 'velvet', color: '#2f3a44' }, bedding: { mat: 'linen', color: '#5f6a74' }, wood: 'fw-black', metal: 'gold-brushed', top: 'sl-nero', worktop: 'sl-nero',
     front: { mat: 'fw-black' }, curtain: { kind: 'curtain-wave', mat: 'cu-velvet-gray', color: '#55585c', sheer: 'cu-chiffon-gray' }, rug: '#3a3f45', light: 'warm',
-    pick: P('sofa-modular', 'armchair-modern', 'coffee-oval', 'dining-oval', 'dining-chair-uph', 'bed-king', 'pendant', 'rug', ['sculpture-floor', 'plant-large']),
+    pick: P('sofa-3', 'armchair-modern', 'coffee-square', 'dining-table', 'dining-chair-uph', 'bed-king', 'pendant', 'rug', ['sculpture-floor', 'plant-large']),
   },
 ];
 
@@ -221,12 +223,50 @@ function roleMat(s: StyleDef, r: SlotRole): MatColor | null {
 
 const colorOf = (mc: MatColor) => mc.color ?? matById(mc.mat)?.color ?? '#cccccc';
 
+// ---- 6.1: items with a detailed design
+
+/** Works in themselves, which a style does not dye. */
+const OWN_LOOK = /^(rug|cushions|throw|basket|candles|vase|bowl|books|wall-art|poster|plant|sculpture|wall-clock|frame-table|coat-rack|mirror)/;
+
+/** The colour a style gives to a part of a design (null: the part stays as it was made). */
+function slotColor(s: StyleDef, slot: DesignSlot, lamp: boolean): string | null {
+  switch (slot.family) {
+    case 'fabric': return lamp ? null : colorOf(s.uph);
+    case 'leather': return s.uph.mat === 'leather' ? colorOf(s.uph) : null;
+    case 'bedding': return colorOf(s.bedding);
+    case 'wood': return colorOf({ mat: s.wood });
+    case 'metal': return colorOf({ mat: s.metal });
+    default: return null;
+  }
+}
+const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+/** Two colours that nobody would call the same. */
+const differ = (a: string, b: string) => { const p = rgb(a), q = rgb(b); return Math.hypot((p[0] - q[0]) * 1.4, (p[1] - q[1]) * 2, (p[2] - q[2]) * 1.7) > 60; };
+
+/** A design in a style: the ones of the style's own set as they were made (or dyed, where the set says so); others are dyed where their colour is far from the style's. */
+function styleDesign(f: Furniture, x: Design, s: StyleDef): Furniture {
+  const it = furn(f.kind), set = [...lookSet(s.id).values()].find((l) => l.x === x);
+  if (KEEP_CATS.has(it.cat) || (!set && OWN_LOOK.test(f.kind))) return f;
+  const made = !!set && !set.dye, was = [f.color, f.color2, f.color3 ?? f.color2], mats = x.slots.map((_, i) => f.mats?.[i] ?? null);
+  const col = x.slots.map((slot, i) => {
+    if (made) { mats[i] = null; return slot.color; }
+    const to = slotColor(s, slot, it.cat === 'lighting');
+    if (!to) return was[i];
+    mats[i] = null;
+    return differ(slot.color, to) ? to : slot.color;
+  });
+  const { mats: _m, fins: _f, ...rest } = f, any = mats.some(Boolean);
+  return { ...rest, color: col[0], color2: col[1] ?? col[0], color3: col[2] ?? col[1] ?? col[0], ...(any ? { mats, ...(f.fins ? { fins: f.fins.map((v, i) => (mats[i] ? v : null)) } : {}) } : {}) };
+}
+
 /** An item in a style: its slot materials and colours (sizes, options and position unchanged). */
 export function styleItem(f: Furniture, s: StyleDef, parts: { furniture: boolean; curtains: boolean; lights: boolean }): Furniture {
   const it = furn(f.kind);
   const curtain = /^curtain/.test(f.kind) || f.kind === 'blind-roller';
   let out = f;
-  if (curtain ? parts.curtains : parts.furniture) {
+  const own = designOf(f);
+  if (own) { if (parts.furniture) out = styleDesign(f, own, s); }
+  else if (curtain ? parts.curtains : parts.furniture) {
     const n = Math.max(it.slots?.length ?? 2, f.mats?.length ?? 0, 1);
     const cur = f.mats ?? defaultMats(it) ?? [];
     const mats: (string | null)[] = [], cols = [f.color, f.color2, f.color3 ?? f.color2];

@@ -9,6 +9,8 @@ import { inFinalLook, solidGroup } from '../building/three';
 import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
 import { v2 } from '../geometry/vec';
+import { designOf } from '../library/designs';
+import { loadModels, viewLook } from '../library/store';
 import { detailGroup } from './models';
 import type { LampDef, WindowLight } from './engine';
 
@@ -21,29 +23,52 @@ export interface SceneOpts {
   texKey: string;
   /** 6.1: make new objects and do not keep them. */
   fresh?: boolean;
+  /** 6.1: the height of a cut view: what it passes through shows its section, the rest keeps its look. */
+  cutZ?: number;
 }
 
 /**
  * 6.1: the same solids for the professional render: detailed furniture, relief and fine textures, whatever the working
  * quality of the view is. The view itself is not touched. Works in short steps, so the page keeps answering.
  */
-export async function finalObjects(d: BuildingData, solids: BSolid[]): Promise<THREE.Object3D[]> {
+export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: number): Promise<THREE.Object3D[]> {
   const out: THREE.Object3D[] = [];
+  // The models of the furniture with their finest pictures. What cannot come (no network) is drawn from its blocks.
+  await loadModels(modelsIn(d, solids), 'full');
   let mark = performance.now();
   for (const s of solids) {
-    out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true })));
+    out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true, cutZ })));
     if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
   }
   return out;
 }
 
-/** One 3D group per solid. Furniture gets its detailed model when asked and possible. */
+/** The designs of the furniture among these solids. */
+export function modelsIn(d: BuildingData, solids: BSolid[]): Set<string> {
+  const ids = new Set<string>();
+  for (const s of solids) { const x = s.type === 'furniture' ? furnById(d, s.id) : undefined, q = x && designOf(x); if (q) ids.add(q.id); }
+  return ids;
+}
+
+/** Before a picture is taken: brings the detailed models of the furniture, for a few seconds at most (what does not come is drawn from its blocks). */
+export async function modelsReady(d: BuildingData, ms = 10_000): Promise<void> {
+  const ids = new Set(d.furniture.flatMap((f) => designOf(f)?.id ?? []));
+  if (ids.size) await Promise.race([loadModels(ids, viewLook()), new Promise((r) => { setTimeout(r, ms); })]);
+}
+
+/** How the pictures of sheets and previews draw items that have a design (null: the item is drawn as it always was). */
+export const pictureSolid = (d: BuildingData) => (s: BSolid): THREE.Object3D | null => {
+  const f = s.type === 'furniture' ? furnById(d, s.id) : undefined;
+  return f && designOf(f) ? solidObject(d, s, { detail: true, wind: false, texKey: 'picture' }) : null;
+};
+
+/** One 3D group per solid. Furniture gets its detailed model when asked and possible; a design is always shown as it is. */
 export function solidObject(d: BuildingData, s: BSolid, o: SceneOpts): THREE.Object3D {
-  if (o.detail && s.type === 'furniture') {
+  if (s.type === 'furniture') {
     const f = furnById(d, s.id);
-    if (f) {
+    if (f && (o.detail || f.model)) {
       const lz = d.levels.find((l) => l.id === f.levelId)?.elevation ?? 0;
-      const g = detailGroup(f, s, lz, o);
+      const g = o.cutZ !== undefined && lz + f.elev + f.h > o.cutZ + 1 ? null : detailGroup(f, s, lz, { ...o, simple: !o.detail });
       if (g) return g;
     }
   }

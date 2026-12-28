@@ -31,6 +31,8 @@ import type { Measure } from '../../measure/model';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
+import { designOf } from '../../library/designs';
+import { DesignPicker, UpgradeOffer } from './Designs';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
 import { stairCheck, stairGeom } from '../../building/stairs';
 import { newLevel } from '../../building/migrate';
@@ -494,6 +496,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
         <h3>{els.length} אלמנטים נבחרו</h3>
         {surfN > 0 && els.every((e) => e.type === 'wall') && <SurfacePanel w={els[0].el as Wall} project={project} model={model} setData={setData} adv={adv} />}
         <ElCommon ids={sel} project={project} setData={setData} />
+        {els.some((e) => e.type === 'furniture') && <UpgradeOffer d={d} setData={setData} projectId={project.id} only={sel} />}
         <MultiColor els={els.map((e) => e.el as { id: string; color?: string })} setData={setData} projectId={project.id} />
         {d.renovation && <PhaseSelect value={'existing'} onChange={(p) => setData((dd) => setPhase(dd, sel, p))} />}
         {actions}
@@ -769,9 +772,10 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
 
 function FurnProps({ f, project, setData, adv }: { f: Furniture; project: BProject; setData: SetB; adv: boolean }) {
   const upd = useUpd<Furniture>(setData, 'furniture');
-  const item = furn(f.kind);
+  const item = furn(f.kind), own = designOf(f);
   return (
     <>
+      <DesignPicker key={f.id} f={f} setData={setData} />
       <div className="grid3">
         <MField label="רוחב" value={f.w} min={10} onChange={(v) => upd(f.id, { w: v })} />
         <MField label="עומק" value={f.d} min={10} onChange={(v) => upd(f.id, { d: v })} />
@@ -780,7 +784,7 @@ function FurnProps({ f, project, setData, adv }: { f: Furniture; project: BProje
         <MField label="סיבוב" kind="deg" value={f.rot} allowNegative onChange={(v) => upd(f.id, { rot: v })} />
       </div>
       {adv && <div className="grid2"><MField label="מרכז X" value={f.p.x} allowNegative onChange={(x) => upd(f.id, { p: v2(x, f.p.y) })} /><MField label="מרכז Y" value={f.p.y} allowNegative onChange={(y) => upd(f.id, { p: v2(f.p.x, y) })} /></div>}
-      <button className="btn sm ghost" onClick={() => upd(f.id, { w: item.w, d: item.d, h: item.h, elev: item.elev })}>חזרה למידות ברירת המחדל</button>
+      {!own && <button className="btn sm ghost" onClick={() => upd(f.id, { w: item.w, d: item.d, h: item.h, elev: item.elev })}>חזרה למידות ברירת המחדל</button>}
       <FurnDesign f={f} project={project} setData={setData} adv={adv} />
     </>
   );

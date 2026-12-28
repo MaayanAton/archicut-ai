@@ -176,6 +176,9 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
       if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      // 6.1: the design of the item. An unknown one is kept (it may come from a later version) and drawn by the item's kind.
+      if ('model' in f && !(isStr(f.model) && /^[a-z0-9-]{1,40}$/.test(f.model))) delete f.model;
+      if ('flip' in f && f.flip !== true) delete f.flip;
       if ('fins' in f) {
         // 5.0: full finishes of the slots (a wrong entry becomes null: the slot keeps its material's defaults).
         const l = f.fins as unknown;

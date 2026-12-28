@@ -277,7 +277,8 @@ export class RenderJob {
       let doneTiles = 0;
       const odd = round % 2 === 1, at = s0;
       await this.all(open.map((i) => ({
-        make: () => ({ t: 'tile', id: 0, ...tiles[i], s0: at, n: step, skip: skips.get(i) ?? null }),
+        // The threads know the whole picture's rows; the film starts at row t0 of it.
+        make: () => ({ t: 'tile', id: 0, ...tiles[i], y: tiles[i].y + t0, s0: at, n: step, skip: skips.get(i) ?? null }),
         done: (data, ms) => {
           const q = tiles[i];
           film.add(q.x, q.y, q.w, q.h, step, data, odd, skips.get(i));
