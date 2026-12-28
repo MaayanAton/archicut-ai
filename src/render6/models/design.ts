@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { Furniture } from '../../building/types';
 import { partColor } from '../../building/furniture';
 import { itemLightColor, slotFinish } from '../../building/model';
+import { richFinish } from '../../materials/finish';
 import { fitDesign, type Design, type DesignSlot } from '../../library/designs';
 import { forgetLooks, forgetModels, viewLook, type Look, type Model } from '../../library/store';
 import { finishMaterial, finishRepeat, v6 } from '../../materials/three';
@@ -106,7 +107,8 @@ function slotMaterial(x: Design, i: number, f: Furniture, m: Model, look: Look, 
   if (s.family === 'mirror') return { m: mirrorMat() };
   if (s.family === 'glass') return { m: dyed ? thinGlass('colored', color) : thinGlass(sh.al < 0.93 || s.rough < 0.3 ? 'clear' : 'frosted') };
   const maps = mapsOf(m, look), relief = v6.normalMaps ? maps.relief : null, rich = v6.texPx >= 1024;
-  const fin = s.family === 'glow' || s.family === 'art' || s.family === 'leaf' ? undefined : slotFinish(f, (i + 1) as 1 | 2 | 3, color);
+  // Sheets and covers come without a picture of cloth: they get one, over their own folds.
+  const fin = s.family === 'glow' || s.family === 'art' || s.family === 'leaf' ? undefined : slotFinish(f, (i + 1) as 1 | 2 | 3, color) ?? (s.family === 'bedding' ? richFinish('cu-cotton', color) : undefined);
   if (fin) {
     const base = finishMaterial(fin, THREE.DoubleSide) as THREE.MeshPhysicalMaterial, rep = finishRepeat(fin);
     if (!relief || !base.isMeshStandardMaterial || base.transparent || !SOFT.test(s.family)) return { m: base, rep };

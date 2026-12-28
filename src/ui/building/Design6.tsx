@@ -11,7 +11,7 @@ import { FinishThumb } from '../materials/MaterialPicker';
 import { richFinish } from '../../materials/finish';
 import type { BuildingData } from '../../building/types';
 import { buildModel, type BuildingModel } from '../../building/model';
-import { renderBSnapshot } from '../../building/three';
+import { buildingPicture } from '../../building/three';
 import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { ALL_PARTS, MAX_ALTERNATIVES, STYLES6, alternativeDiff, applyStyle, makeAlternative, restoreAlternative, styleById, type StyleDef, type StyleParts } from '../../building/styles6';
 import { ISSUE_LABELS, checkRoomLayout, furnishRoom, type LayoutIssue } from '../../building/furnish6';
@@ -29,7 +29,7 @@ export async function designShot(d: BuildingData, levelId: string | null, w = 64
     const nets = m.levels.filter((l) => !levelId || l.level.id === levelId).flatMap((l) => l.rooms.map((r) => ({ net: r.net, z: l.level.elevation, h: l.level.ceilingHeight }))).filter((r) => r.net);
     const xs = nets.flatMap((r) => r.net!.map((p) => p.x)), ys = nets.flatMap((r) => r.net!.map((p) => p.y));
     const focus = nets.length ? { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), z0: Math.min(...nets.map((r) => r.z)), z1: Math.max(...nets.map((r) => r.z + r.h)) } : undefined;
-    return renderBSnapshot(d, m, 'persp', w, h, { levels: levelId ? new Set([levelId]) : null, roofs: false, ceilings: false, furniture: true }, false, { rich: true, jpeg: q, focus, dir: [-0.42, -0.75, 1.25], solid: pictureSolid(d) });
+    return await buildingPicture(d, m, 'persp', w, h, { levels: levelId ? new Set([levelId]) : null, roofs: false, ceilings: false, furniture: true }, false, { rich: true, jpeg: q, focus, dir: [-0.42, -0.75, 1.25], solid: pictureSolid(d) });
   } catch {
     return null;
   }

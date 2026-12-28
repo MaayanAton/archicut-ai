@@ -4,6 +4,10 @@
 
 import * as THREE from 'three';
 import type { GroundHole } from '../render6/groundHoles';
+import { SurfaceMaterial } from '../surface/material';
+import type { Level } from '../surface/pack';
+import type { Done } from '../surface/paint';
+import { finalPicture, type Surface } from '../surface/store';
 import { MAT, octNormal, packInst, packLamps, packMats, packPortals, type TraceInst, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 
 export interface TraceInput {
@@ -24,6 +28,8 @@ export interface ExtractOpts {
   texMax: number; texBudget: number;
   /** How large (px) something of a size (mm) around a point can appear in the picture: models that are far away or small need less. */
   seen?: (at: THREE.Vector3, r: number) => number;
+  /** Pixels of the picture per mm at the place of a box that is nearest to the camera. */
+  near?: (box: THREE.Box3) => number;
 }
 
 interface Draw { g: THREE.BufferGeometry; m: THREE.Material; start: number; count: number; mw: THREE.Matrix4; obj: number; }
@@ -57,7 +63,7 @@ function dyeRow(px: Uint8Array, at: number, w: number, d: Dye) {
 
 class Textures {
   private at = new Map<string, number>();
-  private list: { px: Uint8Array; w: number; h: number; kind: number }[] = [];
+  private list: { px: Uint8Array; w: number; h: number; kind: number; /** Its smaller copies, when it is packed. */ less?: { px: Uint8Array; w: number; h: number }[] }[] = [];
   private max: number;
   /** The largest useful size of some pictures, px, by their source. */
   need = new Map<string, number>();
@@ -108,12 +114,24 @@ class Textures {
     return this.list.length - 1;
   }
 
+  /** The packed picture of a composed surface: colour with roughness, or its slopes. */
+  packed(key: string, levels: Level[], what: 'col' | 'slope'): number {
+    const hit = this.at.get(key);
+    if (hit !== undefined) return hit;
+    const l = levels.map((x) => ({ px: x[what]!, w: x.w, h: x.h }));
+    this.list.push({ ...l[0], kind: what === 'col' ? 4 : 5, less: l.slice(1) });
+    this.bytes += l[0].px.length;
+    this.at.set(key, this.list.length - 1);
+    return this.list.length - 1;
+  }
+
   /** Halves the largest pictures until all of them fit. */
   fit(budget: number) {
     while (this.bytes > budget) {
       let big = this.list[0];
       for (const t of this.list) if (t.px.length > big.px.length) big = t;
       if (!big || big.w * big.h < 4096) return;
+      if (big.less) { const n = big.less.shift()!; this.bytes -= big.px.length - n.px.length; big.px = n.px; big.w = n.w; big.h = n.h; continue; }
       const n = big.px.length / (big.w * big.h), w = Math.max(1, big.w >> 1), h = Math.max(1, big.h >> 1), out = new Uint8Array(w * h * n);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < n; k++) {
         const a = (y * 2 * big.w + x * 2) * n + k;
@@ -125,9 +143,9 @@ class Textures {
   }
 
   pack(): { info: Int32Array; px: Uint8Array } {
-    const info = new Int32Array(this.list.length * 4), px = new Uint8Array(this.bytes + 16);
+    const info = new Int32Array(this.list.length * 4), px = new Uint8Array(this.bytes + 16 * (this.list.length + 1));
     let off = 0;
-    this.list.forEach((t, i) => { info.set([off, t.w, t.h, t.kind], i * 4); px.set(t.px, off); off += t.px.length; });
+    this.list.forEach((t, i) => { info.set([off, t.w, t.h, t.kind], i * 4); px.set(t.px, off); off = (off + t.px.length + 15) & ~15; });
     return { info, px };
   }
 }
@@ -142,7 +160,8 @@ const GLASS: Record<string, { t: [number, number, number]; f0: number; rough: nu
   reflective: { t: [0.62, 0.67, 0.71], f0: 0.3, rough: 0 },
 };
 
-function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: number): TraceMat | null {
+type Pictures = Map<Surface, Done>;
+function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: number, pics: Pictures): TraceMat | null {
   const m = m0 as THREE.MeshPhysicalMaterial & { isMeshBasicMaterial?: boolean };
   const u = m.userData as Record<string, unknown>;
   if (u.tint) return null;
@@ -172,10 +191,20 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
     out.cc = m.clearcoat; out.ccRough = m.clearcoatRoughness;
     if (m.sheen > 0) { out.sheen = m.sheen; out.sheenRough = m.sheenRoughness; out.sheenC = rgb(m.sheenColor); }
   }
+  const own = m instanceof SurfaceMaterial ? m.surface : null, pic = own && pics.get(own);
+  if (own) {
+    // A composed surface: colour and roughness in one picture, real slopes in another. Without its picture: its average.
+    if (pic) {
+      flags |= MAT.SURF;
+      out.tex = tex.packed(`${own.map.uuid}|c`, pic.levels, 'col');
+      if (pic.levels[0].slope) { out.stex = tex.packed(`${own.map.uuid}|s`, pic.levels, 'slope'); out.bump = pic.gain; }
+    } else { out.rough = own.recipe.a.rough; if (!own.recipe.tint) out.base = rgb(new THREE.Color(own.recipe.a.c1)); }
+  }
   const dye = u.dye as Dye | undefined, uv1 = u.uv1 as [number, number, number, number] | undefined;
-  out.tex = tex.add(m.map, 0, { dye });
-  if (dye && out.tex >= 0) out.base = rgb(col, DYE_TOP);
-  out.ntex = tex.add(m.normalMap, 2);
+  const relief = own ? (m as unknown as SurfaceMaterial).folds : m.normalMap;
+  if (!own) out.tex = tex.add(m.map, 0, { dye });
+  if (dye && out.tex! >= 0) out.base = rgb(col, DYE_TOP);
+  out.ntex = tex.add(relief, 2);
   if (out.ntex >= 0) out.nscale = m.normalScale.x;
   // The models of the library keep direction and roughness in one picture.
   out.rtex = u.packed ? tex.add(m.normalMap, 3, { blue: true }) : tex.add(m.roughnessMap, 3);
@@ -250,6 +279,13 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
     const b = d.g.boundingSphere ?? (d.g.computeBoundingSphere(), d.g.boundingSphere!), px = 2.4 * o.seen(b.center.clone().applyMatrix4(d.mw), b.radius * d.mw.getMaxScaleOnAxis());
     for (const t of [u.packed ? m.map : null, m.normalMap]) if (t) tex.need.set(t.source.uuid, Math.max(px, tex.need.get(t.source.uuid) ?? 0));
   }
+  // Composed surfaces come in the size that this picture shows, made by the same workers as the view's.
+  const pics: Pictures = new Map(), fine = new Map<Surface, number>(), bx = new THREE.Box3();
+  for (const { d } of placed) if (d.m instanceof SurfaceMaterial && d.m.surface) {
+    const k = o.near ? o.near(bx.copy(d.g.boundingBox ?? (d.g.computeBoundingBox(), d.g.boundingBox!)).applyMatrix4(d.mw)) : 1;
+    fine.set(d.m.surface, Math.max(k, fine.get(d.m.surface) ?? 0));
+  }
+  await Promise.all([...fine].map(async ([s, k]) => { const p = await finalPicture(s, k).catch(() => null); if (p?.levels.length) pics.set(s, p); }));
   const mats: TraceMat[] = [], matIx = new Map<string, number>();
   const lampObjs = new Set([...lampIds].map((id) => ids.get(id)).filter((n) => n !== undefined));
   const matIndex = (d: Draw): number => {
@@ -257,7 +293,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
     const key = `${d.m.uuid}|${lampObj ? 1 : 0}`;
     let i = matIx.get(key);
     if (i === undefined) {
-      const t = matOf(d.m, tex, lampObj, input.lampK);
+      const t = matOf(d.m, tex, lampObj, input.lampK, pics);
       i = t ? mats.push(t) - 1 : -1;
       matIx.set(key, i);
     }

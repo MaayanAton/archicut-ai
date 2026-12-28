@@ -146,6 +146,26 @@ describe('order of frames', () => {
     expect(log.at(-1)).toBe('fine 5 shown');
   });
 
+  it('a picture of a material that arrives is no movement: the resting view takes it in, not more often than the machine can bear', () => {
+    const { live, log, run } = setup({ cost: { quick: 220, full: 700 } });
+    run(1500);
+    log.length = 0;
+    run(12000, () => live.renew());
+    expect(live.moving).toBe(false);
+    expect(log.every((x) => x === 'full' || x.startsWith('fine'))).toBe(true);
+    // A full frame costs 0.7 s here: at most about a third of the time goes into showing arrivals.
+    const n = log.filter((x) => x === 'full').length;
+    expect(n).toBeGreaterThan(2);
+    expect(n).toBeLessThan(6);
+    log.length = 0;
+    // While someone turns the view, arrivals wait.
+    run(3000, () => { live.request(); live.renew(); });
+    expect(log.slice(4).every((x) => x.startsWith('quick'))).toBe(true);
+    log.length = 0;
+    run(4000);
+    expect(log.filter((x) => x === 'full').length).toBe(1);
+  });
+
   it('tidies in the pauses and shows the result', () => {
     const { log, run } = setup({ idle: 3 });
     run(1500);

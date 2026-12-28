@@ -153,7 +153,7 @@ INL void pair(const Samp *s, uint32_t dim, float *a, float *b) {
 
 // ------------------------------------------------------------------ scene
 
-enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048, M_UV1 = 4096 };
+enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048, M_UV1 = 4096, M_SURF = 8192 };
 
 typedef struct {
   float base[3], opacity;        // linear colour (glass, water and tints: colour of the light let through)
@@ -163,11 +163,13 @@ typedef struct {
   float emis[3], nscale;         // nscale: strength of the relief map
   float uvm[6], bump, foam;
   int32_t tex, ntex, atex, etex; // textures: colour, relief, opacity, emission (-1 = none)
-  int32_t flags, lamp, rtex, r1; // lamp: 1 when a lamp of the scene stands for this glowing part; rtex: roughness picture
+  // lamp: 1 when a lamp of the scene stands for this glowing part; rtex: roughness picture; stex (with M_SURF): slopes of a
+  // composed surface, where bump = the slope of the full value, and the opacity of its colour picture is its roughness
+  int32_t flags, lamp, rtex, stex;
   float uv1[4];                  // with M_UV1 the relief has its own place in the picture, kept in the corner colours: first u, v and step per unit
 } Mat;                           // 160 bytes
 
-typedef struct { int32_t off, w, h, kind; } Tex; // kind 0 = sRGB RGBA8, 1 = linear RGBA8, 2 = relief xy (2 bytes), 3 = one byte
+typedef struct { int32_t off, w, h, kind; } Tex; // kind 0 = sRGB RGBA8, 1 = linear RGBA8, 2 = relief xy (2 bytes), 3 = one byte, 4 = colour in BC7 blocks (mode 6), 5 = slopes in BC5 blocks
 
 typedef struct { float b[6][4]; int32_t c[4]; int32_t pad[4]; } Node; // min x, max x, min y, …; 128 bytes
 typedef struct { float v0[3][4], e1[3][4], e2[3][4]; uint32_t id[4]; } Pack; // 160 bytes
@@ -451,6 +453,41 @@ uint32_t EXPORT(build)(uint32_t keep) {
 
 INL int wrap(int i, int n) { return i < 0 ? i + n : i >= n ? i - n : i; }
 
+// Pictures of composed surfaces stay packed, as the graphics card reads them: blocks of 4 x 4 pixels in 16 bytes.
+INL const uint64_t *block(const Tex *t, int x, int y) { return (const uint64_t *)(S.px + t->off) + ((uint32_t)(y >> 2) * (uint32_t)((t->w + 3) >> 2) + (uint32_t)(x >> 2)) * 2; }
+static const uint8_t W4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+/** One pixel of a BC7 block of mode 6 (the only one that native/surface.c writes): two end colours and a step between them. */
+INL void bc7px(const Tex *t, int x, int y, uint8_t *o) {
+  const uint64_t *b = block(t, x, y);
+  uint64_t lo = b[0], hi = b[1];
+  int i = (y & 3) * 4 + (x & 3), w = W4[i ? (hi >> (4 * i)) & 15 : (hi >> 1) & 7], p0 = (int)(lo >> 63), p1 = (int)(hi & 1);
+  for (int k = 0; k < 4; k++) {
+    int a = (int)((lo >> (7 + 14 * k)) & 127) << 1 | p0, c = (int)((lo >> (14 + 14 * k)) & 127) << 1 | p1;
+    o[k] = (uint8_t)((a * (64 - w) + c * w + 32) >> 6);
+  }
+}
+INL float bc4px(uint64_t b, int i) {
+  int a = (int)(b & 255), c = (int)((b >> 8) & 255), q = (int)((b >> (16 + 3 * i)) & 7);
+  if (q < 2) return (float)(q ? c : a);
+  if (a > c) return (float)((8 - q) * a + (q - 1) * c) * 0.142857143f;
+  return q == 6 ? 0.0f : q == 7 ? 255.0f : (float)((6 - q) * a + (q - 1) * c) * 0.2f;
+}
+/** Slopes of a composed surface, -1..1. */
+static void slopes(const Tex *t, float u, float v, float *o) {
+  u -= ffloor(u); v -= ffloor(v);
+  float x = u * (float)t->w - 0.5f, y = v * (float)t->h - 0.5f;
+  float fx = ffloor(x), fy = ffloor(y);
+  int x0 = wrap((int)fx, t->w), y0 = wrap((int)fy, t->h), x1 = wrap(x0 + 1, t->w), y1 = wrap(y0 + 1, t->h);
+  x -= fx; y -= fy;
+  o[0] = o[1] = 0.0f;
+  for (int k = 0; k < 4; k++) {
+    int px = k & 1 ? x1 : x0, py = k & 2 ? y1 : y0, i = (py & 3) * 4 + (px & 3);
+    const uint64_t *b = block(t, px, py);
+    float w = (k & 1 ? x : 1 - x) * (k & 2 ? y : 1 - y) * (1.0f / 127.0f);
+    o[0] += (bc4px(b[0], i) - 128.0f) * w; o[1] += (bc4px(b[1], i) - 128.0f) * w;
+  }
+}
+
 /** Colour (linear) and opacity of a texture; row 0 is v = 0. */
 static void texel4(const Tex *t, float u, float v, float *o) {
   u -= ffloor(u); v -= ffloor(v);
@@ -458,6 +495,14 @@ static void texel4(const Tex *t, float u, float v, float *o) {
   float fx = ffloor(x), fy = ffloor(y);
   int x0 = wrap((int)fx, t->w), y0 = wrap((int)fy, t->h), x1 = wrap(x0 + 1, t->w), y1 = wrap(y0 + 1, t->h);
   x -= fx; y -= fy;
+  if (t->kind == 4) {
+    uint8_t q[4][4];
+    bc7px(t, x0, y0, q[0]); bc7px(t, x1, y0, q[1]); bc7px(t, x0, y1, q[2]); bc7px(t, x1, y1, q[3]);
+    float w[4] = { (1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y };
+    o[0] = o[1] = o[2] = o[3] = 0.0f;
+    for (int i = 0; i < 4; i++) { for (int k = 0; k < 3; k++) o[k] += srgbLut[q[i][k]] * w[i]; o[3] += (float)q[i][3] * w[i] * 0.003921569f; }
+    return;
+  }
   const uint8_t *p = S.px + t->off;
   const uint8_t *a = p + (y0 * t->w + x0) * 4, *b = p + (y0 * t->w + x1) * 4, *c = p + (y1 * t->w + x0) * 4, *d = p + (y1 * t->w + x1) * 4;
   float wa = (1 - x) * (1 - y), wb = x * (1 - y), wc = (1 - x) * y, wd = x * y;
@@ -500,7 +545,7 @@ INL void triUV(uint32_t t, float u, float v, float *a, float *b) {
 /** Opacity of a point on a triangle (leaf and mesh pictures). */
 static float alphaAt(const Mat *m, uint32_t t, float u, float v) {
   float a = m->opacity;
-  int tx = m->atex >= 0 ? m->atex : m->tex;
+  int tx = m->atex >= 0 ? m->atex : m->flags & M_SURF ? -1 : m->tex;
   if (tx < 0) return a;
   float s, r, o[4];
   triUV(t, u, v, &s, &r);
@@ -891,8 +936,12 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
   uvOf(m, s->u, s->v, &tu, &tv);
   Vec col = V(m->base[0], m->base[1], m->base[2]);
   s->alpha = m->opacity;
-  if (m->tex >= 0) { float o[4]; texel4(&S.tex[m->tex], tu, tv, o); col = V(col.x * o[0], col.y * o[1], col.z * o[2]); if (m->flags & M_ALPHA) s->alpha *= o[3]; }
   s->rough = m->rtex >= 0 ? sat(m->rough * texel1(&S.tex[m->rtex], tu, tv)) : m->rough;
+  if (m->tex >= 0) {
+    float o[4];
+    texel4(&S.tex[m->tex], tu, tv, o); col = V(col.x * o[0], col.y * o[1], col.z * o[2]);
+    if (m->flags & M_SURF) s->rough = m->rough * o[3]; else if (m->flags & M_ALPHA) s->alpha *= o[3];
+  }
   if (m->atex >= 0 && (m->flags & M_ALPHA)) { float o[4]; texel4(&S.tex[m->atex], tu, tv, o); s->alpha *= o[1]; }
   if (m->flags & M_VCOL) {
     const uint8_t *a = &S.col[t[0] * 4], *b = &S.col[t[1] * 4], *c = &S.col[t[2] * 4];
@@ -923,6 +972,19 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
         float nz = fsqrt(fmax2(0.05f, 1.0f - o[0] * o[0] - o[1] * o[1]));
         ns = norm(mad(mad(scl(ns, nz), T, o[0] * m->nscale * k), Bt, o[1] * m->nscale * k));
       }
+    }
+  }
+  if ((m->flags & M_SURF) && m->stex >= 0) {
+    // The relief of a composed surface: real slopes (mm per mm) along the two directions of its picture.
+    float o[2], a[2], b[2], c[2];
+    uvOf(m, q0[0], q0[1], &a[0], &a[1]); uvOf(m, q1[0], q1[1], &b[0], &b[1]); uvOf(m, q2[0], q2[1], &c[0], &c[1]);
+    slopes(&S.tex[m->stex], tu, tv, o);
+    float du1 = b[0] - a[0], dv1 = b[1] - a[1], du2 = c[0] - a[0], dv2 = c[1] - a[1], det = du1 * dv2 - du2 * dv1;
+    if (ffabs(det) > 1e-20f) {
+      float k = det < 0.0f ? -m->bump : m->bump;
+      Vec T = sub(scl(e1, dv2), scl(e2, dv1)), Bt = sub(scl(e2, du1), scl(e1, du2));
+      float lt = dot(T, T), lb = dot(Bt, Bt);
+      if (lt > 0.0f && lb > 0.0f) ns = norm(mad(mad(ns, T, o[0] * k / fsqrt(lt)), Bt, o[1] * k / fsqrt(lb)));
     }
   }
   // The seen side of a shaded normal must face the eye.

@@ -27,6 +27,8 @@ export interface QualitySpec {
   detail: boolean;
   /** Texture size per repeat, px. */
   texPx: number;
+  /** 6.1: how fine the pictures of materials are, and how much memory they may take (surface/store.ts). */
+  surfaces: 'low' | 'mid' | 'high' | 'ultra';
   /** Relief (normal maps) on textured materials. */
   normalMaps: boolean;
   /** Most lamps that light the scene at night. */
@@ -49,22 +51,22 @@ export const QUALITY: Record<QualityMode, QualitySpec> = {
   performance: {
     label: 'נמוכה', hint: 'הכי מהיר: למחשבים חלשים ולפרויקטים גדולים במיוחד. רהיטים פשוטים, בלי צללים.',
     pixelRatio: 1, shadows: false, shadowMap: 1024, shadowRadius: 1, ao: false, aoSamples: 8, aa: 'fxaa', msaa: 0, envSize: 128,
-    detail: false, texPx: 256, normalMaps: false, maxLamps: 4, windowLights: 0, bloom: false, landscapeDensity: 0.35, wind: false, rest: 8, restAo: false,
+    detail: false, texPx: 256, surfaces: 'low', normalMaps: false, maxLamps: 4, windowLights: 0, bloom: false, landscapeDensity: 0.35, wind: false, rest: 8, restAo: false,
   },
   balanced: {
     label: 'בינונית', hint: 'מתאימה לרוב המחשבים הניידים: צללים, חומרים עם תבליט ורהיטים מפורטים.',
     pixelRatio: 1.5, shadows: true, shadowMap: 2048, shadowRadius: 3, ao: false, aoSamples: 8, aa: 'fxaa', msaa: 4, envSize: 256,
-    detail: true, texPx: 512, normalMaps: true, maxLamps: 8, windowLights: 4, bloom: false, landscapeDensity: 0.7, wind: true, rest: 16, restAo: true,
+    detail: true, texPx: 512, surfaces: 'mid', normalMaps: true, maxLamps: 8, windowLights: 4, bloom: false, landscapeDensity: 0.7, wind: true, rest: 16, restAo: true,
   },
   high: {
     label: 'גבוהה', hint: 'למחשבים עם כרטיס מסך טוב: חומרים וצללים חדים יותר, הצללה עדינה בפינות וזוהר סביב מנורות.',
     pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 4, ao: true, aoSamples: 16, aa: 'smaa', msaa: 4, envSize: 512,
-    detail: true, texPx: 1024, normalMaps: true, maxLamps: 12, windowLights: 8, bloom: true, landscapeDensity: 1, wind: true, rest: 24, restAo: true,
+    detail: true, texPx: 1024, surfaces: 'high', normalMaps: true, maxLamps: 12, windowLights: 8, bloom: true, landscapeDensity: 1, wind: true, rest: 24, restAo: true,
   },
   pro: {
     label: 'אולטרה', hint: 'הכול ברמה המרבית. כבדה גם למחשבים חזקים; לתמונה סופית עדיף הרינדור המקצועי שבסטודיו.',
     pixelRatio: 2, shadows: true, shadowMap: 4096, shadowRadius: 5, ao: true, aoSamples: 24, aa: 'smaa', msaa: 4, envSize: 512,
-    detail: true, texPx: 1024, normalMaps: true, maxLamps: 16, windowLights: 12, bloom: true, landscapeDensity: 1, wind: true, rest: 40, restAo: true,
+    detail: true, texPx: 1024, surfaces: 'ultra', normalMaps: true, maxLamps: 16, windowLights: 12, bloom: true, landscapeDensity: 1, wind: true, rest: 40, restAo: true,
   },
 };
 

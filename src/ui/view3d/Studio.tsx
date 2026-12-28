@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { drawnFully } from '../../surface/store';
 import type { VizEngine } from '../../render6/engine';
 import type { SavedCamera } from '../../building/types';
 import { fmtHour } from '../../render6/sun';
@@ -122,9 +123,10 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
         if (!samples) {
           setBusy({ done: 0, of: 1, what: 'יוצר תמונה…' });
           await new Promise((r) => setTimeout(r, 30));
-          await finish(eng.still(w, h), 'still', t0, 1);
+          await finish(await drawnFully(() => eng.still(w, h)), 'still', t0, 1);
         } else {
           setBusy({ done: 0, of: samples, what: 'רינדור מצטבר' });
+          await drawnFully(() => eng.still(320, Math.round((320 * h) / w)));
           const c = await eng.progressiveStill(w, h, samples, (k) => setBusy({ done: k, of: samples * (w * h > 2560 * 1440 ? 4 : 1), what: 'רינדור מצטבר' }), () => stop.current);
           await finish(c, 'still', t0, samples);
         }
@@ -146,7 +148,7 @@ export function Studio({ eng, name, viz, setViz, onClose, redraw, cams = [], dri
     await new Promise((r) => setTimeout(r, 30));
     try {
       const face = size >= 3840 ? 2048 : size >= 2560 ? 1280 : 1024;
-      await finish(eng.panorama(face), 'pano', t0, 1);
+      await finish(await drawnFully(() => eng.panorama(face)), 'pano', t0, 1);
     } catch (e) { console.error(e); } finally { setBusy(null); redraw(); }
   };
 

@@ -10,7 +10,8 @@ import { libraryFile } from '../library/file';
 import type { Resolved } from '../materials/finish';
 import type { TexSpec } from '../materials/texture';
 import type { Recipe } from './compose';
-import { Painter, sheetFiles, type Card, type Done, type Job } from './paint';
+import type { Sample } from './card';
+import { Painter, sheetFiles, type Done, type Job } from './paint';
 import { recipeKey, recipeOf, sizeOf } from './recipes';
 
 /** How fine the pictures of the working view are (it follows the quality level). */
@@ -201,8 +202,13 @@ let calm: (() => void)[] = [];
 function settle() { if (!coming.size && !landed.size) { const l = calm; calm = []; for (const f of l) f(); } }
 /** How many surfaces do not show their full picture yet. */
 export const surfacesLeft = () => new Set([...coming.keys(), ...landed.keys()]).size;
-/** Resolves when every picture that was asked for is shown (before a still picture is taken). */
-export const surfacesHere = (): Promise<void> => new Promise((ok) => { if (surfacesLeft()) calm.push(ok); else ok(); });
+/** Resolves when every picture that was asked for is shown (before a still picture is taken), or after `most` ms. */
+export const surfacesHere = (most = 25000): Promise<void> => new Promise((ok) => { if (!surfacesLeft()) { ok(); return; } const t = setTimeout(ok, most); calm.push(() => { clearTimeout(t); ok(); }); });
+/** Asks for the full pictures of every surface in these objects, and waits for them. */
+export async function surfacesOf(roots: Iterable<THREE.Object3D>): Promise<void> {
+  for (const r of roots) r.traverse((o) => { const m = (o as THREE.Mesh).material; for (const x of Array.isArray(m) ? m : m ? [m] : []) (x as { surface?: Surface | null }).surface?.touch(); });
+  await surfacesHere();
+}
 /** Draws a still picture, and draws it again until every surface in it shows its full picture. */
 export async function drawnFully<T>(draw: () => T, tries = 5): Promise<T> {
   let out = draw();
@@ -211,11 +217,14 @@ export async function drawnFully<T>(draw: () => T, tries = 5): Promise<T> {
 }
 export const surfaceStats = () => ({ surfaces: surfaces.size, left: surfacesLeft(), shown: [...surfaces.values()].filter((s) => s.have).length, bytes: [...surfaces.values()].reduce((n, s) => n + s.bytes, 0), hands: hands.length, packed: packed() });
 
-/** The picture of a surface at the size of a final render, packed; not kept. */
-export async function finalPicture(s: Surface, max: number): Promise<Done | null> {
-  const [w, h] = sizeOf(s.recipe, 2, max);
-  if (s.pack && s.levels && !s.again && s.have >= w * h) return { id: 0, levels: s.levels, gain: s.gain.value, card: null };
-  return work({ recipe: s.recipe, spec: s.spec, w, h, packed: true }, 0);
+/**
+ * The picture of a surface for a final render that shows `density` pixels per mm of it where it is nearest: packed, and
+ * not kept. A picture of the view that is as fine as that serves too.
+ */
+export async function finalPicture(s: Surface, density: number): Promise<Done | null> {
+  const r = s.recipe, [w, h] = sizeOf(r, Math.max(0.12, Math.min(2.5, (density * 1.2) / Math.sqrt(r.dx * r.dy))), 2 ** 22);
+  if (s.pack && s.levels && !s.again) { const at = s.levels.findIndex((l, i) => l.w >= w && l.h >= h && !((s.levels![i + 1]?.w ?? 0) >= w && (s.levels![i + 1]?.h ?? 0) >= h)); if (at >= 0) return { id: 0, levels: s.levels.slice(at), gain: s.gain.value, card: null }; }
+  return work({ recipe: r, spec: s.spec, w, h, packed: true }, 0);
 }
 
 // ------------------------------------------------------------------ samples for the panels
@@ -224,16 +233,16 @@ const cards = new Map<string, string | null>();
 const cardListeners = new Set<() => void>();
 export function onCards(fn: () => void): () => void { cardListeners.add(fn); return () => { cardListeners.delete(fn); }; }
 let telling = 0 as ReturnType<typeof setTimeout> | 0;
-/** The address of a sample picture of a finish; null while it is being made (onCards tells when), or if there is none. */
-export function cardUrl(r: Resolved, c: Omit<Card, 'tint'>, tint: Card['tint'], recipe: Recipe): string | null {
-  const print = recipe.a.dye === 'print', key = `${recipeKey(recipe)}|${JSON.stringify(c)}|${tint ?? ''}${print ? JSON.stringify(r.spec) : ''}`, hit = cards.get(key);
+/** The address of a sample picture; null while it is being made (onCards tells when it has come). */
+export function cardUrl(q: Sample): string | null {
+  const { key, r, recipe, card: c } = q, hit = cards.get(key);
   if (hit !== undefined) return hit;
   if (!page) return null;
   if (cards.size > 1200) for (const [k, u] of [...cards].slice(0, 400)) { cards.delete(k); if (u) URL.revokeObjectURL(u); }
   cards.set(key, null);
   // Two samples of the surface for every pixel of the card.
   const dx = (c.w * 2) / c.mw, dy = (c.h * 2) / c.mh, w = Math.max(16, Math.min(2048, Math.round(recipe.w * dx))), h = Math.max(16, Math.min(2048, Math.round(recipe.h * dy)));
-  void work({ recipe, spec: r.spec, w, h, packed: false, card: { ...c, tint } }, 1).then((d) => {
+  void work({ recipe, spec: r.spec, w, h, packed: false, card: c }, 1).then((d) => {
     if (!d?.card || d.bare) { cards.delete(key); if (!d?.card) return; }
     cards.set(key, URL.createObjectURL(d.card));
     if (d.bare) setTimeout(() => cards.delete(key), 20000);

@@ -11,6 +11,7 @@ import type { BPrim, BSolid, BuildingModel } from './model';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
 import { finishMaterial, finishRepeat, inFinalMaterials, setV6 } from '../materials/three';
+import { surfacesOf } from '../surface/store';
 import { screenMaterial, thinGlass, type GlassType } from '../render6/pbr';
 import { holesOf, setGroundHoles, withHoles } from '../render6/groundHoles';
 import { waterMaterial } from '../render6/water';
@@ -567,6 +568,19 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     renderer.forceContextLoss();
     setBuildingLook(was);
   }
+}
+
+/** 6.1: the same picture; one with real materials is taken only when their surfaces have come. */
+export async function buildingPicture(...a: Parameters<typeof renderBSnapshot>): Promise<string | null> {
+  const [, model, , , , o, , extra] = a;
+  if (extra?.rich) {
+    const was = bV6.on;
+    let all: THREE.Object3D[] = [];
+    setBuildingLook(true);
+    try { all = visibleSolids(model, o).map((s) => extra.solid?.(s) ?? solidGroup(s)); } finally { setBuildingLook(was); }
+    await surfacesOf(all);
+  }
+  return renderBSnapshot(...a);
 }
 
 export const pt2 = (p: THREE.Vector3): Vec2 => v2(p.x, p.y);

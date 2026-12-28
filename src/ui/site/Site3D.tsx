@@ -32,7 +32,8 @@ import type { GroundHole } from '../../render6/groundHoles';
 /** Kinds whose ground is dug out (basins). */
 const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
 import { setBuildingLook } from '../../building/three';
-import { setTextureQuality } from '../../materials/three';
+import { onTextureLoaded, setTextureQuality } from '../../materials/three';
+import { setSurfaceDetail } from '../../surface/store';
 import { VizEngine, type LampDef } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
@@ -329,11 +330,15 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     if (!s) return;
     setBuildingLook(q.mode !== 'performance');
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    setSurfaceDetail(QUALITY[q.mode].surfaces);
     s.batcher.clear();
     s.eng.setQuality(q.mode);
     s.live.reset();
     setQKey((k) => k + 1);
   }, [q.mode, project.id]);
+
+  // 6.1: pictures of materials arrive by themselves: the resting view takes them in.
+  useEffect(() => onTextureLoaded(() => st.current?.live.renew()), []);
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);

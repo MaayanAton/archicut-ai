@@ -15,7 +15,7 @@ export interface TraceScene {
   inst: Uint8Array; mats: Uint8Array; lamps: Uint8Array; portals: Uint8Array;
   /** Objects that hold a lamp: they do not shade their own light. */
   objFlag: Uint8Array;
-  /** Offset, width, height and kind of each texture, and all their pixels. */
+  /** Offset (a multiple of 16), width, height and kind of each texture, and all their pixels. */
   texInfo: Int32Array; texPx: Uint8Array;
   /** Holes in the ground: 8 numbers each. */
   holes: Float32Array;
@@ -136,7 +136,7 @@ export class TraceCore {
 
 // ------------------------------------------------------------------ writing the native structures
 
-export const MAT = { GLASS: 1, WATER: 2, CUT: 4, VCOL: 8, FOLIAGE: 16, HOLES: 32, NOSHADOW: 64, TINT: 128, ALPHA: 256, FLAT: 512, GLOW: 1024, FROST: 2048, UV1: 4096 } as const;
+export const MAT = { GLASS: 1, WATER: 2, CUT: 4, VCOL: 8, FOLIAGE: 16, HOLES: 32, NOSHADOW: 64, TINT: 128, ALPHA: 256, FLAT: 512, GLOW: 1024, FROST: 2048, UV1: 4096, SURF: 8192 } as const;
 
 export interface TraceMat {
   base: [number, number, number]; opacity?: number; rough?: number; metal?: number; f0?: number; spec?: number;
@@ -145,6 +145,8 @@ export interface TraceMat {
   tex?: number; ntex?: number; atex?: number; etex?: number; rtex?: number; flags?: number; lamp?: number;
   /** With MAT.UV1: first place in the relief picture and size of the range (corners keep 16-bit parts of it in their colour). */
   uv1?: [number, number, number, number];
+  /** With MAT.SURF: the slopes of a composed surface (bump: the slope that the full value stands for); tex holds its roughness too. */
+  stex?: number;
 }
 
 export function packMats(list: TraceMat[]): Uint8Array {
@@ -158,7 +160,7 @@ export function packMats(list: TraceMat[]): Uint8Array {
     f.set(m.emis ?? [0, 0, 0], o + 16); f[o + 19] = m.nscale ?? 1;
     f.set(m.uvm ?? [1, 0, 0, 0, 1, 0], o + 20); f[o + 26] = m.bump ?? 1; f[o + 27] = m.foam ?? 0;
     i[o + 28] = m.tex ?? -1; i[o + 29] = m.ntex ?? -1; i[o + 30] = m.atex ?? -1; i[o + 31] = m.etex ?? -1;
-    i[o + 32] = m.flags ?? 0; i[o + 33] = m.lamp ?? 0; i[o + 34] = m.rtex ?? -1;
+    i[o + 32] = m.flags ?? 0; i[o + 33] = m.lamp ?? 0; i[o + 34] = m.rtex ?? -1; i[o + 35] = m.stex ?? -1;
     if (m.uv1) f.set([m.uv1[0], m.uv1[1], m.uv1[2] / 65535, m.uv1[3] / 65535], o + 36);
   });
   return new Uint8Array(buf);

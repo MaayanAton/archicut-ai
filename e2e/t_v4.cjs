@@ -71,7 +71,8 @@ async function pickMaterial(scope, query, label) {
   check(segCount(lines) > 20, `the plan draws the parquet planks inside the room (${segCount(lines)} lines)`);
   const thumb1 = await fp.locator('.mat-current img').getAttribute('src');
   await fp.locator('.swatch').nth(4).click();
-  await page.waitForTimeout(300);
+  // 6.1: the sample in the new colour is made in the background.
+  await page.waitForFunction((a) => document.querySelector('.mat-current img')?.getAttribute('src') !== a, thumb1, { timeout: 5000 }).catch(() => {});
   const thumb2 = await fp.locator('.mat-current img').getAttribute('src');
   check(thumb1 && thumb2 && thumb1 !== thumb2, 'changing the parquet colour changes its texture');
   await pickMaterial(fp, 'פורצלן', 'גרניט פורצלן');

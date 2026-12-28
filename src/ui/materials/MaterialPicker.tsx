@@ -2,12 +2,14 @@
 // colour, size and direction. Advanced mode adds HEX, the second colour, joints, gloss, metalness and transparency.
 // Favourites and recently used materials are kept in this browser (a convenience, not project data).
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { CATALOG, LAYOUT_LABELS, MAT_CATS, PALETTES, WP_STYLES, isHex, mat, searchMats, type MatDef, type MatUse, type WpStyle } from '../../materials/catalog';
 import { GLOSS, layoutsFor, resolveFinish, richFinish, type FinishLike } from '../../materials/finish';
 import { repeatMM, thumbUrl } from '../../materials/texture';
 import { centredShift } from '../../materials/preview';
+import { sampleOf, type Sample } from '../../surface/card';
+import { cardUrl, onCards } from '../../surface/store';
 import { MField } from '../site/fields';
 import { Check, Seg, toast } from '../common';
 import { useStore } from '../../document/store';
@@ -56,15 +58,32 @@ const sizeOf = (f: FinishLike) => { const d = mat(f.material); return [f.tw ?? f
 const floorSize = (f: FinishLike & { tileW?: number; tileH?: number }, w?: number, h?: number): FinishLike => { const { tw, th, ...rest } = f; return { ...rest, tileW: w ?? tw ?? f.tileW, tileH: h ?? th ?? f.tileH } as FinishLike; };
 const withSize = (kind: FinishKind, f: FinishLike, w: number, h: number): FinishLike => (kind === 'floor' ? floorSize(f, w, h) : { ...f, tw: w, th: h });
 
-export function FinishThumb({ f, size = 40, title }: { f: FinishLike; size?: number; title?: string }) {
-  const url = useMemo(() => thumbUrl(resolveFinish(f).spec, 56), [f]);
-  const r = resolveFinish(f);
+const onSight = new WeakMap<Element, () => void>();
+const eye = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { eye!.unobserve(e.target); onSight.get(e.target)?.(); } }, { rootMargin: '60px' });
+
+/** The picture of a material: its drawn pattern at once; when it comes into sight, a real sample of its surface. */
+function MatPicture({ f, size, title, opacity }: { f: FinishLike; size: number; title?: string; opacity?: number }) {
+  const ref = useRef<HTMLElement | null>(null), last = useRef<{ mat: string; url: string } | null>(null);
+  const [inSight, setInSight] = useState(!eye), [q, setQ] = useState<Sample | null>(null);
+  const key = JSON.stringify(f), r = useMemo(() => resolveFinish(JSON.parse(key) as FinishLike), [key]), drawn = useMemo(() => thumbUrl(r.spec, 56), [r]);
+  useEffect(() => { const e = ref.current; if (inSight || !eye || !e) return; onSight.set(e, () => setInSight(true)); eye.observe(e); return () => eye.unobserve(e); }, [inSight]);
+  // While a colour is being dragged, only the colour it stops at is made.
+  const changed = useRef(0);
+  useEffect(() => { if (!inSight) return; const now = performance.now(), drag = now - changed.current < 250; changed.current = now; const t = setTimeout(() => setQ(sampleOf(JSON.parse(key) as FinishLike)), drag ? 120 : 0); return () => clearTimeout(t); }, [key, inSight]);
+  const card = useSyncExternalStore(onCards, () => (q && q.r.def.id === r.def.id ? cardUrl(q) : null));
+  if (card) last.current = { mat: r.def.id, url: card };
+  const url = card ?? (last.current?.mat === r.def.id ? last.current.url : null) ?? drawn;
+  const see = (e: HTMLElement | null) => { ref.current = e; };
   return url
-    ? <img className="mat-thumb" src={url} width={size} height={size} alt="" title={title} style={{ opacity: Math.max(0.35, r.opacity) }} />
-    : <span className="mat-thumb" style={{ width: size, height: size, background: r.spec.color }} title={title} />;
+    ? <img ref={see} className="mat-thumb" src={url} width={size} height={size} alt="" title={title} style={{ opacity }} onError={() => { last.current = null; }} />
+    : <span ref={see} className="mat-thumb" style={{ width: size, height: size, background: r.spec.color }} title={title} />;
 }
 
-const defThumb = (m: MatDef) => thumbUrl(resolveFinish({ material: m.id, color: m.color, v: 4 }).spec, 56);
+export function FinishThumb({ f, size = 40, title }: { f: FinishLike; size?: number; title?: string }) {
+  return <MatPicture f={f} size={size} title={title} opacity={Math.max(0.35, resolveFinish(f).opacity)} />;
+}
+
+const asSold = (m: MatDef): FinishLike => ({ material: m.id, color: m.color, v: 4 });
 
 // ---------------------------------------------------------------- picker
 
@@ -194,7 +213,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
             {list.map((m) => (
               <button key={m.id} type="button" className={`mat-item ${m.id === value.material && !r.img ? 'on' : ''} ${pending?.id === m.id ? 'pending' : ''}`} aria-pressed={m.id === value.material && !r.img} title={m.label} onClick={() => pick(m)}
                 onMouseEnter={onPreview ? () => hover(m) : undefined} onFocus={onPreview ? () => hover(m) : undefined} onBlur={onPreview ? () => hover(null) : undefined}>
-                {defThumb(m) ? <img src={defThumb(m)} width={46} height={46} alt="" /> : <span className="mat-thumb" style={{ width: 46, height: 46, background: m.color }} />}
+                <MatPicture f={asSold(m)} size={46} />
                 <span>{m.label}</span>
               </button>
             ))}
@@ -203,7 +222,7 @@ export function MaterialPicker({ label, value, use, kind = 'finish', onChange, p
           {/* Below the list, so that showing or hiding it does not move the list under the pointer. */}
           {pending && (
             <div className="mat-pending" data-testid="mat-pending">
-              {defThumb(pending) ? <img src={defThumb(pending)} width={40} height={40} alt="" /> : <span className="mat-thumb" style={{ width: 40, height: 40, background: pending.color }} />}
+              <MatPicture f={asSold(pending)} size={40} />
               <span className="mat-current-text"><b>{pending.label}</b><span className="small muted">נבחר – עוד לא הוחל</span></span>
               <button type="button" className="btn sm primary" onClick={() => apply(pending)}>החלה</button>
               <button type="button" className="btn sm ghost" onClick={cancel}>ביטול</button>

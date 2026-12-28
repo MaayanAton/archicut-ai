@@ -16,7 +16,7 @@ import { MField } from '../site/fields';
 import { PLAN_KIND_LABELS, type BSheet, type BSheetItem, type BuildingData, type PlanKind, type SheetPaper } from '../../building/types';
 import { buildModel, sortedLevels } from '../../building/model';
 import { autoBSheet, bFitItem, bItemLabel, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES } from '../../building/render/sheet';
-import { renderBSnapshot } from '../../building/three';
+import { buildingPicture } from '../../building/three';
 import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { BModeToggle, BPanelAside } from './Panels';
 import { bSectionTitle } from './SectionsTab';
@@ -40,7 +40,7 @@ export async function bSnapshotFor(d: BuildingData, it: Extract<BSheetItem, { ty
   await modelsReady(d);
   const px = (mm: number) => Math.round((mm / 25.4) * 200);
   const model = buildModel(d, 'proposed');
-  return renderBSnapshot(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich, solid: pictureSolid(d) });
+  return buildingPicture(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich, solid: pictureSolid(d) });
 }
 
 export function SheetsTab({ project, setData }: { project: BProject; setData: SetB }) {

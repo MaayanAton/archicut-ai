@@ -18,14 +18,18 @@ export const CREDITS: Credit[] = [
   },
   {
     name: 'Amazon Berkeley Objects (ABO)', by: '3D models and data: Amazon.com. Dataset built by Matthieu Guillaumin, Thomas Dideriksen, Kenan Deng, Himanshu Arora (Amazon.com), Jasmine Collins and Jitendra Malik (UC Berkeley)',
-    use: 'רוב הדגמים המפורטים בספרייה: ספות, מיטות, שולחנות, כיסאות, ארונות, מנורות, שטיחים ואביזרים. השמות העבריים כלליים, ואין לאמזון קשר לתוכנה או חסות עליה',
+    use: 'רוב הדגמים המפורטים בספרייה: ספות, מיטות, שולחנות, כיסאות, ארונות, מנורות, שטיחים ואביזרים; וגם צילומי עץ, שיש, בטון, בד ועור שמהם מורכבים החומרים. השמות העבריים כלליים, ואין לאמזון קשר לתוכנה או חסות עליה',
     licence: 'CC BY 4.0', licenceUrl: 'https://creativecommons.org/licenses/by/4.0/', url: 'https://amazon-berkeley-objects.s3.amazonaws.com/index.html',
-    changes: 'changed for this app: fewer triangles, smaller pictures, turned and set to the size of the item, split into parts by material, named by what they are; plan symbols and photos were made from the changed models',
+    changes: 'changed for this app: fewer triangles, smaller pictures, turned and set to the size of the item, split into parts by material, named by what they are; plan symbols and photos were made from the changed models; pictures of materials were cut, evened out, closed so that they repeat without a seam, and recoloured in the app',
   },
   {
-    name: 'Poly Haven', by: 'Poly Haven and its artists', use: '14 דגמים בספרייה: אגרטלים, ספרים, צמחים, תמונות ממוסגרות, ספריות, מנורה ופינת קפה לגינה',
-    licence: 'CC0 1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', url: 'https://polyhaven.com/models',
-    changes: 'fewer triangles, smaller pictures, split into parts by material',
+    name: 'Poly Haven', by: 'Poly Haven and its artists', use: '14 דגמים בספרייה: אגרטלים, ספרים, צמחים, תמונות ממוסגרות, ספריות, מנורה ופינת קפה לגינה; וגם צילומי טיח, בטון, אבן חול ואדמה',
+    licence: 'CC0 1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', url: 'https://polyhaven.com',
+    changes: 'fewer triangles, smaller pictures, split into parts by material; pictures of materials were evened out',
+  },
+  {
+    name: 'ambientCG', by: 'Lennart Demes', use: 'צילום המתכת המוברשת',
+    licence: 'CC0 1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', url: 'https://ambientcg.com', changes: 'cut, evened out and closed so that it repeats without a seam',
   },
 ];
 

@@ -21,6 +21,7 @@ import { levelOf, sortedLevels } from '../../building/model';
 import { findEl, translateIds } from '../../building/edit';
 import { presetDir, setBuildingLook, solidsBounds, visibleSolids, type ViewPreset } from '../../building/three';
 import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../materials/three';
+import { setSurfaceDetail } from '../../surface/store';
 import type { BuildingData, SavedCamera } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { useBldUi } from './bldUi';
@@ -28,7 +29,7 @@ import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
 import { wallLength } from '../../building/openings';
 import { VizEngine } from '../../render6/engine';
-import { autoStep } from '../../render6/quality';
+import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { nearRadius } from '../../render6/landscape';
@@ -431,7 +432,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
 
   // ---------- 4.0: custom images ----------
   useEffect(() => { setCustomImages(d.images); }, [d.images]);
-  useEffect(() => onTextureLoaded(() => st.current?.render()), []);
+  // Pictures of materials arrive by themselves, one after the other: that is no movement, the resting view takes them in.
+  useEffect(() => onTextureLoaded(() => st.current?.live.renew()), []);
   // 6.1: the models of the furniture come one by one; the view takes in those that have arrived a few times a second.
   const [arrived, setArrived] = useState(0);
   const [left, setLeft] = useState({ coming: 0, failed: 0 });
@@ -449,6 +451,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (!s) return;
     setBuildingLook(q.mode !== 'performance');
     setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    setSurfaceDetail(QUALITY[q.mode].surfaces);
     setViewLook(q.mode === 'performance' ? 'low' : q.mode === 'pro' ? 'full' : 'view');
     s.batcher.clear();
     s.eng.setQuality(q.mode);

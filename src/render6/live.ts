@@ -154,7 +154,7 @@ export class Live {
   private eng: VizEngine;
   private view: LiveView;
   private clock: Clock;
-  private wanted = true; private sharp = false;
+  private wanted = true; private sharp = false; private stale = false;
   private changed = 0; private run = 0; private drawn = 0; private touched = 0; private worked = -1; private moved = 0;
   /** Seconds of the moving water: it only runs while it is shown moving. */
   private water = 0;
@@ -178,6 +178,9 @@ export class Live {
     this.wanted = true;
     this.fine = 0;
   }
+
+  /** Something in the picture got better by itself (a surface or a model's picture came): the resting view shows it when there is time. */
+  renew() { this.stale = true; }
 
   /** Someone is at the view (the pointer moves over it). */
   touch() { this.touched = performance.now(); }
@@ -217,6 +220,7 @@ export class Live {
       const v = this.pace.verdict();
       if (v) this.view.level?.(v);
     }
+    if (this.stale && now - this.drawn > Math.max(350, this.full * 4)) { this.sharp = false; this.fine = 0; }
     if (!this.sharp) { if (quiet >= END && this.can(now, 'full')) { this.frame(now, 'full'); this.sharp = true; } return; }
     if (quiet > 350 && this.view.idle && this.worked !== this.changed) {
       const w = this.view.idle(6);
@@ -263,7 +267,7 @@ export class Live {
     if (kind === 'fine') this.fine++;
     else {
       this.drawn = now;
-      if (kind === 'quick') this.moved = now;
+      if (kind === 'quick') this.moved = now; else this.stale = false;
       this.view.after();
       if (kind === 'quick' && !this.clock.known) this.pace.add({ gpu: null, cpu, gap, scale });
     }

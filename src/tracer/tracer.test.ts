@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHANNELS, MAT, TraceCore, octNormal, rgb9e5, type TraceCamera, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 import { box, floor, look, quad, sceneOf, type P3, type Tri } from './testing';
+import { Packer } from '../surface/pack';
 
 async function shoot(s: TraceScene, cam: TraceCamera, spp = 64, depth = 8) {
   const c = await TraceCore.create(s);
@@ -96,6 +97,36 @@ describe('light simulation', () => {
       expect(r.l[0]).toBeGreaterThan(m.trans ? 0.9 : 0.85);
       expect(r.l[0]).toBeLessThan(1.04);
     }
+  });
+
+  it('reads the packed pictures of composed surfaces: colour, roughness and relief', async () => {
+    // Two colours side by side, an even roughness of a half and an even slope to the right.
+    const n = 32, col = new Uint8Array(n * n * 4), slope = new Uint8Array(n * n * 2), A = [200, 120, 60], B = [40, 90, 180];
+    for (let i = 0; i < n * n; i++) { col.set([...(i % n < n / 2 ? A : B), 128], i * 4); slope.set([192, 128], i * 2); }
+    const { col: c, slope: d } = (await Packer.create()).levels(col, slope, n, n, 1, true)[0], px = new Uint8Array(c.length + d!.length);
+    px.set(c); px.set(d!, c.length);
+    const lin = (v: number) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+    const env = (x: number, _: number, z: number): P3 => { const v = z > 0.8 && x > 0 ? 6 : 0.2; return [v, v, v]; };
+    const at = (x: number, m: TraceMat, flip = 1) => {
+      const s = sceneOf(quad([-1000, -1000, 0], [1000, -1000, 0], [1000, 1000, 0], [-1000, 1000, 0], 0), { mats: [m], env });
+      s.uv.set([0, 0, flip, 0, flip, 1, 0, 0, flip, 1, 0, 1]);
+      s.texInfo = new Int32Array([0, n, n, 4, c.length, n, n, 5]); s.texPx = px;
+      return shoot(s, look([x, -300, 2000], [x, 0, 0], 8, 0.02), 256, 3);
+    };
+    const surf: TraceMat = { base: [1, 1, 1], spec: 0.5, rough: 0.8, bump: 0.75, flags: MAT.SURF, tex: 0, stex: 1 };
+    const left = await at(-500, surf), right = await at(500, surf);
+    A.forEach((v, i) => expect(left.albedo[i]).toBeCloseTo(lin(v), 1));
+    B.forEach((v, i) => expect(right.albedo[i]).toBeCloseTo(lin(v), 1));
+    const k = 0.75 * (64 / 127), l = Math.hypot(k, 1);
+    expect(left.normal[0]).toBeCloseTo(k / l, 2); expect(left.normal[1]).toBeCloseTo(0, 2); expect(left.normal[2]).toBeCloseTo(1 / l, 2);
+    // A picture that runs the other way leans the other way.
+    expect((await at(500, surf, -1)).normal[0]).toBeCloseTo(-k / l, 2);
+    // Its roughness counts as roughness and not as see-through.
+    const flat = await at(-500, { ...surf, bump: 0 }), same = await at(-500, { base: A.map(lin) as P3, spec: 0.5, rough: 0.8 * (128 / 255) });
+    expect(flat.back[0]).toBe(0);
+    flat.l.forEach((v, i) => expect(Math.abs(v / same.l[i] - 1)).toBeLessThan(0.03));
+    const dull = await at(-500, { base: A.map(lin) as P3, spec: 0.5, rough: 0.8 });
+    expect(Math.abs(dull.l[2] / same.l[2] - 1)).toBeGreaterThan(0.06);
   });
 
   it('packs normals and colours without visible loss', () => {

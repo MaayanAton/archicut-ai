@@ -8,6 +8,10 @@ import { zoneArea, type FaceArea, type FaceGeom } from './faceGeom';
 import { isRich, resolveFinish, type FinishLike } from '../../materials/finish';
 import { drawTexture, repeatMM, texKey } from '../../materials/texture';
 import { faceOrigin, patternMatrix } from '../../materials/preview';
+import { tileOf } from '../../surface/card';
+import { cardUrl, onCards } from '../../surface/store';
+
+const MAX_W = 300, MAX_H = 120, PAD = 4, BAR = 16, DPR = 2;
 
 // ---------------------------------------------------------------- textures (cached, drawn once per look)
 
@@ -22,6 +26,15 @@ function texCanvas(spec: Parameters<typeof drawTexture>[1]): HTMLCanvasElement {
     texCanvases.set(key, c);
   }
   return c;
+}
+
+/** One repeat of the real surface; null while it is being made. */
+const tiles = new Map<string, HTMLImageElement>();
+function tile(url: string, onLoad: () => void): HTMLImageElement | null {
+  let im = tiles.get(url);
+  if (!im) { im = new Image(); im.src = url; if (tiles.size > 60) tiles.clear(); tiles.set(url, im); }
+  if (!im.complete) { im.addEventListener('load', onLoad, { once: true }); return null; }
+  return im.naturalWidth ? im : null;
 }
 
 const imgCache = new Map<string, HTMLImageElement>();
@@ -45,9 +58,10 @@ function finishFill(g: CanvasRenderingContext2D, f: FinishLike, k: number, fg: F
     const im = customImage(r.img, images, onLoad);
     if (!im) return '#e6e3dc';
     src = im; cw = im.naturalWidth; ch = im.naturalHeight; rep = { w: r.spec.tw, h: r.spec.th };
-  } else if (r.textured) {
-    const c = texCanvas(r.spec);
-    src = c; cw = c.width; ch = c.height;
+  } else {
+    const q = tileOf(f, k * DPR), url = q && cardUrl(q), im = url ? tile(url, onLoad) : null;
+    if (q && im) { src = im; cw = im.naturalWidth; ch = im.naturalHeight; rep = { w: q.recipe.w, h: q.recipe.h }; }
+    else if (r.textured) { const c = texCanvas(r.spec); src = c; cw = c.width; ch = c.height; }
   }
   if (!src) return r.spec.color;
   const pat = g.createPattern(src, 'repeat');
@@ -69,12 +83,11 @@ interface Props {
   testId?: string;
 }
 
-const MAX_W = 300, MAX_H = 120, PAD = 4, BAR = 16, DPR = 2;
-
 export function FacePreview({ fg, base, zones, images, preview, testId }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, setTick] = useState(0);
   const k = Math.min(MAX_W / fg.len, MAX_H / fg.H);
+  useEffect(() => onCards(() => setTick((t) => t + 1)), []);
   useEffect(() => {
     const c = ref.current;
     const g = c?.getContext('2d');

@@ -38,14 +38,16 @@ import { designGroup } from './models/design';
 import { halfTable } from '../tracer/half';
 import { rgb9e5 } from '../tracer/core';
 import { holesOf, setGroundHoles } from './groundHoles';
-import type { QualityMode } from './quality';
+import { QUALITY, type QualityMode } from './quality';
 import type { LandscapeId } from './landscape';
 import { setTextureQuality } from '../materials/three';
+import { drawnFully, packSurfaces, setSurfaceDetail, surfaceStats } from '../surface/store';
 import { envOf, vizFrom } from '../ui/view3d/viz';
 import { extractScene, sceneBytes } from '../tracer/extract';
 import { renderSource, traceCamera, traceInput } from '../tracer/input';
 import { develop, prepare, type Develop } from '../tracer/picture';
 import { FINAL, type FinalLevel } from '../ui/view3d/proStore';
+import { seenBy } from '../ui/view3d/proRun';
 import { RenderJob, type Thread } from '../tracer/job';
 import { loadWeights } from '../tracer/denoise';
 import TraceWorker from '../tracer/worker?worker&inline';
@@ -80,6 +82,7 @@ function camera(s: Shot, box: THREE.Box3, aspect: number) {
 
 async function finish(e: VizEngine, s: Shot, W: number, H: number) {
   e.render(); e.render();
+  await drawnFully(() => e.render());
   const canvas = s.samples ? await e.progressiveStill(W, H, s.samples, () => {}) : e.canvas;
   if (!s.samples) e.render();
   const c2 = document.createElement('canvas');
@@ -100,7 +103,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   const solids = bThree.visibleSolids(m, o);
   const b = bThree.solidsBounds(solids);
   bThree.setBuildingLook(s.look !== 'v5');
-  setTextureQuality(s.look === 'v5' ? 'basic' : 'high');
+  setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
   setViewLook(s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
@@ -121,7 +124,7 @@ async function site(d: SiteData, s: Shot = {}) {
   const W = s.w ?? 960, H = s.h ?? 640;
   const m = sSection.buildSiteModel(d);
   bThree.setBuildingLook(s.look !== 'v5');
-  setTextureQuality(s.look === 'v5' ? 'basic' : 'high');
+  setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
   const tg = sThree.terrainGroup(d, m);
@@ -170,7 +173,7 @@ async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'ea
 async function trace(o: { w?: number; h?: number; spp?: number; settle?: number; depth?: number; exposure?: number; balance?: number; glow?: number; lens?: number; focus?: number; envW?: number; threads?: number; clean?: boolean; pano?: boolean; tex?: number; white?: number; level?: FinalLevel; band?: number; name?: string } = {}) {
   const lv = o.level ? FINAL[o.level] : null;
   const e = eng!, W = o.w ?? 480, H = o.h ?? 320, t0 = performance.now(), cam = e.camera as THREE.PerspectiveCamera;
-  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes, envWidth: o.envW ?? 1024 }), { texMax: o.tex ?? 1024, texBudget: 96e6 });
+  const scene = await extractScene(traceInput(e, { roots: e.scene.children.filter((x) => x.userData.lab), holes, envWidth: o.envW ?? 1024 }), { texMax: o.tex ?? 1024, texBudget: 96e6, ...seenBy({ camera: cam, w: W, h: H, pano: !!o.pano }) });
   const t1 = performance.now(), log: string[] = [];
   const job = new RenderJob({
     ...renderSource(e, cam, scene, { w: W, h: H, lens: o.lens ?? 0, focus: o.focus ?? 5000, pano: o.pano }),
@@ -265,6 +268,6 @@ let k = 0;
 (window as unknown as { lab: unknown }).lab = {
   THREE, building, site, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
-  l: designs,
+  l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection },
 };
