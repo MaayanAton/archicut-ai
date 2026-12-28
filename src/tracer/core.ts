@@ -136,7 +136,7 @@ export class TraceCore {
 
 // ------------------------------------------------------------------ writing the native structures
 
-export const MAT = { GLASS: 1, WATER: 2, CUT: 4, VCOL: 8, FOLIAGE: 16, HOLES: 32, NOSHADOW: 64, TINT: 128, ALPHA: 256, FLAT: 512, GLOW: 1024, FROST: 2048, UV1: 4096, SURF: 8192 } as const;
+export const MAT = { GLASS: 1, WATER: 2, CUT: 4, VCOL: 8, FOLIAGE: 16, HOLES: 32, NOSHADOW: 64, TINT: 128, ALPHA: 256, FLAT: 512, GLOW: 1024, FROST: 2048, UV1: 4096, SURF: 8192, LEAF: 16384 } as const;
 
 export interface TraceMat {
   base: [number, number, number]; opacity?: number; rough?: number; metal?: number; f0?: number; spec?: number;
@@ -145,7 +145,7 @@ export interface TraceMat {
   tex?: number; ntex?: number; atex?: number; etex?: number; rtex?: number; flags?: number; lamp?: number;
   /** With MAT.UV1: first place in the relief picture and size of the range (corners keep 16-bit parts of it in their colour). */
   uv1?: [number, number, number, number];
-  /** With MAT.SURF: the slopes of a composed surface (bump: the slope that the full value stands for); tex holds its roughness too. */
+  /** With MAT.SURF: the slopes of a composed surface (bump: the slope that the full value stands for); tex holds its roughness too. With MAT.LEAF: the slopes of leaves; tex holds their outline. */
   stex?: number;
 }
 

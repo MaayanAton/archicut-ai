@@ -334,9 +334,14 @@ export class VizEngine {
     sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = Math.max(8, R * 0.0006);
-    this.farSun.position.copy(dir).multiplyScalar(1e6);
+    // The land takes the same light as the project: sun or moon, and the sky with a camera's white balance.
+    const u = this.sky, sky = 0.2126 * L.sky[0] + 0.7152 * L.sky[1] + 0.0722 * L.sky[2], dim = 0.35 + 0.65 * (1 - L.night);
+    u.landDir.value.copy(moon ? MOON : dir);
+    u.landSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
+    u.landSky.value.setRGB(...(L.sky.map((v) => (v * 0.55 + sky * 0.45) * dim) as [number, number, number]));
+    this.farSun.position.copy(moon ? MOON : dir).multiplyScalar(1e6);
     this.farSun.color.copy(this.sun.color);
-    this.farSun.intensity = this.sun.intensity * 0.9;
+    this.farSun.intensity = this.sun.intensity;
     this.farHemi.intensity = 1;
     this.farHemi.color.setRGB(...L.sky);
     this.farHemi.groundColor.copy(this.farHemi.color).multiply(this.landscape?.groundColor ?? GROUND);
@@ -362,7 +367,8 @@ export class VizEngine {
     const a = (this.env.viewDir * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
     const b = this.box;
     const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y]].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
-    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity }, this.sky);
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: nearRadius(R), plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode }, this.sky);
+    this.landscape.onReady = () => { this.envDirty = true; this.placeSun(); this.onChange?.(); };
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
     const fogFar = (this.landscape.far.userData.fog as number) ?? 1e7;

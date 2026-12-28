@@ -8,6 +8,7 @@ import { SurfaceMaterial } from '../surface/material';
 import type { Level } from '../surface/pack';
 import type { Done } from '../surface/paint';
 import { finalPicture, type Surface } from '../surface/store';
+import { LEAF, LEAF_TOP, leavesHere } from '../render6/plants/leaves';
 import { MAT, octNormal, packInst, packLamps, packMats, packPortals, type TraceInst, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 
 export interface TraceInput {
@@ -114,12 +115,12 @@ class Textures {
     return this.list.length - 1;
   }
 
-  /** The packed picture of a composed surface: colour with roughness, or its slopes. */
-  packed(key: string, levels: Level[], what: 'col' | 'slope'): number {
+  /** The packed picture of a composed surface: colour with roughness, or its slopes. packed: false = plain bytes (leaves on a card that reads no blocks). */
+  packed(key: string, levels: Level[], what: 'col' | 'slope', packed = true): number {
     const hit = this.at.get(key);
     if (hit !== undefined) return hit;
     const l = levels.map((x) => ({ px: x[what]!, w: x.w, h: x.h }));
-    this.list.push({ ...l[0], kind: what === 'col' ? 4 : 5, less: l.slice(1) });
+    this.list.push({ ...l[0], kind: what === 'col' ? (packed ? 4 : 0) : packed ? 5 : 6, less: l.slice(1) });
     this.bytes += l[0].px.length;
     this.at.set(key, this.list.length - 1);
     return this.list.length - 1;
@@ -181,6 +182,12 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
     const loss = (v: number) => -Math.log(Math.max(0.02, Math.min(0.995, v))) / 2600;
     const murk = spa ? 0.04 + 0.5 * spa.bubbles * spa.bubbles : Math.max(0, (m.opacity - 0.4) * 1.2);
     return { base: rgb(c), opacity: Math.min(0.9, murk), rough: 0.4, f0: 0.02, emis: [loss(c.r), loss(c.g), loss(c.b)], bump: spa ? 1 + 3 * spa.bubbles : 1, flags: MAT.WATER };
+  }
+  if (u.leaves) {
+    // Plants: cards with pictures of twigs. Until the sheet is here they cannot be seen, just as in the view.
+    if (!LEAF.levels) return null;
+    const own = (what: 'col' | 'slope') => tex.packed(`leaf|${what}`, LEAF.levels!, what, LEAF.packed);
+    return { base: [LEAF_TOP * 1.3, LEAF_TOP * 1.3, LEAF_TOP * 1.3], rough: 0.58, spec: 0.3, trans: 0.36, tex: own('col'), stex: own('slope'), bump: LEAF.gain.value * 0.7, flags: MAT.LEAF | MAT.CUT | MAT.VCOL };
   }
   if (m.isMeshBasicMaterial) return { base: [0, 0, 0], spec: 0, emis: rgb(col, 0.6), tex: -1 };
   if (!m.isMeshStandardMaterial) return null;
@@ -270,6 +277,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   };
   for (const r of input.roots) { r.updateMatrixWorld(true); visit(r); }
 
+  if (placed.some(({ d }) => d.m.userData.leaves)) await leavesHere();
   // A shape that appears several times is stored once and placed many times; the rest becomes one world mesh.
   const tex = new Textures(o.texMax);
   if (o.seen) for (const { d } of placed) {

@@ -153,7 +153,7 @@ INL void pair(const Samp *s, uint32_t dim, float *a, float *b) {
 
 // ------------------------------------------------------------------ scene
 
-enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048, M_UV1 = 4096, M_SURF = 8192 };
+enum { M_GLASS = 1, M_WATER = 2, M_CUT = 4, M_VCOL = 8, M_FOLIAGE = 16, M_HOLES = 32, M_NOSHADOW = 64, M_TINT = 128, M_ALPHA = 256, M_FLAT = 512, M_GLOW = 1024, M_FROST = 2048, M_UV1 = 4096, M_SURF = 8192, M_LEAF = 16384 };
 
 typedef struct {
   float base[3], opacity;        // linear colour (glass, water and tints: colour of the light let through)
@@ -165,11 +165,12 @@ typedef struct {
   int32_t tex, ntex, atex, etex; // textures: colour, relief, opacity, emission (-1 = none)
   // lamp: 1 when a lamp of the scene stands for this glowing part; rtex: roughness picture; stex (with M_SURF): slopes of a
   // composed surface, where bump = the slope of the full value, and the opacity of its colour picture is its roughness
+  // M_LEAF: a card with a picture of a twig (outline in its opacity, slopes in stex); its corners hold the direction out of the crown
   int32_t flags, lamp, rtex, stex;
   float uv1[4];                  // with M_UV1 the relief has its own place in the picture, kept in the corner colours: first u, v and step per unit
 } Mat;                           // 160 bytes
 
-typedef struct { int32_t off, w, h, kind; } Tex; // kind 0 = sRGB RGBA8, 1 = linear RGBA8, 2 = relief xy (2 bytes), 3 = one byte, 4 = colour in BC7 blocks (mode 6), 5 = slopes in BC5 blocks
+typedef struct { int32_t off, w, h, kind; } Tex; // kind 0 = sRGB RGBA8, 1 = linear RGBA8, 2 = relief xy (2 bytes), 3 = one byte, 4 = colour in BC7 blocks (mode 6), 5 = slopes in BC5 blocks, 6 = slopes in plain bytes
 
 typedef struct { float b[6][4]; int32_t c[4]; int32_t pad[4]; } Node; // min x, max x, min y, …; 128 bytes
 typedef struct { float v0[3][4], e1[3][4], e2[3][4]; uint32_t id[4]; } Pack; // 160 bytes
@@ -466,6 +467,14 @@ INL void bc7px(const Tex *t, int x, int y, uint8_t *o) {
     o[k] = (uint8_t)((a * (64 - w) + c * w + 32) >> 6);
   }
 }
+/** Only the opacity of that pixel, 0..255. */
+INL float bc7alpha(const Tex *t, int x, int y) {
+  const uint64_t *b = block(t, x, y);
+  uint64_t lo = b[0], hi = b[1];
+  int i = (y & 3) * 4 + (x & 3), w = W4[i ? (hi >> (4 * i)) & 15 : (hi >> 1) & 7];
+  int a = (int)((lo >> 49) & 127) << 1 | (int)(lo >> 63), c = (int)((lo >> 56) & 127) << 1 | (int)(hi & 1);
+  return (float)(a * (64 - w) + c * w) * 0.015625f;
+}
 INL float bc4px(uint64_t b, int i) {
   int a = (int)(b & 255), c = (int)((b >> 8) & 255), q = (int)((b >> (16 + 3 * i)) & 7);
   if (q < 2) return (float)(q ? c : a);
@@ -482,8 +491,9 @@ static void slopes(const Tex *t, float u, float v, float *o) {
   o[0] = o[1] = 0.0f;
   for (int k = 0; k < 4; k++) {
     int px = k & 1 ? x1 : x0, py = k & 2 ? y1 : y0, i = (py & 3) * 4 + (px & 3);
-    const uint64_t *b = block(t, px, py);
     float w = (k & 1 ? x : 1 - x) * (k & 2 ? y : 1 - y) * (1.0f / 127.0f);
+    if (t->kind == 6) { const uint8_t *q = S.px + t->off + (py * t->w + px) * 2; o[0] += ((float)q[0] - 128.0f) * w; o[1] += ((float)q[1] - 128.0f) * w; continue; }
+    const uint64_t *b = block(t, px, py);
     o[0] += (bc4px(b[0], i) - 128.0f) * w; o[1] += (bc4px(b[1], i) - 128.0f) * w;
   }
 }
@@ -542,6 +552,17 @@ INL void triUV(uint32_t t, float u, float v, float *a, float *b) {
   *a = q0[0] * w + q1[0] * u + q2[0] * v; *b = q0[1] * w + q1[1] * u + q2[1] * v;
 }
 
+/** Opacity of a picture alone; row 0 is v = 0. */
+static float outline(const Tex *t, float u, float v) {
+  if (t->kind != 4) { float o[4]; texel4(t, u, v, o); return o[3]; }
+  u -= ffloor(u); v -= ffloor(v);
+  float x = u * (float)t->w - 0.5f, y = v * (float)t->h - 0.5f;
+  float fx = ffloor(x), fy = ffloor(y);
+  int x0 = wrap((int)fx, t->w), y0 = wrap((int)fy, t->h), x1 = wrap(x0 + 1, t->w), y1 = wrap(y0 + 1, t->h);
+  x -= fx; y -= fy;
+  return ((bc7alpha(t, x0, y0) * (1 - x) + bc7alpha(t, x1, y0) * x) * (1 - y) + (bc7alpha(t, x0, y1) * (1 - x) + bc7alpha(t, x1, y1) * x) * y) * 0.003921569f;
+}
+
 /** Opacity of a point on a triangle (leaf and mesh pictures). */
 static float alphaAt(const Mat *m, uint32_t t, float u, float v) {
   float a = m->opacity;
@@ -550,6 +571,7 @@ static float alphaAt(const Mat *m, uint32_t t, float u, float v) {
   float s, r, o[4];
   triUV(t, u, v, &s, &r);
   uvOf(m, s, r, &s, &r);
+  if (m->flags & M_LEAF) return a * outline(&S.tex[tx], s, r);
   texel4(&S.tex[tx], s, r, o);
   return a * (m->atex >= 0 ? o[1] : o[3]);
 }
@@ -929,7 +951,7 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
   s->p = mad(r->o, r->d, h->t);
   s->err = 0.02f + 3e-6f * (ffabs(s->p.x) + ffabs(s->p.y) + ffabs(s->p.z) + h->t);
   s->front = dot(ng, r->d) < 0.0f;
-  if (!s->front) { ng = neg(ng); ns = neg(ns); }
+  if (!s->front) { ng = neg(ng); if (!(m->flags & M_LEAF)) ns = neg(ns); }
   const float *q0 = &S.uv[t[0] * 2], *q1 = &S.uv[t[1] * 2], *q2 = &S.uv[t[2] * 2];
   float tu, tv;
   s->u = q0[0] * w + q1[0] * h->u + q2[0] * h->v; s->v = q0[1] * w + q1[1] * h->u + q2[1] * h->v;
@@ -974,7 +996,7 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
       }
     }
   }
-  if ((m->flags & M_SURF) && m->stex >= 0) {
+  if ((m->flags & (M_SURF | M_LEAF)) && m->stex >= 0) {
     // The relief of a composed surface: real slopes (mm per mm) along the two directions of its picture.
     float o[2], a[2], b[2], c[2];
     uvOf(m, q0[0], q0[1], &a[0], &a[1]); uvOf(m, q1[0], q1[1], &b[0], &b[1]); uvOf(m, q2[0], q2[1], &c[0], &c[1]);
@@ -1000,7 +1022,7 @@ static void surface(const RayP *r, const Hit *h, Surf *s) {
 
 typedef struct {
   Vec T, Bt, N; float wx, wy, wz;
-  Vec kd, f0, sh; float trans, a, cc, ca, shr, dim;
+  Vec kd, kt, f0, sh; float trans, a, cc, ca, shr, dim; // kt: colour of the diffuse light that goes through
   float pd, ps, pc;
   int mirror, ccMirror;
 } Bsdf;
@@ -1031,6 +1053,8 @@ static void bsdfInit(Bsdf *b, const Surf *s, Vec wo) {
     kk *= 1.0f - 0.157f * max3(b->sh);
   }
   b->kd = scl(s->col, kk);
+  // Light that went through a leaf is warmer and greener than the light it throws back.
+  b->kt = m->flags & M_LEAF ? V(b->kd.x * 1.25f, b->kd.y * 1.15f, b->kd.z * 0.55f) : b->kd;
   b->mirror = b->a < 0.0065f; b->ccMirror = b->ca < 0.0065f;
   float ld = lum(b->kd) + 0.3f * lum(b->sh), ls = lum(Fo) , lc = Fc;
   ld *= 1.0f - Fc; ls *= 1.0f - Fc;
@@ -1047,7 +1071,7 @@ static Vec bsdfEval(const Bsdf *b, float x, float y, float z, float *pdf, int pa
   if (z < 0.0f) {
     if (b->trans <= 0.0f) return f;
     *pdf = b->pd * b->trans * (-z) * (1.0f / PI);
-    return scl(b->kd, b->trans * (-z) * (1.0f / PI) * b->dim);
+    return scl(b->kt, b->trans * (-z) * (1.0f / PI) * b->dim);
   }
   if (z < 1e-5f) return f;
   f = scl(b->kd, (1.0f - b->trans) * (1.0f / PI));
@@ -1105,8 +1129,9 @@ static Vec bsdfSample(const Bsdf *b, float u, float v, float w, Vec *d, float *p
 INL Vec evalWorld(const Bsdf *b, Vec d, float *pdf, int part) { return bsdfEval(b, dot(d, b->T), dot(d, b->Bt), dot(d, b->N), pdf, part); }
 
 /** Softens the hard edge that smooth shading shows on coarse meshes (Chiang et al. 2019). */
-INL float terminator(Vec ng, Vec ns, Vec d) {
-  float cg = dot(ng, d), cs = dot(ns, d), cc = dot(ns, ng);
+INL float terminator(const Surf *s, Vec d) {
+  if (s->m->flags & M_LEAF) return 1.0f;
+  float cg = dot(s->ng, d), cs = dot(s->ns, d), cc = dot(s->ns, s->ng);
   if (cg <= 0.0f || cs <= 0.0f) return 1.0f;
   float g = fmin2(1.0f, cg / fmax2(1e-6f, cs * cc));
   return g >= 1.0f ? 1.0f : -g * g * g + g * g + g;
@@ -1157,7 +1182,7 @@ static Vec lampLight(const Surf *s, const Bsdf *b, float u, float v, float w) {
   if (k <= 0.0f) return V(0, 0, 0);
   Vec T;
   if (!visible(offset(s, dn), dn, dl - 0.5f, l->obj, &T)) return V(0, 0, 0);
-  k *= total / pick * terminator(s->ng, s->ns, dn);
+  k *= total / pick * terminator(s, dn);
   return V(f.x * T.x * l->I[0] * k, f.y * T.y * l->I[1] * k, f.z * T.z * l->I[2] * k);
 }
 
@@ -1171,7 +1196,7 @@ static Vec sunLight(const Surf *s, const Bsdf *b, float u, float v) {
   float pdf;
   Vec f = evalWorld(b, d, &pdf, 1), T;
   if (f.x + f.y + f.z <= 0.0f || !visible(offset(s, d), d, FAR, -1, &T)) return V(0, 0, 0);
-  return scl(mul(mul(f, T), S.sunE), terminator(s->ng, s->ns, d));
+  return scl(mul(mul(f, T), S.sunE), terminator(s, d));
 }
 
 static Vec skyLight(const Surf *s, const Bsdf *b, const Aim *aim, float u, float v, float w) {
@@ -1190,7 +1215,7 @@ static Vec skyLight(const Surf *s, const Bsdf *b, const Aim *aim, float u, float
   pl = skyPdf(aim, s->p, d);
   if (pl <= 1e-9f || !visible(offset(s, d), d, FAR, -1, &T)) return V(0, 0, 0);
   Vec e = envAt(d);
-  return scl(mul(mul(f, T), e), pl / (pl * pl + pb * pb) * terminator(s->ng, s->ns, d));
+  return scl(mul(mul(f, T), e), pl / (pl * pl + pb * pb) * terminator(s, d));
 }
 
 // ------------------------------------------------------------------ paths
@@ -1434,7 +1459,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       Vec k = bsdfSample(&b, u, v, w, &nd, &pb, &mir);
       if (pb <= 0.0f) break;
       if (b.trans <= 0.0f && dot(nd, s.ng) <= 0.0f) break;
-      thr = mul(thr, scl(k, terminator(s.ng, s.ns, nd)));
+      thr = mul(thr, scl(k, terminator(&s, nd)));
       mirror = mirror && mir;
       if (!mir) eye = 0;
       soft = w < b.pd || b.a > 0.12f; // a blurred reflection still needs real detail at its end

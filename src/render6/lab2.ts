@@ -111,6 +111,30 @@ async function sky(o: { hours: number[]; land?: string; day?: number; clouds?: n
   return c2.toDataURL('image/jpeg', 0.92);
 }
 
+/** Landscapes with a white block (10 × 8 × 3 m) for scale: from eye level and from higher up, one row for each. */
+async function land(o: { ids: string[]; hour?: number; day?: number; w?: number; h?: number; q?: QualityMode; views?: { pos: [number, number, number]; to: [number, number, number]; fov?: number }[]; clouds?: number }) {
+  const W = o.w ?? 640, H = o.h ?? 360, e = engine(W, H, o.q ?? 'balanced'), views = o.views ?? [{ pos: [-13000, -9000, 1650], to: [20000, 3000, 2400] }, { pos: [-30000, -24000, 15000], to: [30000, 10000, 0] }];
+  clear(e);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(10000, 8000, 3000), new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.9 }));
+  box.position.z = 1500; box.castShadow = box.receiveShadow = true; box.userData.lab = true; e.scene.add(box); box.updateMatrixWorld();
+  e.setBounds(new THREE.Vector3(0, 0, 1500), 7000, 0, new THREE.Box3().setFromObject(box));
+  const c2 = document.createElement('canvas'); c2.width = W * views.length; c2.height = H * o.ids.length;
+  const g = c2.getContext('2d')!, info: string[] = []; g.font = '14px sans-serif'; g.fillStyle = '#f33';
+  for (const [j, id] of o.ids.entries()) {
+    const t0 = performance.now();
+    e.setEnv(envOf(vizFrom({ landscape: id, hour: o.hour ?? 15.5, day: o.day ?? 200, clouds: o.clouds ?? 0.2 }, 'open'), 0, false));
+    for (const [i, v] of views.entries()) {
+      const cam = new THREE.PerspectiveCamera(v.fov ?? 55, W / H, 30, 4e6);
+      cam.up.set(0, 0, 1); cam.position.set(...v.pos); cam.lookAt(...v.to); cam.updateMatrixWorld();
+      e.setCamera(cam);
+      e.render(); const t1 = performance.now(); await e.skyReady(); await drawnFully(() => e.render()); e.render();
+      if (!i) info.push(`${id} ${Math.round(t1 - t0)} ms, ${e.renderer.info.render.calls} calls`);
+      g.drawImage(e.canvas, i * W, j * H, W, H); g.fillText(id, i * W + 8, j * H + 18);
+    }
+  }
+  return { img: c2.toDataURL('image/jpeg', 0.92), info };
+}
+
 function clear(e: VizEngine) { for (const o of e.scene.children.slice()) if (o.userData.lab) e.scene.remove(o); }
 
 const envFor = (v: VizData | undefined, north: number, s: Shot) =>
@@ -309,7 +333,7 @@ function apart(a: string, ref: string) {
 
 let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
-(window as unknown as { lab: unknown }).lab = { sky,
+(window as unknown as { lab: unknown }).lab = { sky, land,
   THREE, building, site, plants, draw, trace, thumb, apart, id: () => `L${++k}`, engine: () => eng,
   b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),

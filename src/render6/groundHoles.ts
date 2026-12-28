@@ -40,6 +40,8 @@ export function setGroundHoles(list: GroundHole[]) {
 export function withHoles<M extends THREE.Material>(m: M): M {
   if (m.userData.holes) return m;
   m.userData.holes = true;
+  // A material with a shader of its own keeps it, and its name.
+  const own = m.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey ? null : m.customProgramCacheKey;
   const prev = m.onBeforeCompile as ((sh: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => void) | undefined;
   m.onBeforeCompile = (sh, r) => {
     prev?.call(m, sh, r);
@@ -65,6 +67,6 @@ uniform int holeN;`)
     }
   }`);
   };
-  m.customProgramCacheKey = () => `ground-holes2-${MAX}`;
+  m.customProgramCacheKey = () => `ground-holes2-${MAX}|${own?.call(m) ?? ''}`;
   return m;
 }

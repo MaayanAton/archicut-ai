@@ -30,16 +30,21 @@ uniform vec3 overcastColor;
 uniform vec3 groundColor;
 uniform float time;
 uniform float desat;
+uniform vec3 landDir;
+uniform vec3 landSun;
+uniform vec3 landSky;
 `;
 
-/** vec3 skyColor(vec3 dir, bool withSun): light of the sky from a direction. vec3 skyHaze(vec3 dir): the clear sky just over the horizon there. */
-export const SKY_FN_GLSL = /* glsl */ `
-float sky_hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float sky_noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(sky_hash(i), sky_hash(i + vec2(1, 0)), u.x), mix(sky_hash(i + vec2(0, 1)), sky_hash(i + vec2(1, 1)), u.x), u.y);
-}
+/**
+ * Light on open land: what level ground throws back per albedo; and the air between it and the eye, which takes the
+ * colour of the horizon the further one looks (fog: 1 / distance in mm).
+ */
+export const LAND_LIGHT_GLSL = /* glsl */ `
+vec3 landAir(vec3 col, vec3 air, float far) { vec3 t = exp(-far * vec3(0.74, 1.0, 1.42)); return col * t + air * (1.0 - t); }
+`;
+
+/** vec3 skyClear(vec3 dir): the clear sky. vec3 skyHaze(vec3 dir): the sky just over the horizon there. Also for vertex shaders. */
+export const SKY_AIR_GLSL = /* glsl */ `
 /** The clear sky: a picture by height and by direction from the sun, and the glow of dust around the sun. */
 vec3 skyClear(vec3 d) {
   float el = asin(clamp(d.z, -1.0, 1.0)), v = sqrt(clamp((el + ${((SKY_LOW * Math.PI) / 180).toFixed(6)}) / ${(Math.PI / 2 + (SKY_LOW * Math.PI) / 180).toFixed(6)}, 0.0, 1.0));
@@ -55,6 +60,16 @@ vec3 skyHaze(vec3 d) {
   vec3 c = skyClear(q) * (1.0 - dusk) + vec3(0.024, 0.027, 0.046) * night;
   c = mix(c, overcastColor * 0.6, overcast * 0.85);
   return mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), desat) * skyIntensity;
+}
+`;
+
+/** vec3 skyColor(vec3 dir, bool withSun): light of the sky from a direction (fragment shaders). */
+export const SKY_FN_GLSL = /* glsl */ `${SKY_AIR_GLSL}
+float sky_hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float sky_noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sky_hash(i), sky_hash(i + vec2(1, 0)), u.x), mix(sky_hash(i + vec2(0, 1)), sky_hash(i + vec2(1, 1)), u.x), u.y);
 }
 vec3 skyStars(vec3 d) {
   vec3 a = abs(d);
@@ -143,6 +158,10 @@ export function skyUniforms() {
     /** The lit ground below the horizon. */
     groundColor: { value: new THREE.Color(0.35, 0.33, 0.28) },
     time: { value: 0 },
+    /** The light of the land: where it comes from (sun or moon), its strength on a surface that faces it, and the light of the sky on level ground. */
+    landDir: { value: new THREE.Vector3(0, -0.5, 0.5) },
+    landSun: { value: new THREE.Color(3, 3, 3) },
+    landSky: { value: new THREE.Color(1, 1, 1) },
     /** Less blue in the light captured for the interior (a camera's white balance), 0..1. */
     desat: { value: 0 },
   };
