@@ -10,9 +10,10 @@ import { ROOM, roomKey, rooms } from './roomShader';
 type Shader = { uniforms: Record<string, THREE.IUniform>; fragmentShader: string };
 
 export function withLight(sh: Shader): void {
-  sh.uniforms.uGlow = GLOW;
+  // (Also without this light: three.js keeps one list of values for all programs of a material, the one that was made
+  // last. A program that was prepared ahead would then miss its pictures, and nothing would be drawn with it.)
+  Object.assign(sh.uniforms, ROOM, { uGlow: GLOW });
   if (!rooms.on) return;
-  Object.assign(sh.uniforms, ROOM);
   if (!sh.fragmentShader.startsWith('#define ROOM_LIGHT')) sh.fragmentShader = `#define ROOM_LIGHT\n${sh.fragmentShader}`;
 }
 

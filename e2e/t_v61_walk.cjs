@@ -54,6 +54,7 @@ function eyeOf(text) {
   check(turned > 0.1 && far(e0, e1) < 5, `an arrow to the side turns on the spot (${(turned * 57.3).toFixed(0)}°)`);
   const a1 = await arrow();
   await hold('w', 700);
+  for (let i = 0; i < 6 && far(e1, await eye()) < 300; i++) await hold('w', 500);
   const e2 = await eye(), a2 = await arrow();
   check(far(e1, e2) > 150 && Math.abs(e2.z - e1.z) < 20 && (Math.abs(a1[0] - a2[0]) > 50 || Math.abs(a1[1] - a2[1]) > 50), `W walks forward (${Math.round(far(e1, e2))} mm), and the arrow of the map moves too`);
   await page.getByRole('button', { name: 'אחורה' }).dispatchEvent('pointerdown'); await wait(500);
@@ -123,7 +124,10 @@ function eyeOf(text) {
   await page.locator('.walk-place').click();
   const f0 = await eye(); await hold('r', 700); const f1 = await eye();
   check(f1.z - f0.z > 500, `flying rises with R (${Math.round(f1.z - f0.z)} mm)`);
-  await hold('w', 900);
+  // Slow pictures make short steps: the key is held until one is through, for a few seconds at most.
+  await page.keyboard.down('w');
+  for (let i = 0; i < 12 && far(f1, await eye()) <= 900; i++) await wait(500);
+  await page.keyboard.up('w');
   check(far(f1, await eye()) > 900, 'and goes through walls');
   await page.getByText('מצב מעוף (גם דרך קירות)').click(); await wait(1200);
   const landed = await eye();
@@ -143,19 +147,20 @@ function eyeOf(text) {
   await wait(1500);
   await page.getByRole('button', { name: /סיור בגובה העיניים/ }).click();
   await card.waitFor(); await wait(700);
-  const calls = async () => Number(await page.locator('canvas[data-vp]').first().getAttribute('data-calls'));
-  const c0 = await calls();
+  const doors = async () => Number(await page.locator('canvas[data-vp]').first().getAttribute('data-doors'));
+  check(await doors() === 0, 'all doors that were closed are closed at the start');
   await goTo(/הגינה/);
-  let most = c0;
-  for (let i = 0; i < 120 && await task.count(); i++) { most = Math.max(most, await calls()); await wait(250); }
+  let most = 0;
+  for (let i = 0; i < 120 && await task.count(); i++) { most = Math.max(most, await doors()); await wait(250); }
   check(await place() === 'בחוץ', 'one can walk out into the garden');
-  check(most > 0, 'and doors on the way open');
+  check(most > 0, `the door on the way opens by itself (${most})`);
+  let left = most;
+  for (let i = 0; i < 24 && left; i++) { await wait(250); left = await doors(); }
+  check(left === 0, 'and closes again behind the walker');
   if (OUT) await page.screenshot({ path: `${OUT}/walk-garden.png` });
   await page.getByLabel('סיום הסיור').click(); await wait(300);
   check(await card.count() === 0, 'the walk ends with its button');
 
-  // ---- roofs of older projects ----
-  await openProject(page, 'הדגמה: בית פרטי דו־קומתי');
   done(errors);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

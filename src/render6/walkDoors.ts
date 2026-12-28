@@ -68,6 +68,9 @@ export class WalkDoors {
     return changed;
   }
 
+  /** How many stand open for the walker now. */
+  get open() { return this.doors.filter((x) => x.at > 0.5).length; }
+
   /** Still moving, or open? */
   get busy() { return this.doors.some((x) => x.at > 0); }
 

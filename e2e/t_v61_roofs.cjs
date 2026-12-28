@@ -116,6 +116,19 @@ const P = 'bld-plan';
   for (let i = 0; i < 5 && !(await page.getByTestId('roof-forms').count()); i++) await clickWorld(page, 2500, 2000, P);
   check(await page.getByTestId('roof-forms').count() === 1 && await curve.getByRole('radio', { name: '8 צלעות' }).getAttribute('aria-checked') === 'true' && await page.getByTestId('glass-share').inputValue() === '60', 'its settings were saved');
 
+  // ---- a roof of an older project: its walls end below it, and one click brings them up ----
+  await form('גמלון (דו־שיפועי)');
+  const up = page.getByRole('checkbox', { name: 'הקירות מגיעים עד הגג, גם בין החדרים' }), note = page.getByTestId('roof-walls');
+  const more = page.locator('details', { hasText: 'הקירות מגיעים עד הגג' }).first();
+  if (!(await more.evaluate((d) => d.open))) await more.locator('summary').first().click();
+  check(await up.isChecked() && await note.count() === 0, 'the walls of a new roof reach it');
+  await up.uncheck();
+  await page.waitForTimeout(200);
+  check(await note.count() === 1 && /רווח/.test(await note.innerText()), 'without that (as in older projects) a note says that there is a gap over the walls');
+  await note.getByRole('button', { name: 'להעלות אותם עד הגג' }).click();
+  await page.waitForTimeout(200);
+  check(await up.isChecked() && await note.count() === 0, 'its button brings the walls up to the roof');
+
   await browser.close();
   done(errors);
 })();

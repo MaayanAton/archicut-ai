@@ -87,7 +87,39 @@ Nothing here is merged or published without the owner's explicit approval.
       camera needs (`seenBy().near`). Stills, sheet pictures and design previews wait for the surfaces (`surfacesOf`).
 - [x] Samples in the material lists and the wall preview are real pieces of the surface (`card.ts`, `cardUrl`).
 - [x] A picture that arrives is not a movement (`Live.renew`): the resting view takes arrivals in, at most a quarter of the time.
-- [x] Quality levels choose the size of the pictures (`QUALITY.surfaces`); 'performance' keeps the simple look of 5.0.
+- [x] Quality levels choose the size of the pictures (`QUALITY.surfaces`).
+
+- [x] 3c Sky, land, plants, roofs, kitchens, baths, beds.
+      Sky (`render6/{atmosphere,clouds,sky,sun}.ts`): colours from a computed atmosphere for every height of the sun, four
+      kinds of clouds. Land (`render6/land/*`, `native/land.c`): 18 landscapes computed around the project (hills, sea with
+      waves, fields, woods), the near ground with one grain for near and far, blades of grass near the camera
+      (`meadow.ts`), trees from pictures of our own grown trees and real ones near by (`trees.ts`), and holes where the project
+      digs (`groundHoles.ts`). Plants (`render6/plants/*`): grown stems and twigs with cards of real leaves; the same plants in
+      the final render. Roofs (`render6/roof/*`, `materials/roofTile.ts`): seven coverings with real tiles, ridges, valleys;
+      sizes unchanged. `kitchen61.ts`, `furniture61.ts`: fronts, appliances, taps, bathrooms and small things of the house;
+      dressed beds with computed cloth.
+
+## Stage 4: light
+- [x] Settings (`src/ui/view3d/LightPanel.tsx`, fields in `BuildingData.viz`): hour, sun placed by hand, lamps inside and
+      outside each with strength and tone, clouds. Lamps have `light = {on, dim, temp}`.
+- [x] Real light in the rooms of the working view (`render6/light/*`): workers follow rays from every place of a 3D grid of
+      each room (`baker.ts`, passes of 32, 96, 384 rays), the materials read it (`roomShader.ts`: ambient light with
+      direction, sun on the floor, up to 32 lamps a room with shadows from `shades.ts`). An edit computes only the rooms it
+      touches. `withLight()` must be called by every lit material with a shader of its own; its values are given even when the
+      light is off (three.js keeps one list per material for all its programs).
+- [x] Hidden light in ceilings (`cove61.ts`), LED strips in 25 kinds of furniture and 17 lamps (`lights61.ts`), dark nights with
+      eyes that get used to them (`eye.ts`), mirrors and shiny things that show their room (`around.ts`, `lookout.ts`).
+
+## Stage 5: storeys, stairs, walk
+- [x] Stairs (`stairs.ts`, `stairTools.ts`): straight, with landings, curved, spiral, floating; six ready looks; treads, sides,
+      railings of glass, bars, cables or panels, handrails, LED under the treads; height follows the storey, warnings
+      are advice and never say that a stair meets a code. Plans show the flight cut at eye height, both directions, and the
+      floor opening. A storey can be copied with its stairs, slab and roof.
+- [x] Walls reach the roof (`wallTops.ts`, `Roof.walls`): on for new roofs; older roofs get a note with one button.
+- [x] Walk (`walk.ts` places one can stand on, `walker.ts`, `tour.ts` the way through all rooms, `ui/view3d/walkControl.ts`,
+      `WalkCard.tsx`): keys, a click on the floor, a list of rooms, a small map, a guided tour, doors that open by themselves
+      (`render6/walkDoors.ts`; the project's doors stay as they were set).
+- [x] The lowest quality level shows the same materials as the others, without relief and coats (`v6.lite`).
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

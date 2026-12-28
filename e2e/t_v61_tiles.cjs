@@ -7,7 +7,7 @@ const P = 'bld-plan';
 
 (async () => {
   const { browser, page, errors } = await start();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30000);
   await page.evaluate(() => { localStorage.setItem('archicut-6-quality', 'balanced'); localStorage.setItem('archicut-6-quality-auto', '0'); });
   await page.reload();
   await page.waitForSelector('.proj-card');

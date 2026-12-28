@@ -216,7 +216,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       camera: persp, draw: () => live.request(), news: setNews, fade,
       moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
       arrive: () => eng.arrive(),
-      doors: (dt, world, ahead) => doors.frame(dt, dataRef.current, modelRef.current, world.doors, ahead, madeRef.current),
+      doors: (dt, world, ahead) => { const c = doors.frame(dt, dataRef.current, modelRef.current, world.doors, ahead, madeRef.current); canvas.dataset.doors = String(doors.open); return c; },
     });
     walker.source = {
       world: () => walkWorld(dataRef.current, modelRef.current),

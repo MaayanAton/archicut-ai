@@ -5,7 +5,9 @@ import { emptyBuilding } from '../../building/migrate';
 import { buildModel } from '../../building/model';
 import { darkLamps, lampDefs, solidObject } from '../buildingScene';
 import { GLOW } from '../wind';
+import { withLight } from './attach';
 import { isLampGlow, lampGlow, setGlow, toneTint } from './glow';
+import { ROOM, rooms } from './roomShader';
 
 describe('6.1: strength and tone of all lamps', () => {
   it('the tone changes the colour, not the brightness', () => {
@@ -15,6 +17,15 @@ describe('6.1: strength and tone of all lamps', () => {
     const ratio = (t: number) => toneTint(t)[0] / toneTint(t)[2];
     expect(ratio(-1)).toBeGreaterThan(2);
     expect(ratio(1)).toBeLessThan(0.5);
+  });
+
+  it('a program made without the light of rooms leaves its pictures to the ones made with it', () => {
+    // three.js keeps one list of values per material, the one of the program that was made last.
+    const made = (on: boolean) => { const sh = { uniforms: {} as Record<string, THREE.IUniform>, fragmentShader: 'void main() {}' }; rooms.on = on; try { withLight(sh); } finally { rooms.on = false; } return sh; };
+    const without = made(false), withRooms = made(true);
+    for (const k of Object.keys(ROOM) as (keyof typeof ROOM)[]) { expect(without.uniforms[k]).toBe(ROOM[k]); expect(withRooms.uniforms[k]).toBe(ROOM[k]); }
+    expect(without.uniforms.uGlow).toBe(GLOW);
+    expect([without, withRooms].map((x) => x.fragmentShader.includes('ROOM_LIGHT'))).toEqual([false, true]);
   });
 
   it('shades glow with their lamps', () => {
