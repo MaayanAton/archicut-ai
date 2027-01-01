@@ -13,7 +13,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
-import { v2 } from '../../geometry/vec';
+import { type Vec2, v2 } from '../../geometry/vec';
 import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import type { BuildingModel } from '../../building/model';
@@ -54,7 +54,9 @@ import { WalkControl, type WalkNews } from '../view3d/walkControl';
 import type { Move } from '../../building/walker';
 import { keepKeys, moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
 import { WalkDoors } from '../../render6/walkDoors';
-import { walkWorld, whereAt } from '../../building/walk';
+import { whereAt } from '../../building/walk';
+import { houseWorld, onPlot } from '../../building/walkOut';
+import { sidewalkAt } from '../../site/streets';
 import { type Goal, goals, planTour, standAt } from '../../building/tour';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -264,10 +266,13 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       doors: (dt, world, ahead) => { const c = doors.frame(dt, dataRef.current, modelRef.current, world.doors, ahead, madeRef.current); canvas.dataset.doors = String(doors.open); return c; },
     });
     walker.source = {
-      world: () => walkWorld(dataRef.current, modelRef.current),
-      stand: (g) => standAt(dataRef.current, modelRef.current, walkWorld(dataRef.current, modelRef.current), g),
-      tour: () => planTour(dataRef.current, modelRef.current, walkWorld(dataRef.current, modelRef.current)),
-      where: (p) => whereAt(modelRef.current, p),
+      world: () => houseWorld(dataRef.current, modelRef.current, aroundRef.current),
+      stand: (g) => standAt(dataRef.current, modelRef.current, houseWorld(dataRef.current, modelRef.current, aroundRef.current), g, 0, aroundRef.current),
+      tour: () => planTour(dataRef.current, modelRef.current, houseWorld(dataRef.current, modelRef.current, aroundRef.current), aroundRef.current),
+      where: (p) => {
+        const at = whereAt(modelRef.current, p), o = aroundRef.current;
+        return at.levelId || !o ? at : { ...at, spot: onPlot(o, p) ? 'garden' : p.z < dataRef.current.groundLevel - 90 || (o.around?.model.terrain.streets && sidewalkAt(o.around.model.terrain.streets, v2(p.x, p.y))) ? 'street' : 'around' };
+      },
     };
     const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, walk: walker, doors, tween: null, batcher, live, outside, box: new THREE.Box3(), lamps: [] };
     st.current = s;
@@ -342,6 +347,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const { origin: o, direction: dir } = ray.ray, flat = Math.hypot(dir.x, dir.y) || 1, w = walker.who.world!;
       const hit = ray.intersectObjects(content.children, true).find((x) => x.object.userData.id || x.object.parent?.userData.id);
       const ground = dataRef.current.groundLevel, down = dir.z < -0.002 ? (ground - o.z) / dir.z : Infinity, [x0, y0, x1, y1] = w.bounds;
+      // A neighbour's house, a hedge, a car: one stops in front of it.
+      const met = w.meets(o, dir, Math.min(hit?.distance ?? Infinity, down));
+      if (met < Infinity) { const s = Math.max(0, met - 650 / flat), x = o.x + dir.x * s, y = o.y + dir.y * s; return { x, y, z: w.below(x, y, ground + 400) }; }
       if (!hit || hit.distance > down) {
         if (!Number.isFinite(down)) return null;
         return { x: Math.max(x0 + 500, Math.min(x1 - 500, o.x + dir.x * down)), y: Math.max(y0 + 500, Math.min(y1 - 500, o.y + dir.y * down)), z: ground };
@@ -620,6 +628,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setAround(s.outside.area);
     frameNow(); groundNow(); lampsNow();
     setHood(s.outside.coming);
+    s.walk.renew();
     s.eng.changed();
     s.render();
   }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -777,7 +786,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
     if (panel === 'ruler') setPanel(null);
     // Start in the largest room of the active level, where it is seen best; without rooms, in front of the house.
-    const all = goals(d, model);
+    const all = goals(d, model, around);
     s.walk.begin(at ?? [...all.filter((l) => l.levelId === levelId), ...all.filter((l) => l.levelId !== levelId)].flatMap((l) => l.list));
     setWalk(true);
     // The keys are the walk's now, not those of the button that began it.
@@ -898,9 +907,12 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   };
 
   // 6.1: where one can walk to, and the name of the place where one is.
-  const places = useMemo(() => (walk ? goals(d, model) : []), [walk, model]); // eslint-disable-line react-hooks/exhaustive-deps
-  const placeName = news.roomId ? d.rooms.find((r) => r.id === news.roomId)?.name || 'חדר' : news.levelId ? levelOf(d, news.levelId).name : 'בחוץ';
+  const places = useMemo(() => (walk ? goals(d, model, around) : []), [walk, model, around]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placeName = news.roomId ? d.rooms.find((r) => r.id === news.roomId)?.name || 'חדר' : news.levelId ? levelOf(d, news.levelId).name : news.spot === 'garden' ? 'בגינה' : news.spot === 'street' ? 'ברחוב' : news.spot === 'around' ? 'בשכונה' : 'בחוץ';
   const goTo = (g: Goal) => { if (!st.current?.walk.go(g)) toast('אין כרגע מקום לעמוד בו שם.'); };
+  // 6.1: outside, the map shows the garden and the street, and one walks to where it is clicked.
+  const mapAround = useMemo(() => around && { lot: around.lot, models: [around.around?.model, around.own].flatMap((x) => x ?? []), by: around.around ? 9000 : 2500 }, [around]);
+  const goThere = (p: Vec2) => { const w = st.current?.walk; if (w?.who.world && !w.goTo({ x: p.x, y: p.y, z: w.who.world.below(p.x, p.y, d.groundLevel + 500) })) toast('אין דרך ללכת לשם.'); };
 
   const selEl = sel.length === 1 ? findEl(d, sel[0]) : null;
   const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
@@ -963,7 +975,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           <WalkCard
             place={{ title: placeName, sub: news.roomId && news.levelId ? levelOf(d, news.levelId).name : '' }}
             goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
-            map={<WalkMap m={model} here={news} arrow={arrowRef} onGo={goTo} />}
+            map={<WalkMap m={model} here={news} arrow={arrowRef} onGo={goTo} around={mapAround} onPlace={goThere} />}
             onGo={goTo}
             onTour={() => { if (!st.current?.walk.startTour()) toast('אין עדיין חדרים לסיור. סיירו בחופשיות בעזרת החיצים.'); }}
             onPause={() => st.current?.walk.pause()} onSkip={(by) => st.current?.walk.skip(by)} onStop={() => st.current?.walk.stop()} onClose={() => startWalk()}

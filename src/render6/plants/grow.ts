@@ -191,7 +191,7 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
   const g = grow(start, light, step, (s.trunkD / 2) * 0.8, 7, [0, 0, k.hang]), sw = swayAt(s.h);
   // The foot of the trunk is wider.
   for (let i = 0; i <= m; i++) g.r[i] = (s.trunkD / 2) * (0.8 + 0.2 * (1 - i / m) + 0.28 * Math.max(0, 1 - i * 1.6));
-  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 8, 14][d] : r > 40 ? [4, 4, 8][d] : [3, 3, 5][d]), [30, 24, 8][d], own(k.bark), (z) => sw(z) * 0.5);
+  wood(bark, g, 0, (r) => (r > s.trunkD * 0.3 ? [7, 8, 14][d] : r > 40 ? [4, 4, 8][d] : [3, 3, 5][d]), Math.min([30, 24, 8][d], s.trunkD * 0.3), own(k.bark), (z) => sw(z) * 0.5);
   // As many cards as it takes to cover the crown: first on the ends of the twigs, then along them.
   const c: V3 = [0, 0, th + H * 0.42], cover = COVER[k.cards[0]] ?? 0.33, whole = Math.round((k.layers * [1, 1.3, 1.25][d] * Math.PI * rad * (rad + H * 0.5) * 0.5) / (size * size * cover)), want = Math.min([260, 1250, 2900][d], whole);
   // Where there may not be that many, they are larger.

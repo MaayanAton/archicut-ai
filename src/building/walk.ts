@@ -20,7 +20,7 @@ export const BODY = 230, NEAR = 130;
 /** The highest step, and from the garden to a door whose steps were not drawn. */
 export const STEP_UP = 450, SILL = 950;
 /** What is lower than this over the feet does not stop, what is higher than this passes over the head. */
-const LOW = 120, HEAD = 1700;
+export const LOW = 120, HEAD = 1700;
 /** Things up to this height can be seen over. */
 const SEEN = 1050;
 /** How far one can go around the house. */
@@ -37,7 +37,7 @@ export interface Line { a: Vec2; b: Vec2; r: number; lo: [number, number]; hi: [
  *   thing  furniture: it stops the walker when that is wanted
  *   leaf   a door that stands open: only the ways that are looked for go around it
  */
-export interface Area { poly: Vec2[]; lo: number; hi: number; kind: 'hard' | 'pane' | 'thing' | 'leaf'; /** One can climb it. */ steps?: true }
+export interface Area { poly: Vec2[]; lo: number; hi: number; kind: 'hard' | 'pane' | 'thing' | 'leaf'; /** One can climb it. */ steps?: true; /** It belongs to the surroundings of a house, or to a site. */ out?: true }
 /** A door that is closed: it opens for the walker. c: the middle of the opening, n: across the wall, hw: half its width. */
 export interface WalkDoor { id: string; levelId: string; c: Vec2; n: Vec2; hw: number; z: number }
 
@@ -49,7 +49,9 @@ export interface WalkParts {
   ground: (x: number, y: number) => number;
 }
 
-type Box = [number, number, number, number];
+export type Box = [number, number, number, number];
+/** How far one can go (x0, y0, x1, y1), and the part of it where ways are found to the nearest 10 cm; farther away they are found more coarsely. */
+export interface Reach { all: Box; fine: Box }
 const boxOf = (p: Vec2[], by = 0): Box => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of p) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } return [x0 - by, y0 - by, x1 + by, y1 + by]; };
 /** Even-odd test: is the place inside the outline? */
 const inside = (x: number, y: number, p: Vec2[]) => {
@@ -173,13 +175,15 @@ export class WalkWorld {
   private areas = new Near<Area>();
   private dug: { poly: Vec2[]; box: Box }[];
   private nav: Nav | null = null;
+  private far: Nav | null = null;
+  /** Where the fine net of ways reaches. */
+  private readonly fine: Box;
 
-  constructor(parts: WalkParts, yard = YARD) {
+  constructor(parts: WalkParts, reach: number | Reach = YARD) {
     this.parts = { ...parts, floors: parts.floors.filter((f) => f.poly.length > 2), areas: parts.areas.filter((a) => a.poly.length > 2) };
     this.doors = parts.doors;
     this.dug = parts.dug.map((poly) => ({ poly, box: boxOf(poly) }));
-    const pts = [...parts.dug.flat(), ...this.parts.floors.flatMap((f) => f.poly)];
-    this.bounds = boxOf(pts.length ? pts : [v2(0, 0)], yard);
+    if (typeof reach === 'number') { const pts = [...parts.dug.flat(), ...this.parts.floors.flatMap((f) => f.poly)]; this.bounds = this.fine = boxOf(pts.length ? pts : [v2(0, 0)], reach); } else { this.bounds = reach.all; this.fine = reach.fine; }
     for (const f of this.parts.floors) this.floors.add(f, boxOf(f.poly));
     for (const l of this.parts.lines) this.lines.add(l, boxOf([l.a, l.b], l.r + BODY + 100));
     for (const a of this.parts.areas) this.areas.add(a, boxOf(a.poly, BODY + 100));
@@ -275,15 +279,41 @@ export class WalkWorld {
     return best > -Infinity ? best : this.parts.ground(x, y);
   }
 
+  /** How much stands between an eye and what it looks at, in steps of 15 cm (0: nothing). Thin posts and trunks hardly count. */
+  hidden(a: Place, b: Place): number {
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 150);
+    let sum = 0;
+    for (let i = 1; i < n; i++) {
+      const k = i / n, x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k, z = a.z + (b.z - a.z) * k;
+      for (const l of this.lines.at(x, y)) { const [d, t] = toLine(x, y, l.a, l.b); if (d < l.r + 40 && z < l.hi[0] + (l.hi[1] - l.hi[0]) * t && z > l.lo[0] + (l.lo[1] - l.lo[0]) * t) sum++; }
+      for (const q of this.areas.at(x, y)) if (q.kind !== 'leaf' && z < q.hi && z > q.lo && inside(x, y, q.poly)) { const [x0, y0, x1, y1] = boxOf(q.poly); sum += Math.max(x1 - x0, y1 - y0) < 700 ? 0.15 : 1; }
+    }
+    return sum;
+  }
+
+  /** How far a look from an eye goes (d: its direction, of length 1) until it meets something of the surroundings; Infinity: nothing before `far`. */
+  meets(o: Place, d: Place, far: number): number {
+    const flat = Math.hypot(d.x, d.y);
+    if (flat > 1e-3) for (let s = 300; s < far && s < 400000; s += 120 / flat) {
+      const x = o.x + d.x * s, y = o.y + d.y * s, z = o.z + d.z * s;
+      for (const a of this.areas.at(x, y)) if (a.out && a.kind !== 'leaf' && z > a.lo && z < a.hi && inside(x, y, a.poly)) return s;
+    }
+    return Infinity;
+  }
+
   /** The nearest place with room to stand, at about the height z; null: there is none within reach. */
-  near(x: number, y: number, z: number, reach = 2000): Place | null { return this.graph.near(x, y, z, reach); }
+  near(x: number, y: number, z: number, reach = 2000): Place | null { return this.netAt([v2(x, y)]).near(x, y, z, reach); }
   /** The way from one place to another as a line of places; null: there is none. */
-  route(from: Place, to: Place): Place[] | null { return this.graph.route(from, to); }
+  route(from: Place, to: Place): Place[] | null { const net = this.netAt([from, to]); return net.route(from, to) ?? (net === this.nav && this.wider ? this.wide.route(from, to) : null); }
   /** The place that is reached first (another floor counts as farther), and the way to it; null: none can be reached. */
-  nearest(from: Place, stops: Place[]): { to: number; way: Place[] } | null { return this.graph.nearest(from, stops); }
+  nearest(from: Place, stops: Place[]): { to: number; way: Place[] } | null { return this.netAt([from, ...stops]).nearest(from, stops); }
 
   /** The net of ways is made when it is first needed (about a tenth of a second). */
-  get graph(): Nav { return (this.nav ??= new Nav(this.parts, this.bounds)); }
+  get graph(): Nav { return (this.nav ??= new Nav(this.parts, this.fine)); }
+  /** Can one go farther than the fine net? Then a coarser one leads there. */
+  private get wider() { return this.bounds.some((v, i) => Math.abs(v - this.fine[i]) > 1); }
+  private get wide(): Nav { return (this.far ??= new Nav(this.parts, this.bounds, MOST_FAR, 150)); }
+  private netAt(places: Vec2[]): Nav { const [x0, y0, x1, y1] = this.fine, by = 400; return !this.wider || places.every((p) => p.x > x0 + by && p.x < x1 - by && p.y > y0 + by && p.y < y1 - by) ? this.graph : this.wide; }
 }
 
 // ---------------------------------------------------------------- finding the way
@@ -295,12 +325,14 @@ const COST = [1, 9, 24, 70];
 /** What a free place costs by the room around it, in squares: ways keep to the middle where they can. */
 const TIDY = [3, 2.6, 1.9, 1.5, 1.25, 1.1, 1.03, 1];
 /** Room for a person beside a wall in the net, a little less than when walking freely; and the least. */
-const LEAN = 195, LEAST = 90;
+const LEAN = 195, LEAST = 125;
 /** To the eight sides. */
 const WAYS: [number, number, number][] = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 /** Going to another floor counts as this much farther, mm: a tour sees all of one floor first. */
 const FLOOR_OFF = 15000;
 
+/** A net has about this many squares at most. */
+const MOST = 320000, MOST_FAR = 900000;
 /** The net of all places one can stand at, about 10 cm apart, on all floors at once. */
 class Nav {
   /** Number of places. */
@@ -319,9 +351,9 @@ class Nav {
   private readonly bar: Uint8Array;
   private readonly room: Uint8Array;
 
-  constructor(o: WalkParts, [x0, y0, x1, y1]: Box) {
+  constructor(o: WalkParts, [x0, y0, x1, y1]: Box, most = MOST, least = 100) {
     // (Coarser for large projects, so that they stay quick.)
-    const c = (this.c = Math.max(100, Math.sqrt(((x1 - x0) * (y1 - y0)) / 220000)));
+    const c = (this.c = Math.max(least, Math.sqrt(((x1 - x0) * (y1 - y0)) / most)));
     this.x0 = x0; this.y0 = y0;
     const w = (this.w = Math.ceil((x1 - x0) / c)), h = (this.h = Math.ceil((y1 - y0) / c));
     const first = (this.first = new Int32Array(w * h).fill(-1)), max = w * h * (1 + o.floors.length);

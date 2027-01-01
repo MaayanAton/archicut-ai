@@ -5,8 +5,10 @@ import { type MouseEvent, type ReactNode, type RefObject, useEffect, useState } 
 import { type Vec2 } from '../../geometry/vec';
 import type { Goal } from '../../building/tour';
 import type { BuildingModel } from '../../building/model';
+import type { SiteModel } from '../../site/section';
 import { Check, Seg } from '../common';
 import { Icons } from '../icons';
+import { boxOf, type MapBox, siteShapes } from './siteShapes';
 import type { WalkTask } from './walkControl';
 
 /** Walking speeds, m/s. */
@@ -87,18 +89,54 @@ export function WalkCard({ place, goals, task, map, settings: s, set, onGo, onTo
   );
 }
 
-/** Moves the arrow of the map to where the walker is and looks. Outside the map it stays at its edge. */
+/**
+ * Moves the arrow of the map to where the walker is and looks. Outside the map it stays at its edge; a map that follows
+ * (data-follow) moves along with who leaves it.
+ */
 export function moveArrow(g: SVGGElement | null, x: number, y: number, yaw: number) {
-  const b = g?.ownerSVGElement?.viewBox.baseVal;
-  if (!g || !b) return;
+  const svg = g?.ownerSVGElement, b = svg?.viewBox.baseVal;
+  if (!g || !svg || !b) return;
+  if (svg.dataset.follow) {
+    const [x0, y0, w, h] = svg.dataset.box!.split(' ').map(Number), to = (v: number, from: number, size: number) => { const e = size * 0.16, k = size / 24; return from + Math.round((Math.max(0, v - (from + size - e)) + Math.min(0, v - (from + e))) / k) * k; };
+    const nx = to(x, x0, w), ny = to(-y, y0, h);
+    if (Math.abs(nx - b.x) > 1 || Math.abs(ny - b.y) > 1) { b.x = nx; b.y = ny; }
+  }
   const e = b.width * 0.03, to = (v: number, from: number, size: number) => Math.round(Math.max(from + e, Math.min(from + size - e, v)));
   g.setAttribute('transform', `translate(${to(x, b.x, b.width)} ${to(-y, b.y, b.height)}) rotate(${((((90 - (yaw * 180) / Math.PI) % 360) + 360) % 360).toFixed(1)})`);
 }
 
+/** The arrow: where one stands and looks. k: millimetres in a pixel of the map. */
+const Me = ({ arrow, k, pale }: { arrow: RefObject<SVGGElement | null>; k: number; pale?: boolean }) => <g ref={arrow} className="m-me" style={{ opacity: pale ? 0.25 : 1 }}><path d="M0 0L-15 -31A34 34 0 0 1 15 -31Z" transform={`scale(${k})`} className="m-view" /><circle r={5 * k} /></g>;
+/** A frame around a part of the plan, and its size in the card. */
+const frameOf = ([x0, y0, x1, y1]: MapBox) => { const w = x1 - x0, h = y1 - y0, k = Math.max(w / 248, h / 168); return { k, style: { width: w / k, height: h / k }, box: `${x0} ${-y1} ${w} ${h}` }; };
+/** Where in the plan a click on the map was. */
+const spotOf = (e: MouseEvent<SVGSVGElement>): Vec2 | null => { const m = e.currentTarget.getScreenCTM(); if (!m) return null; const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return { x: p.x, y: -p.y }; };
+const Ground = ({ models }: { models: SiteModel[] }) => <>{models.flatMap((m, j) => siteShapes(m).map((s) => <path key={`${j}${s.cls}`} d={s.d} className={`s-${s.cls}`} />))}</>;
+
+/** The map of a site. */
+export function SiteMap({ model, lots, box, arrow, onPlace }: { model: SiteModel; lots: Vec2[][]; box: MapBox; arrow: RefObject<SVGGElement | null>; onPlace: (p: Vec2) => void }) {
+  const f = frameOf(box);
+  return (
+    <div className="walk-map" data-testid="walk-map">
+      <svg viewBox={f.box} style={f.style} aria-hidden="true" data-box={f.box} data-follow="1" className="out" onClick={(e) => { const p = spotOf(e); if (p) onPlace(p); }}>
+        {lots.map((l, i) => <path key={i} d={path(l)} className="s-lot" />)}
+        <Ground models={[model]} />
+        <Me arrow={arrow} k={f.k} />
+      </svg>
+    </div>
+  );
+}
+
 const path = (p: Vec2[]) => `M${p.map((q) => `${Math.round(q.x)} ${Math.round(-q.y)}`).join('L')}Z`;
 
-/** The plan of one floor in small: rooms to click on, walls, stairs, and an arrow where the walker is (`arrow` is moved by the view). */
-export function WalkMap({ m, here, arrow, onGo }: { m: BuildingModel; here: { levelId: string | null; roomId: string | null }; arrow: RefObject<SVGGElement | null>; onGo: (g: Goal) => void }) {
+/** What lies around a house, for its map: the plot, and the sites of its garden and its neighbourhood. */
+export interface MapAround { lot: Vec2[]; models: SiteModel[]; /** How far the map reaches beyond the plot, mm. */ by: number }
+
+/**
+ * The plan of one floor in small: rooms to click on, walls, stairs, and an arrow where the walker is (`arrow` is moved by
+ * the view). Outside the house the map shows its garden and the street as well.
+ */
+export function WalkMap({ m, here, arrow, onGo, around, onPlace }: { m: BuildingModel; here: { levelId: string | null; roomId: string | null }; arrow: RefObject<SVGGElement | null>; onGo: (g: Goal) => void; around?: MapAround | null; onPlace?: (p: Vec2) => void }) {
   const levels = [...m.levels].filter((l) => l.gross.length || l.rooms.length).sort((a, b) => a.level.elevation - b.level.elevation);
   const own = here.levelId ?? levels[0]?.level.id ?? null;
   const [shown, setShown] = useState(own);
@@ -106,25 +144,26 @@ export function WalkMap({ m, here, arrow, onGo }: { m: BuildingModel; here: { le
   useEffect(() => { setShown(own); }, [own]);
   const lm = levels.find((l) => l.level.id === shown) ?? levels[0];
   if (!lm) return null;
-  const pts = levels.flatMap((l) => l.gross.flat()), xs = pts.map((p) => p.x), ys = pts.map((p) => -p.y);
-  const pad = 700, x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) + pad - x0, h = Math.max(...ys) + pad - y0;
+  const [hx0, hy0, hx1, hy1] = boxOf(levels.flatMap((l) => l.gross)), out = !here.levelId && around ? around : null, [lx0, ly0, lx1, ly1] = out && out.lot.length ? boxOf([out.lot]) : [hx0, hy0, hx1, hy1];
+  const box: MapBox = out ? [Math.min(hx0, lx0) - out.by, Math.min(hy0, ly0) - out.by, Math.max(hx1, lx1) + out.by, Math.max(hy1, ly1) + out.by] : [hx0 - 700, hy0 - 700, hx1 + 700, hy1 + 700];
   // Millimetres of the building in one pixel of the map.
-  const k = Math.max(w / 248, h / 168), type = 10 * k;
+  const f = frameOf(box), { k } = f, type = 10 * k;
   return (
     <div className="walk-map" data-testid="walk-map">
-      <svg viewBox={`${x0} ${y0} ${w} ${h}`} style={{ width: w / k, height: h / k }} aria-hidden="true" data-box={`${x0} ${y0} ${w} ${h}`}>
+      <svg viewBox={f.box} style={f.style} aria-hidden="true" data-box={f.box} data-follow={out ? '1' : undefined} className={out ? 'out' : undefined} onClick={out && onPlace ? (e) => { const p = (e.target as Element).closest('.m-room') ? null : spotOf(e); if (p) onPlace(p); } : undefined}>
+        {out && <>{out.lot.length > 2 && <path d={path(out.lot)} className="s-lot" />}<Ground models={out.models} /></>}
         {lm.gross.map((g, i) => <path key={i} d={path(g)} className="m-floor" />)}
         {lm.rooms.map((r) => r.net && (
           <path key={r.room.id} d={path(r.net)} className={`m-room ${r.room.id === here.roomId ? 'on' : ''}`} data-room={r.room.id} onClick={() => onGo({ id: r.room.id, kind: 'room', name: r.room.name || 'חדר', levelId: lm.level.id })}><title>{r.room.name}</title></path>
         ))}
         {lm.stairs.map(({ id, g }) => g.treads.map((t, i) => <path key={`${id}${i}`} d={path(t.poly)} className="m-stair" strokeWidth={0.7 * k} />))}
         {lm.walls.flatMap((x) => x.pieces.map((p, i) => <path key={`${x.w.id}${i}`} d={path(p)} className="m-wall" />))}
-        {lm.rooms.map((r) => {
+        {!out && lm.rooms.map((r) => {
           if (!r.net || !r.room.name) return null;
           const rx = r.net.map((p) => p.x), wide = (Math.max(...rx) - Math.min(...rx)) / type, name = r.room.name.replace(/ \(.*\)$/, '');
           return name.length * 0.56 < wide ? <text key={r.room.id} x={r.center.x} y={-r.center.y} fontSize={type} className="m-name">{name}</text> : null;
         })}
-        <g ref={arrow} className="m-me" style={{ opacity: here.levelId === lm.level.id || (!here.levelId && lm === levels[0]) ? 1 : 0.25 }}><path d="M0 0L-15 -31A34 34 0 0 1 15 -31Z" transform={`scale(${k})`} className="m-view" /><circle r={5 * k} /></g>
+        <Me arrow={arrow} k={k} pale={!(here.levelId === lm.level.id || (!here.levelId && lm === levels[0]))} />
       </svg>
       {levels.length > 1 && <Seg value={lm.level.id} options={levels.map((l) => ({ v: l.level.id, label: l.level.name }))} onChange={setShown} ariaLabel="הקומה במפה" />}
     </div>

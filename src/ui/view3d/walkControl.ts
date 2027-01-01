@@ -9,14 +9,16 @@ import { Walker } from '../../building/walker';
 
 /** What the walker is busy with. */
 export interface WalkTask { kind: 'go' | 'tour'; name: string; /** Which stop of how many. */ n?: number; of?: number; paused?: boolean }
-export interface WalkNews { levelId: string | null; roomId: string | null; task: WalkTask | null }
+/** Where the walker is; spot: what part of the outside. */
+export interface Here { levelId: string | null; roomId: string | null; spot?: 'garden' | 'street' | 'around' }
+export interface WalkNews extends Here { task: WalkTask | null }
 
 /** What there is to walk in: a building, or a site. */
 export interface WalkSource {
   world(): WalkWorld;
   stand(g: Goal): Stand | null;
   tour(): TourPart[];
-  where(p: Place): { levelId: string | null; roomId: string | null };
+  where(p: Place): Here;
 }
 
 interface Hooks {

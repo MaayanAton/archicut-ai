@@ -557,6 +557,16 @@ details.adv-box > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .walk-map svg { direction: ltr; overflow: visible; }
 .walk-map .seg { max-width: 100%; overflow-x: auto; }
 .walk-map .seg button { min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.walk-map svg.out { overflow: hidden; border-radius: 8px; cursor: pointer; background: rgba(128, 140, 110, 0.16); }
+.s-lot { fill: rgba(122, 168, 92, 0.34); stroke: rgba(70, 96, 52, 0.55); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.s-green { fill: rgba(122, 168, 92, 0.5); }
+.s-pave { fill: rgba(214, 204, 186, 0.95); }
+.s-road { fill: #8b9097; }
+.s-water { fill: #7fb7dc; }
+.s-thing { fill: rgba(122, 98, 74, 0.62); }
+.s-line { fill: #7b7467; }
+.s-block { fill: #b9b2a6; stroke: #857d70; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.s-tree { fill: rgba(74, 122, 58, 0.55); }
 .m-floor { fill: var(--surface); }
 .m-room { fill: transparent; cursor: pointer; transition: fill 0.12s; }
 .m-room:hover { fill: rgba(224, 138, 30, 0.16); }
