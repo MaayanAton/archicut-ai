@@ -235,7 +235,7 @@ export function VizHud({ s, set, night, setNight, compact = false }: { s: VizSta
 }
 
 /** The panel of the environment: the sun, the lamps, the landscape with its clouds, and the colours of the picture. */
-export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, site = false }: { s: VizState; set: (p: Partial<VizState>) => void; north: number; night: boolean; setNight: (v: boolean) => void; onClose: () => void; waterView: boolean; /** A site: it has no rooms. */ site?: boolean }) {
+export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, site = false, first }: { first?: React.ReactNode; s: VizState; set: (p: Partial<VizState>) => void; north: number; night: boolean; setNight: (v: boolean) => void; onClose: () => void; waterView: boolean; /** A site: it has no rooms. */ site?: boolean }) {
   const row = (label: string, el: React.ReactNode, val?: string) => (
     <label className="env-row"><span>{label}</span>{el}{val !== undefined && <output>{val}</output>}</label>
   );
@@ -252,6 +252,7 @@ export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, s
         <strong>סביבה ותאורה</strong>
         <button className="btn ghost icon sm" onClick={onClose} aria-label="סגירת לוח הסביבה">{Icons.close}</button>
       </div>
+      {first}
       <section className="env-group" aria-label="השמש">
         <h4>השמש</h4>
         <div className="sun-box">

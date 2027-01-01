@@ -675,6 +675,8 @@ export interface AroundSettings {
   garden: boolean;
   /** Shown in the plan, and in sections and elevations; missing = yes. */
   plan?: boolean; views?: boolean;
+  /** In 3D, neighbours that stand between the camera and the house are left out; missing = yes. */
+  hide?: boolean;
 }
 
 /** 6.1: display of dimensions: hide = none at all; the others are drawn by the app from the model. */

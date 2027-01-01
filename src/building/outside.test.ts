@@ -10,7 +10,7 @@ import { demoLuxuryHouse, demoModernApartment } from './demo4';
 import { demoSeasideHouse } from './demo6';
 import { emptyBuilding, migrateBuilding } from './migrate';
 import { buildModel } from './model';
-import { houseSeen, levelSite, outsideOf } from './outside';
+import { houseSeen, levelSite, outsideOf, usualSide } from './outside';
 import type { AroundSettings, BuildingData } from './types';
 
 const make = (f: (id: () => string) => BuildingData): BuildingData => { let n = 0; return f(() => `t${n++}`); };
@@ -57,6 +57,21 @@ describe('6.1 what lies outside a house', () => {
     expect(JSON.stringify(see(withAround(two, { seed: 5 }))!.around!.made.elements)).toBe(JSON.stringify(c.around!.made.elements));
   }, 30000);
 
+  it('is the same object as long as nothing outside changed, so that a view does not build it again', () => {
+    const d = withAround(two), a = see(d)!;
+    expect(see({ ...d, name: 'other', rooms: d.rooms.map((r) => ({ ...r, name: 'y' })) } as BuildingData)).toBe(a);
+    expect(see({ ...d, around: { ...d.around!, hide: false } })).toBe(a);
+    expect(see({ ...d, around: { ...d.around!, garden: false } })).not.toBe(a);
+  }, 20000);
+
+  it('puts the street where the entrance looks, and never between the house and the water', () => {
+    const side = (d: BuildingData) => usualSide(d, buildModel(d, 'proposed')), door = houseSeen(two, buildModel(two, 'proposed')).door!;
+    const s = side(two), a = (s * Math.PI) / 180; expect([-90, 0, 90, 180]).toContain(s); expect(Math.cos(a) * door.out.x + Math.sin(a) * door.out.y).toBeGreaterThan(0.7);
+    expect(side({ ...two, viz: { ...two.viz, landscape: 'sea', viewDir: s } })).not.toBe(s);
+    expect(side({ ...two, viz: { ...two.viz, landscape: 'forest', viewDir: s } })).toBe(s);
+    expect([-90, 0, 90, 180]).toContain(side(emptyBuilding('l')));
+  }, 20000);
+
   it('leaves the sea open', () => {
     const d = withAround({ ...sea, viz: { ...sea.viz, landscape: 'sea', viewDir: 90 } }), o = see(d)!, C = o.lot.reduce((s, p) => ({ x: s.x + p.x / o.lot.length, y: s.y + p.y / o.lot.length }), { x: 0, y: 0 });
     for (const e of o.around!.made.elements) if (e.kind.startsWith('house') && e.geom.type === 'point') { const q = e.geom.p; expect(q.y - C.y > 25000 && Math.abs(q.x - C.x) < 12000).toBe(false); }
@@ -85,7 +100,8 @@ describe('6.1 saving what lies outside', () => {
   it('comes back as it was saved', () => {
     const d = emptyBuilding('l'), tree = makeElement('tree-oak', { type: 'point', p: { x: 1, y: 2 }, rot: 0 }, 'a'), path = makeElement('path', { type: 'line', pts: [{ x: 0, y: 0 }, { x: 5, y: 5 }], curved: true }, 'b', { params: { width: 1500 } });
     const x = back({ ...d, around: { ...AROUND_USUAL, kind: 'city', size: 3, side: 180, seed: 77, plan: false }, yard: [tree, path] });
-    expect(x.around).toEqual({ on: true, kind: 'city', size: 3, side: -180, seed: 77, garden: true, plan: false }); expect(x.yard).toEqual([tree, { ...path, params: { ...makeElement('path', path.geom, 'b').params, ...path.params } }]);
+    expect(x.around).toEqual({ on: true, kind: 'city', size: 3, side: -180, seed: 77, garden: true, plan: false }); expect('hide' in x.around!).toBe(false);
+    expect(back({ ...d, around: { ...AROUND_USUAL, hide: false } }).around!.hide).toBe(false); expect('hide' in back({ ...d, around: { ...AROUND_USUAL, hide: true } }).around!).toBe(false); expect(x.yard).toEqual([tree, { ...path, params: { ...makeElement('path', path.geom, 'b').params, ...path.params } }]);
   });
   it('adds nothing to a project without it', () => { const x = back(emptyBuilding('l')); expect('around' in x).toBe(false); expect('yard' in x).toBe(false); });
   it('drops what cannot be read and keeps the rest', () => {

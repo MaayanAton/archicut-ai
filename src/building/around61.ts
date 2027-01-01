@@ -27,6 +27,6 @@ export function cleanAround(raw: unknown): AroundSettings | null {
   return {
     on: r.on === true, garden: r.garden === true, kind: AROUND_KINDS.find((k) => k === r.kind) ?? U.kind, size: size <= 1 ? 1 : size >= 3 ? 3 : 2,
     side: ((((num('side', U.side) + 180) % 360) + 360) % 360) - 180, seed: Math.max(0, Math.min(1e6, Math.round(num('seed', U.seed)))),
-    ...(r.plan === false ? { plan: false } : {}), ...(r.views === false ? { views: false } : {}),
+    ...(r.plan === false ? { plan: false } : {}), ...(r.views === false ? { views: false } : {}), ...(r.hide === false ? { hide: false } : {}),
   };
 }

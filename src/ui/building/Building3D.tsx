@@ -24,15 +24,19 @@ import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../mater
 import { setSurfaceDetail } from '../../surface/store';
 import type { BuildingData, SavedCamera } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
+import { AroundFields } from './Around61';
 import { useBldUi } from './bldUi';
 import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
 import { openingDef, wallLength } from '../../building/openings';
-import { VizEngine } from '../../render6/engine';
+import { type LampDef, VizEngine } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
-import { nearRadius } from '../../render6/landscape';
+import { OutsideView } from '../../render6/outside';
+import { siteLamps } from '../../render6/siteLamps';
+import { siteCuts } from '../../site/three';
+import { type Outside, outsideOf } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
@@ -73,6 +77,11 @@ interface St {
   /** 6.1: the elements joined by material, and what is drawn when. */
   batcher: Batcher;
   live: Live;
+  /** 6.1: the neighbours and the garden around the house. */
+  outside: OutsideView;
+  /** The box of the house, and its own lamps. */
+  box: THREE.Box3;
+  lamps: LampDef[];
 }
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
@@ -124,6 +133,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [qKey, setQKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false));
+  const vizRef = useRef(viz);
+  vizRef.current = viz;
   const sel = useBldUi((s) => s.sel);
   const dataRef = useRef(d);
   dataRef.current = d;
@@ -148,6 +159,21 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality. 6.1: and all floors are there.
   const opts = { levels: levelsForView, roofs: (roofs || walk) && !cutNow, ceilings: (ceilings || walk) && !cutNow, furniture, cutZ: cutNow ? level.elevation + 1200 : undefined };
 
+  // ---------- 6.1: what the engine knows of the house and of what lies outside ----------
+  /** The size of the project; the garden has clear shadows too. */
+  const frameNow = () => {
+    const s = st.current;
+    if (!s) return;
+    const all = s.outside.yard && s.box.clone().union(s.outside.yard);
+    s.eng.setBounds(s.bounds.c, s.bounds.R, dataRef.current.groundLevel, s.box, all ? { c: all.getCenter(new THREE.Vector3()), R: all.getSize(new THREE.Vector3()).length() / 2 } : undefined);
+  };
+  /** Where the ground is cut out: for streets and for what is sunk into the garden. */
+  const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? siteCuts(own) : [])]); };
+  const lampsNow = () => {
+    const s = st.current, own = aroundRef.current?.own;
+    if (s) s.eng.setLamps([...s.lamps, ...(vizRef.current.lampsOut ? [...(s.outside.now?.lamps ?? []), ...(own ? siteLamps(own) : [])] : [])]);
+  };
+
   // ---------- renderer, once ----------
   useEffect(() => {
     const el = host.current!;
@@ -165,14 +191,15 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group(), batcher = new Batcher(content), doors = new WalkDoors(batcher, content);
-    eng.scene.add(content, batcher.group, batcher.first, doors.group);
+    const outside = new OutsideView();
+    eng.scene.add(content, batcher.group, batcher.first, doors.group, outside.group);
     eng.depthFirst = batcher.first;
     // 5.0: the depth range follows the camera (a fixed 10 mm .. 10 km range made thin parts such as a sink or a
     // tap flicker and vanish into the worktop when seen from a few metres away). 6.0: it reaches the edge of the
     // near landscape ground (the far layer has its own range).
     const fitClip = () => {
       const { c, R } = s.bounds;
-      const reach = Math.max(R * 2.5 + 12000, nearRadius(R) * 1.05 + R);
+      const reach = Math.max(R * 2.5 + 12000, eng.groundR * 1.05 + R);
       const cam = s.camera;
       const dist = cam.position.distanceTo(c);
       if (cam === persp) {
@@ -195,15 +222,23 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         eng.plainBackground = s.camera === ortho ? plain : null;
         eng.interior = s.camera === persp ? interiorAt(modelRef.current, persp.position) : 0;
         eng.refreshNear();
+        // Neighbours that stand in the way step aside, except for someone who walks there.
+        outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel);
       },
       after() {
         placeTags();
         placeMark();
         if (ruler.on) ruler.draw();
         // Where the picture was taken from, for the browser tests: the view-projection matrix.
+        canvas.dataset.around = outside.now ? 'here' : outside.pending ? 'coming' : '';
+        canvas.dataset.aside = String(outside.left);
         canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
       },
-      idle: (ms) => (!batcher.pending ? null : batcher.work(ms) ? 'done' : 'more'),
+      idle(ms) {
+        if (!batcher.pending && !outside.pending) return null;
+        if (batcher.pending) batcher.work(ms); else outside.work(ms);
+        return batcher.pending || outside.pending ? 'more' : 'done';
+      },
       level(dir) {
         const { q: now, autoMove: move } = qRef.current, to = now.choice === 'auto' ? autoStep(project.id, now.mode, dir) : null;
         if (to) move(to);
@@ -211,7 +246,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       waiting: setWaiting,
     });
     eng.onChange = () => live.renew();
-    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
+    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
+    outside.ahead = (o) => eng.ahead(o);
+    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); };
     const walker = new WalkControl({
       camera: persp, draw: () => live.request(), news: setNews, fade,
       moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
@@ -224,7 +261,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       tour: () => planTour(dataRef.current, modelRef.current, walkWorld(dataRef.current, modelRef.current)),
       where: (p) => whereAt(modelRef.current, p),
     };
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, walk: walker, doors, tween: null, batcher, live };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, selBox: null, surfMarks: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, walk: walker, doors, tween: null, batcher, live, outside, box: new THREE.Box3(), lamps: [] };
     st.current = s;
 
     // Room names and areas over the dollhouse view.
@@ -468,6 +505,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       walker.end(); doors.reset();
       controls.dispose();
       batcher.clear();
+      outside.dispose();
       eng.scene.remove(content);
       eng.dispose();
       el.innerHTML = '';
@@ -548,9 +586,11 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const boundsChanged = !fitted.current || b.c.distanceTo(s.bounds.c) > 500 || Math.abs(b.R - s.bounds.R) > 500;
     s.bounds = { c: b.c, R: b.R };
     setGroundHoles(holesOf(d));
-    s.eng.setBounds(b.c, b.R, d.groundLevel, b.box);
+    s.box = b.box;
+    frameNow();
     s.eng.setWindows(windowLights(model, opts.levels));
-    s.eng.setLamps(lampDefs(model, opts.levels, dark));
+    s.lamps = lampDefs(model, opts.levels, dark);
+    lampsNow();
     s.eng.setRooms(roomsSource(d, model, solids, opts.levels));
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
@@ -559,6 +599,28 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     tidyDesigns(used);
     setLeft((o) => (o.coming === now.coming && o.failed === now.failed ? o : now));
   }, [model, optsKey, d.groundLevel, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- 6.1: the neighbours and the garden around the house ----------
+  // They follow the house when editing pauses, and a choice of their own at once.
+  const [paused, setPaused] = useState({ id: project.id, d, model }), still = paused.id === project.id ? paused : { id: project.id, d, model };
+  useEffect(() => {
+    if (paused.d === d && paused.model === model) return;
+    const t = setTimeout(() => setPaused({ id: project.id, d, model }), paused.d.around !== d.around || paused.d.yard !== d.yard ? 0 : 400);
+    return () => clearTimeout(t);
+  }, [project.id, d, model, paused]);
+  const around = useMemo(() => outsideOf(still.d, still.model), [still.d, still.model]);
+  const aroundRef = useRef<Outside | null>(around);
+  aroundRef.current = around;
+  useEffect(() => {
+    const s = st.current;
+    if (!s || !qKey) return;
+    s.outside.set(around, { mode: q.mode, wind: s.eng.q.wind, key: String(qKey) });
+    s.eng.setAround(s.outside.area);
+    frameNow(); groundNow(); lampsNow();
+    s.eng.changed();
+    s.render();
+  }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { lampsNow(); st.current?.render(); }, [viz.lampsOut]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
@@ -875,7 +937,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} />} />}
         {!compact && measuring && (
           <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>

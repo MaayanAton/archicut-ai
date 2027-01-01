@@ -372,6 +372,8 @@ export class VizEngine {
     this.placeSun();
   }
   private shade: { c: THREE.Vector3; R: number } | null = null;
+  /** How far the garden reaches from the middle of the project (in steps, so that the landscape stays while one plants), mm. */
+  private get yardR() { const s = this.shade, c = this.bounds.c; return s ? Math.ceil((Math.hypot(s.c.x - c.x, s.c.y - c.y) + s.R) / 2500) * 2500 : 0; }
 
   /**
    * 6.1: what stands around the project (null: only the landscape): the flat ground reaches beyond it, the landscape's own
@@ -388,7 +390,7 @@ export class VizEngine {
   /** How far the neighbourhood reaches from the middle of the project, mm (0: there is none). */
   get aroundR() { const { c } = this.bounds; return this.around6 ? Math.max(...this.around6.hull.map((p) => Math.hypot(p.x - c.x, p.y - c.y))) : 0; }
   /** Radius of the flat ground, mm. */
-  get groundR() { return Math.max(nearRadius(this.bounds.R), this.around6 ? this.aroundR + 9000 : 0); }
+  get groundR() { return Math.max(nearRadius(this.bounds.R), this.yardR + 12000, this.around6 ? this.aroundR + 9000 : 0); }
 
   private widen() { this.wide.set(this.around6, this.q.shadows && this.shadowsWanted, this.q.shadowMap, Math.min(2.5, this.q.shadowRadius)); }
 
@@ -622,7 +624,7 @@ export class VizEngine {
   /** Builds the landscape again when its kind, direction, the project's size or the quality changed. */
   private ensureLandscape() {
     const { c, R, groundZ } = this.bounds;
-    const key = `${this.env.landscape}|${this.env.viewDir}|${Math.round(c.x / 500)}|${Math.round(c.y / 500)}|${Math.round(R / 500)}|${groundZ}|${this.q.landscapeDensity}|${this.around6 ? this.arounds : ''}`;
+    const key = `${this.env.landscape}|${this.env.viewDir}|${Math.round(c.x / 500)}|${Math.round(c.y / 500)}|${Math.round(R / 500)}|${groundZ}|${this.q.landscapeDensity}|${this.around6 ? this.arounds : ''}|${this.yardR}|${this.wide.on}`;
     if (key === this.landKey) return;
     this.landKey = key;
     if (this.landscape) { this.far.remove(this.landscape.far); this.scene.remove(this.landscape.near); this.landscape.dispose(); }
@@ -630,7 +632,7 @@ export class VizEngine {
     const a = (this.env.viewDir * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
     const b = this.box;
     const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y], ...(this.around6?.hull ?? []).map((p) => [p.x, p.y])].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
-    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: this.groundR, plateau: Math.max(6000, reach + 3500), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: Math.max(R * 1.45 + 8000, this.around6 ? this.aroundR + 4000 : 0) / 1000, renderer: this.renderer, sunBox: (this.wide.on ? this.wide.light : this.sun).shadow.matrix }, this.sky);
+    this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: this.groundR, plateau: Math.max(6000, reach + 3500, this.yardR + 2000), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: Math.max(R * 1.45 + 8000, this.yardR + 3000, this.around6 ? this.aroundR + 4000 : 0) / 1000, renderer: this.renderer, sunBox: (this.wide.on ? this.wide.light : this.sun).shadow.matrix }, this.sky);
     this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.wide.redraw(); this.placeSun(); this.onChange?.(); };
     this.cutLand();
     this.far.add(this.landscape.far);

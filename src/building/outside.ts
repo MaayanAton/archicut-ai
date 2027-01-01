@@ -83,6 +83,16 @@ const arounds = memo<Around>(3), towns = memo<{ made: Around; model: SiteModel }
 const owns: { garden: SiteElement[]; yard: SiteElement[]; ground: number; model: SiteModel }[] = [];
 const NONE: SiteElement[] = [];
 
+/** Where the street in front of a house passes usually: where its entrance looks, but not on the side of a view over water. Degrees in the plan: 0, 90, 180 or −90. */
+export function usualSide(d: BuildingData, m: BuildingModel): number {
+  const door = houseSeen(d, m).door, turn = (a: number) => ((Math.round(a / 90) * 90 + 540) % 360) - 180, apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+  const side = turn(door ? (Math.atan2(door.out.y, door.out.x) * 180) / Math.PI : AROUND_USUAL.side), view = WATER_VIEWS.includes(d.viz?.landscape ?? '') ? (d.viz?.viewDir ?? -90) : null;
+  const s = view !== null && apart(side, view) < 60 ? turn(view + 180) : side;
+  return s === -180 ? 180 : s;
+}
+
+/** The last answers. */
+const latest: { told: string; o: Outside }[] = [];
 /** Everything outside the house, or null: nothing was asked for. */
 export function outsideOf(d: BuildingData, m: BuildingModel): Outside | null {
   const a = d.around, yard = d.yard ?? NONE, ground = d.groundLevel;
@@ -102,7 +112,12 @@ export function outsideOf(d: BuildingData, m: BuildingModel): Outside | null {
   let own = garden.length || yard.length ? owns.find((o) => o.garden === garden && o.yard === yard && o.ground === ground) : undefined;
   if (!own && (garden.length || yard.length)) { own = { garden, yard, ground, model: site(garden.length ? garden : yard, ground) }; owns.unshift(own); owns.length = Math.min(owns.length, 4); }
   const [a0, , a1] = box.length ? box : [v2(0, 0), v2(0, 0), v2(0, 0)];
-  return { around, garden, yard, own: own?.model ?? null, lot: plot.lot, covered: covers(d, m, house), house: { c: v2((a0.x + a1.x) / 2, (a0.y + a1.y) / 2), r: Math.hypot(a1.x - a0.x, a1.y - a0.y) / 2 } };
+  const o: Outside = { around, garden, yard, own: own?.model ?? null, lot: plot.lot, covered: covers(d, m, house), house: { c: v2((a0.x + a1.x) / 2, (a0.y + a1.y) / 2), r: Math.hypot(a1.x - a0.x, a1.y - a0.y) / 2 } };
+  // The same surroundings are the same object, so that a view can tell that nothing changed.
+  const told = JSON.stringify([o.covered, o.house, o.lot]), same = latest.find((l) => l.told === told && l.o.around === o.around && l.o.garden === o.garden && l.o.yard === o.yard && l.o.own === o.own);
+  if (same) return same.o;
+  latest.unshift({ told, o }); latest.length = Math.min(latest.length, 4);
+  return o;
 }
 
 /** Ground that is covered by the house, its terraces and its pools. */
