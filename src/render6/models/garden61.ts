@@ -11,6 +11,8 @@ import { GARDEN_PLANTS, type PotPlant } from '../../building/plants61';
 import type { Ctx, Model } from './living';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+/** How finely a plant is grown: as in a final picture, in the view, or on the lowest level. */
+const leavesOf = (c: Ctx) => (c.fine ? 2 : c.far ? 0 : 1);
 
 interface Grows {
   kind: PlantKind;
@@ -23,7 +25,7 @@ interface Grows {
 /** A plant of the given width and height in the item. */
 function grow(c: Ctx, dia: number, h: number, o: Grows) {
   const bark = o.bark ? paintOf(c.m.color(o.bark[0]), o.bark[1]) : undefined, g = new THREE.Group();
-  const l = plantMeshes(o.kind, { dia, h, trunkH: o.trunkH ?? 0, trunkD: o.trunkD ?? 0, paint: paintOf(c.m.color(o.slot ?? 1), o.usual), ...(bark?.share ? { bark } : {}), ...(o.fruit ? { second: new THREE.Color(o.fruit).toArray() as [number, number, number] } : {}) }, c.seed + (o.seed ?? 0), c.fine ? 2 : 1, !!c.wind && !o.still, { x: 0, y: 0, z: 0 });
+  const l = plantMeshes(o.kind, { dia, h, trunkH: o.trunkH ?? 0, trunkD: o.trunkD ?? 0, paint: paintOf(c.m.color(o.slot ?? 1), o.usual), ...(bark?.share ? { bark } : {}), ...(o.fruit ? { second: new THREE.Color(o.fruit).toArray() as [number, number, number] } : {}) }, c.seed + (o.seed ?? 0), leavesOf(c), !!c.wind && !o.still, { x: 0, y: 0, z: 0 });
   g.position.set(o.x ?? 0, o.y ?? 0, o.z ?? 0); g.scale.y = o.sy ?? 1;
   for (const m of l) { m.userData.shared = true; g.add(m); }
   c.b.addMesh(g);
@@ -37,7 +39,7 @@ const free = (kind: PlantKind, usual: string, bark: string | null, trunk?: (h: n
 
 const hedge: Model = (c) => {
   const { w, d, h, m, b } = c;
-  for (const q of hedgeMeshes(V(-w / 2, 0, 0), V(w / 2, 0, 0), d, h, paintOf(m.color(1), '#4f7a3a'), c.seed, c.fine ? 2 : 1, !!c.wind)) b.addMesh(q);
+  for (const q of hedgeMeshes(V(-w / 2, 0, 0), V(w / 2, 0, 0), d, h, paintOf(m.color(1), '#4f7a3a'), c.seed, leavesOf(c), !!c.wind)) b.addMesh(q);
 };
 
 /** What grows in a pot or a box: kind, share of the height of its trunk, thickness of the trunk (share of the width), and whether it keeps its own colours. */
@@ -50,7 +52,7 @@ function potted(c: Ctx, what: PotPlant, dia: number, h: number, usual: string, s
   const p = IN[what], chosen = paintOf(c.m.color(slot), usual).share > 0.02;
   const t = p.trunk;
   if (p.color && !chosen) {
-    const l = plantMeshes(p.kind, { dia, h, trunkH: t ? h * t[0] : 0, trunkD: t ? dia * t[1] : 0, paint: { color: new THREE.Color(p.color).toArray() as [number, number, number], share: 0 } }, c.seed + (o.seed ?? 0), c.fine ? 2 : 1, !!c.wind && !o.still, { x: o.x ?? 0, y: o.y ?? 0, z: o.z ?? 0 });
+    const l = plantMeshes(p.kind, { dia, h, trunkH: t ? h * t[0] : 0, trunkD: t ? dia * t[1] : 0, paint: { color: new THREE.Color(p.color).toArray() as [number, number, number], share: 0 } }, c.seed + (o.seed ?? 0), leavesOf(c), !!c.wind && !o.still, { x: o.x ?? 0, y: o.y ?? 0, z: o.z ?? 0 });
     for (const m of l) { m.userData.shared = true; c.b.addMesh(m); }
   } else grow(c, dia, h, { kind: p.kind, usual, slot, trunkH: t ? h * t[0] : 0, trunkD: t ? dia * t[1] : 0, ...o });
 }

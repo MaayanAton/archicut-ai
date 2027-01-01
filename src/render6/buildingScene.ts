@@ -13,7 +13,8 @@ import { v2 } from '../geometry/vec';
 import { designOf } from '../library/designs';
 import { linenReady } from '../library/cloth';
 import { loadModels, viewLook } from '../library/store';
-import { detailGroup } from './models';
+import { detailGroup, GROWN } from './models';
+import { leavesHere } from './plants/leaves';
 import type { LampDef, WindowLight } from './engine';
 import type { SpaceLevel } from './light/spaces';
 import type { RoomsSource } from './light/rooms';
@@ -62,21 +63,22 @@ export function modelsIn(d: BuildingData, solids: BSolid[]): Set<string> {
 /** Before a picture is taken: brings the detailed models of the furniture, for a few seconds at most (what does not come is drawn from its blocks). */
 export async function modelsReady(d: BuildingData, ms = 10_000, garden: Iterable<string> = []): Promise<void> {
   const ids = new Set([...d.furniture.flatMap((f) => designOf(f)?.id ?? []), ...garden]);
-  if (ids.size) await Promise.race([Promise.all([loadModels(ids, viewLook()), hasBed(d) ? linenReady() : null]), new Promise((r) => { setTimeout(r, ms); })]);
+  const grown = d.furniture.some((f) => GROWN.has(f.kind));
+  if (ids.size || grown) await Promise.race([Promise.all([ids.size ? loadModels(ids, viewLook()) : null, hasBed(d) ? linenReady() : null, grown ? leavesHere() : null]), new Promise((r) => { setTimeout(r, ms); })]);
 }
 
-/** How the pictures of sheets and previews draw items that have a design (null: the item is drawn as it always was). */
+/** How the pictures of sheets and previews draw plants and items that have a design (null: the item is drawn as it always was). */
 export const pictureSolid = (d: BuildingData) => (s: BSolid): THREE.Object3D | null => {
   const f = s.type === 'furniture' ? furnById(d, s.id) : undefined;
-  return f && designOf(f) ? solidObject(d, s, { detail: true, wind: false, texKey: 'picture' }) : null;
+  return f && (designOf(f) || GROWN.has(f.kind)) ? solidObject(d, s, { detail: true, wind: false, texKey: 'picture' }) : null;
 };
 
-/** One 3D group per solid. Furniture gets its detailed model when asked and possible; a design is always shown as it is. */
+/** One 3D group per solid. Furniture gets its detailed model when asked and possible; designs and plants are always shown as they are. */
 export function solidObject(d: BuildingData, s: BSolid, o: SceneOpts): THREE.Object3D {
   if (s.type === 'furniture') {
     const own = furnById(d, s.id), off = o.dark?.has(s.id), f = own && off ? unlit(own) : own;
     if (off) s = unlitSolid(s);
-    if (f && (o.detail || f.model)) {
+    if (f && (o.detail || f.model || GROWN.has(f.kind))) {
       const lz = d.levels.find((l) => l.id === f.levelId)?.elevation ?? 0;
       const g = o.cutZ !== undefined && lz + f.elev + f.h > o.cutZ + 1 ? null : detailGroup(f, s, lz, { ...o, simple: !o.detail });
       if (g) return g;

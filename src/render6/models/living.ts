@@ -9,7 +9,7 @@ import { bedMeshes } from './bedding';
 import { fabricMat, glowMat, leafMat, matteMat, metalMat, shadeMat, soilMat, type ItemMats } from './mats';
 import { rng } from '../noise';
 
-export interface Ctx { /** 6.1: bowls that other items cut out of its worktop, in its own frame. */ cuts?: [number, number][][]; w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean; /** 6.1: the finest shapes (final render). */ fine?: boolean }
+export interface Ctx { /** 6.1: bowls that other items cut out of its worktop, in its own frame. */ cuts?: [number, number][][]; w: number; d: number; h: number; m: ItemMats; b: Builder; seed: number; opt: Record<string, number | string>; /** Water, bubbles and curtains move. */ wind?: boolean; /** 6.1: the finest shapes (final render). */ fine?: boolean; /** 6.1: the plainest ones (lowest quality). */ far?: boolean }
 export type Model = (c: Ctx) => void;
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

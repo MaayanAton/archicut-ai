@@ -20,6 +20,9 @@ interface Over { params?: Record<string, number>; color?: string; color2?: strin
 export type Edge = 'stone' | 'wall' | 'bars' | 'hedge' | 'wood' | 'none';
 
 export const made = (id: string, color?: string): { finish: FinishLike; color: string } => { const f = richFinish(id, color); return { finish: f, color: f.color }; };
+/** The earth of a bed and bark on the ground: darker than the samples of the catalogue, as they are outdoors. */
+const TONE: Record<string, string> = { soil: '#6b5240', woodchips: '#866b52' };
+export const earth = (id: string) => made(id, TONE[id]);
 
 /**
  * Adds elements in a frame of its own: x to the right for somebody who stands in the street and looks at the plot, y into
@@ -63,7 +66,7 @@ export class Yard {
   }
   point(kind: string, x: number, y: number, o: Over = {}, turn = 0) { return this.put(kind, { type: 'point', p: this.at(x, y), rot: (((this.rot + turn) % 360) + 360) % 360 }, o); }
   line(kind: string, pts: XY[], o: Over = {}, curved = false) { return pts.length > 1 ? this.put(kind, { type: 'line', pts: pts.map(([x, y]) => this.at(x, y)), curved }, o) : null; }
-  area(kind: string, pts: XY[], o: Over = {}) { return this.put(kind, { type: 'area', pts: pts.map(([x, y]) => this.at(x, y)), curved: false }, o); }
+  area(kind: string, pts: XY[], o: Over = {}, curved = false) { return this.put(kind, { type: 'area', pts: pts.map(([x, y]) => this.at(x, y)), curved }, o); }
   rect(kind: string, [x0, y0, x1, y1]: Rect, o: Over = {}) { return x1 - x0 > 50 && y1 - y0 > 50 ? this.area(kind, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], o) : null; }
 
   /** Nothing grows in this rectangle. */
@@ -72,6 +75,9 @@ export class Yard {
   free(x: number, y: number, r: number): boolean {
     return !this.full.some(([x0, y0, x1, y1]) => { const dx = Math.max(x0 - x, 0, x - x1), dy = Math.max(y0 - y, 0, y - y1); return Math.hypot(dx, dy) < r; });
   }
+
+  /** The crown of a tree that stands there already. */
+  crown(x: number, y: number, r: number) { this.crowns.push([x, y, r]); }
 
   /** A tree with this crown, where its stem has room and its crown does not grow into another tree. */
   tree(kind: string, x: number, y: number, dia: number, room = 700): boolean {
@@ -99,7 +105,7 @@ export class Yard {
   bed(r: Rect, kinds: string[], ground: string) {
     const [x0, y0, x1, y1] = r, along = x1 - x0 >= y1 - y0, L = along ? x1 - x0 : y1 - y0, wide = along ? y1 - y0 : x1 - x0;
     if (L < 600 || wide < 300) return;
-    this.rect('planting', r, made(ground));
+    this.rect('planting', r, earth(ground));
     let k = Math.floor(this.rnd() * kinds.length);
     for (let s = 0; ;) {
       const kind = kinds[k++ % kinds.length], P = lib(kind).params, dia = Math.min(P.dia, wide * 1.25) * this.between(0.8, 1.1), step = dia * 1.12;
@@ -134,7 +140,7 @@ export const TASTE: Record<'villas' | 'stone' | 'rows' | 'village', Taste> = {
     front: [['stone', 3], ['wall', 3], ['bars', 2], ['hedge', 3], ['none', 1]], frontH: [900, 1250], side: [['hedge', 5], ['wall', 3], ['wood', 1]], sideH: [1500, 1800],
     trees: ['tree-olive', 'tree-citrus', 'tree-olive', 'tree-round', 'palm', 'tree-jacaranda'], back: ['tree-round', 'tree-ficus', 'tree-oak', 'tree-citrus', 'tree-olive', 'palm', 'tree-jacaranda'],
     shrubs: [['shrub-lavender', 'grass-ornamental'], ['shrub-boxwood', 'shrub-lavender'], ['shrub-rosemary', 'shrub-oleander'], ['agave', 'grass-ornamental'], ['shrub', 'flowers'], ['shrub-bougainvillea', 'shrub-rosemary']],
-    soil: 'soil', path: [['paving-stone'], ['paving-concrete'], ['pavers', GREY]], drive: [['pavers', GREY], ['pavers'], ['paving-concrete'], ['paving-geo']], court: 0.15, terrace: 0.8, pergola: 0.4, pool: 0.3, cars: 0.6,
+    soil: 'soil', path: [['paving-stone'], ['paving-concrete'], ['pavers', GREY]], drive: [['pavers', GREY], ['pavers'], ['paving-concrete']], court: 0.15, terrace: 0.8, pergola: 0.4, pool: 0.3, cars: 0.6,
   },
   stone: {
     front: [['stone', 7], ['hedge', 1]], frontH: [900, 1300], side: [['stone', 4], ['hedge', 3]], sideH: [1400, 1700],

@@ -27,6 +27,8 @@ const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61
 
 /** Kinds with a hand-made model. */
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
+/** Plants and parasols: drawn as they are at every quality (as in the site projects). */
+export const GROWN = new Set(Object.keys(GARDEN61));
 
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
@@ -36,7 +38,7 @@ export interface DetailOpts {
   wind: boolean; texKey: string;
   /** New objects that are not kept (final render): the finest pictures. */
   fresh?: boolean;
-  /** Only designs, and those with fewer triangles (lowest quality). */
+  /** Only designs, and those with fewer triangles, and plants with fewer leaves (lowest quality). */
   simple?: boolean;
 }
 
@@ -85,17 +87,17 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: Deta
     const g = place(shape, f, levelZ);
     return o.fresh ? g : kept(key, g);
   }
-  if (o.simple) return null;
+  if (o.simple && !GROWN.has(f.kind)) return null;
   // A worktop cut by another item (a sink set into it): models that can be cut are; for others the plain solid stays.
   const cuts = cutsOf(f, solid);
   if (cuts.length && !CUTTABLE.has(f.kind) && !CUTTABLE_BATH.includes(f.kind)) return null;
-  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}${cuts.length ? JSON.stringify(cuts) : ''}${linenOf(f.kind)}`;
+  const key = `${JSON.stringify(f)}|${levelZ}|${o.wind}|${o.texKey}${o.simple ? '|far' : ''}${cuts.length ? JSON.stringify(cuts) : ''}${linenOf(f.kind)}`;
   const hit = o.fresh ? undefined : cache.get(key);
   if (hit) return hit;
   const m = itemMats(f);
   const b = new Builder(matRepeat);
   const model = design ? undefined : MODELS[f.kind];
-  if (model) { model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh, ...(cuts.length ? { cuts } : {}) }); if (item.light?.lights) strips(b, m, itemLights(f)); }
+  if (model) { model({ w: f.w, d: f.d, h: f.h, m, b, seed: hash(f.id), opt: optOf(f), wind: o.wind, fine: !!o.fresh, far: !!o.simple, ...(cuts.length ? { cuts } : {}) }); if (item.light?.lights) strips(b, m, itemLights(f)); }
   else if (item.family === 'curtain' || f.kind === 'curtain' || f.kind.startsWith('curtain-')) clothParts(itemParts(f), m, b, o.wind);
   else softParts(itemParts(f), m, b);
   const g = place(b.build(f.id), f, levelZ);

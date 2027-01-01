@@ -231,7 +231,7 @@ async function site(d: SiteData, s: Shot = {}) {
 /** Plants of the site library side by side on plain ground; k: a kind, or a hedge (then dia is its length and trunkD its width). */
 async function plants(list: { k: string; x: number; y: number; dia?: number; h?: number; trunkH?: number; trunkD?: number; color?: string; seed?: number; d?: PlantDetail }[], s: Shot & { ground?: string; bare?: boolean } = {}) {
   const W = s.w ?? 960, H = s.h ?? 640, e = engine(W, H, s.q ?? 'balanced'), root = new THREE.Group(), box = new THREE.Box3(), info: string[] = [];
-  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true, true);
+  clear(e); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces); setTextureQuality('high'); bThree.setBuildingLook(true, true, s.q === 'performance');
   root.userData.lab = true;
   for (const [i, o] of list.entries()) {
     const L = sLibrary.lib(o.k as never), q = { ...L.params, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => typeof v === 'number' && k !== 'x' && k !== 'y' && k !== 'seed' && k !== 'd')) } as Record<string, number>, t0 = performance.now();

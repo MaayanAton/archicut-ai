@@ -30,6 +30,7 @@ const mix = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (
 /** A shade of the plant's colour; or a colour by itself, as light (green leaves between blossoms, wood), marked by a red below zero. */
 type Tint = V3;
 const own = (t: Tint): Tint => [-t[0] - 1e-4, t[1], t[2]];
+const same = (t: Tint) => t;
 /** Pictures without a colour of their own: they take the plant's. */
 const PALE = new Set<CardName>(['petal', 'flower', 'spike', 'grass', 'solid']);
 function over(t: Tint, n: CardName, p: Paint): V3 {
@@ -209,10 +210,10 @@ function tree(k: TreeKind, s: PlantSize, seed: number, d: PlantDetail): Plant {
   return { leaves, wood: bark };
 }
 
-/** A small round thing of one colour. */
-function ball(p: Part, at: V3, r: number, n: number, tint: Tint, sway: number) {
+/** A round thing of one colour; tall: so many times higher than wide. */
+function ball(p: Part, at: V3, r: number, n: number, tint: Tint, sway: number, tall = 1) {
   const o = count(p), m = Math.max(3, n >> 1), c = over(tint, 'solid', p.paint);
-  for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) { const b = (j / m) * Math.PI, a = (i / n) * Math.PI * 2, q: V3 = [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a), -Math.cos(b)]; p.pos.push(...add(at, q, r)); p.nor.push(...q); p.uv.push(CARD.solid.u0, CARD.solid.v0); p.col.push(...c); p.sway.push(sway); }
+  for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) { const b = (j / m) * Math.PI, a = (i / n) * Math.PI * 2, q: V3 = [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a), -Math.cos(b)]; p.pos.push(...add(at, [q[0], q[1], q[2] * tall], r)); p.nor.push(...unit([q[0] * tall, q[1] * tall, q[2]])); p.uv.push(CARD.solid.u0, CARD.solid.v0); p.col.push(...c); p.sway.push(sway); }
   for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = o + j * (n + 1) + i; p.idx.push(a, a + 1, a + n + 2, a, a + n + 2, a + n + 1); }
 }
 
@@ -225,7 +226,9 @@ function pillar(s: PlantSize, seed: number, d: PlantDetail, habit: 'scale' | 'fi
   for (let i = 0; i <= 8; i++) { const t = i / 8; stem.push([0, 0, t * s.h * 0.95]); r.push(Math.max(8, (s.trunkD / 2) * (1 - t * 0.93) * (i ? 1 : 1.25))); }
   tube(bark, stem, r, [6, 8, 12][d], own([0.27, 0.2, 0.145]), () => 0);
   const outline: Outline = fir ? (t) => Math.pow(Math.max(0, 1 - t), 0.92) * (0.94 + 0.06 * Math.sin(t * 40)) + 0.015 : habit === 'broad' ? (t) => Math.pow(Math.sin(Math.PI * Math.min(1, 0.07 + t * 0.93) ** 0.7), 0.7) : (t) => Math.pow(Math.sin(Math.PI * Math.min(1, 0.10 + t * 0.9) ** 0.62), 0.8);
-  const size = fir ? Math.max(420, Math.min(1250, rad * 0.5)) : Math.max(400, Math.min(1100, rad * (habit === 'broad' ? 0.8 : 1.25))), n = Math.min(fir ? [420, 1700, 3600][d] : [360, 1300, 3000][d], Math.max(40, Math.round(((2 * Math.PI * rad * H * 0.62) / (size * size)) * (fir ? [6.5, 15, 24] : [2.6, 5.2, 9])[d])));
+  const size = fir ? Math.max(420, Math.min(1250, rad * 0.5)) : Math.max(400, Math.min(1100, rad * (habit === 'broad' ? 0.8 : 1.25))), n = Math.min(fir ? [420, 1700, 3600][d] : [360, 1300, 3000][d], Math.max(40, Math.round(((2 * Math.PI * rad * H * 0.62) / (size * size)) * (fir ? [6.5, 15, 24] : habit === 'scale' ? [4.4, 5.2, 9] : [2.6, 5.2, 9])[d])));
+  // Far away the sprays of a cypress are few: a dark body inside keeps its stem and the sky behind it out of sight.
+  if (habit === 'scale' && d < 2) ball(leaves, [0, 0, z0 + H * 0.45], rad * 0.66, d ? 10 : 7, [0.2, 0.2, 0.2], 0, (H * 0.45) / (rad * 0.66));
   for (let i = 0; i < n; i++) {
     const t = (i + R()) / n, o = outline(t), a = i * 2.39996 + R() * 0.5, out: V3 = [Math.cos(a), Math.sin(a), 0], z = size * (0.75 + 0.45 * R()) * (fir ? 0.55 + 0.6 * o : 0.8 + 0.25 * o), q = Math.max(0, o * rad - z * (fir ? 0.72 : 0.24)) * ((fir ? 0.45 : 0.72) + (fir ? 0.55 : 0.28) * R() ** 0.5), at: V3 = [out[0] * q, out[1] * q, z0 + t * H * (fir ? 0.93 : 0.875)], k = habit === 'broad' ? 0.55 : 0.24;
     // A fir: flat boughs, boughs seen from the side, and twigs that hang down in front of them; its tip stands up.
@@ -322,7 +325,7 @@ function tuft(s: PlantSize, seed: number, d: PlantDetail, k: 'spike' | 'grass' |
     if (k === 'flower' && d) {
       // Each group of flowers is of one kind, a few of them together.
       const c0 = mixed ? own(BLOOM[(R() * BLOOM.length) | 0]) : t, many = d === 2 ? 5 : 4;
-      for (let j = 0; j < many; j++) { const g = R() * 6.28, o = rad * 0.16 * Math.sqrt(R()), x = Math.cos(a) * q * 1.62 + Math.cos(g) * o, y = Math.sin(a) * q * 1.62 + Math.sin(g) * o, out = Math.hypot(x, y) / rad; daisy(leaves, [x, y, s.h * (0.78 + 0.22 * R() - 0.22 * out * out)], unit([x / rad * 0.8 + (R() - 0.5) * 0.7, y / rad * 0.8 + (R() - 0.5) * 0.7, 1]), Math.min(38, Math.max(14, s.h * 0.075)) * (0.8 + 0.4 * R()), own(c0.map((v) => Math.abs(v) * (0.85 + 0.3 * R())) as V3), sw(h), R() * 6); }
+      for (let j = 0; j < many; j++) { const g = R() * 6.28, o = rad * 0.16 * Math.sqrt(R()), x = Math.cos(a) * q * 1.62 + Math.cos(g) * o, y = Math.sin(a) * q * 1.62 + Math.sin(g) * o, out = Math.hypot(x, y) / rad; daisy(leaves, [x, y, s.h * (0.78 + 0.22 * R() - 0.22 * out * out)], unit([x / rad * 0.8 + (R() - 0.5) * 0.7, y / rad * 0.8 + (R() - 0.5) * 0.7, 1]), Math.min(38, Math.max(14, s.h * 0.075)) * (0.8 + 0.4 * R()), (mixed ? own : same)(c0.map((v) => Math.abs(v) * (0.85 + 0.3 * R())) as V3), sw(h), R() * 6); }
       continue;
     }
     if (k === 'flower') { card(leaves, 'flower', [Math.cos(a) * q * 1.5, Math.sin(a) * q * 1.5, h * 0.8], [Math.cos(a + 1), Math.sin(a + 1), 0.25 * R()], [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 1], s.h * 0.9, s.h * 0.9, [0, 0, 1], mixed ? own(BLOOM[(R() * BLOOM.length) | 0].map((c) => c * (0.9 + 0.2 * R())) as V3) : t, sw(h), 0); continue; }

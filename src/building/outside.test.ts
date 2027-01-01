@@ -83,6 +83,12 @@ describe('6.1 what lies outside a house', () => {
     const alone = see({ ...two, yard: [tree] })!; expect(alone.around).toBeNull(); expect(alone.own!.items).toHaveLength(1);
   }, 20000);
 
+  it('keeps a garden with a style when the neighbours change, and makes another one when asked', () => {
+    const garden = (a: Partial<AroundSettings>) => see(withAround(two, { on: false, look: 'med', ...a }))!.garden;
+    const one = garden({});
+    expect(one.some((e) => e.kind === 'urn' || e.kind === 'shrub-lavender')).toBe(true);
+    expect(garden({ seed: 9 })).toBe(one); expect(garden({ turn: 1 })).not.toEqual(one); expect(garden({ look: 'dry' }).some((e) => e.kind === 'lawn')).toBe(false); expect(garden({ look: undefined }).some((e) => e.kind === 'lawn')).toBe(true);
+  });
   it('sits on the ground of the project', () => {
     const d = withAround({ ...two, groundLevel: -450 }), o = see(d)!;
     expect(cars(o.garden)).toBeGreaterThan(0); expect(o.own!.items.find((x) => x.e.kind.startsWith('car'))!.s.car!.z).toBeCloseTo(-450, 0);
@@ -101,6 +107,7 @@ describe('6.1 saving what lies outside', () => {
     const d = emptyBuilding('l'), tree = makeElement('tree-oak', { type: 'point', p: { x: 1, y: 2 }, rot: 0 }, 'a'), path = makeElement('path', { type: 'line', pts: [{ x: 0, y: 0 }, { x: 5, y: 5 }], curved: true }, 'b', { params: { width: 1500 } });
     const x = back({ ...d, around: { ...AROUND_USUAL, kind: 'city', size: 3, side: 180, seed: 77, plan: false }, yard: [tree, path] });
     expect(x.around).toEqual({ on: true, kind: 'city', size: 3, side: -180, seed: 77, garden: true, plan: false }); expect('hide' in x.around!).toBe(false);
+    expect(back({ ...d, around: { ...AROUND_USUAL, look: 'flowers', turn: 3 } }).around).toEqual({ ...AROUND_USUAL, look: 'flowers', turn: 3 }); expect(back({ ...d, around: { ...AROUND_USUAL, look: 'castle', turn: -2 } }).around).toEqual(AROUND_USUAL);
     expect(back({ ...d, around: { ...AROUND_USUAL, hide: false } }).around!.hide).toBe(false); expect('hide' in back({ ...d, around: { ...AROUND_USUAL, hide: true } }).around!).toBe(false); expect(x.yard).toEqual([tree, { ...path, params: { ...makeElement('path', path.geom, 'b').params, ...path.params } }]);
   });
   it('adds nothing to a project without it', () => { const x = back(emptyBuilding('l')); expect('around' in x).toBe(false); expect('yard' in x).toBe(false); });

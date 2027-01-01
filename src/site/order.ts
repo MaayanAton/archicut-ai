@@ -11,4 +11,4 @@ const ORDER: Record<string, number> = {
   parking: 3.5, road: 4, 'street-shared': 4, roundabout: 4, 'curb-ramp': 4.4, crosswalk: 4.5, 'parking-space': 4.5, massing: 7,
 };
 
-export const orderOf = (e: SiteElement) => ORDER[e.kind] ?? (e.kind.startsWith('house-') ? 7 : e.kind.startsWith('car-') ? 6.5 : isZoning(e.kind) ? 0 : lib(e.kind).category === 'plants' ? 15 : 10);
+export const orderOf = (e: SiteElement) => ORDER[e.kind] ?? (e.kind.startsWith('ground-') ? 4.6 : e.kind.startsWith('house-') ? 7 : e.kind.startsWith('car-') ? 6.5 : isZoning(e.kind) ? 0 : lib(e.kind).category === 'plants' ? 15 : 10);

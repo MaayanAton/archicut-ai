@@ -60,6 +60,14 @@ describe('6.1 plants', () => {
     }
   });
 
+  it('a group of flowers has the one colour that was chosen for it, near and far', () => {
+    for (const d of [0, 1, 2] as const) {
+      // The share of points that are clearly red.
+      const reds = (color: string) => { const c = plant('flowers', { dia: 520, h: 370, trunkH: 0, trunkD: 0, paint: paintOf(color, '#6fa35a') }, 1, d).leaves.col; let n = 0; for (let i = 0; i < c.length; i += 3) if (c[i] > 3 * c[i + 1]) n++; return (3 * n) / c.length; };
+      expect(reds('#c93f4a')).toBeGreaterThan(0.2);
+      expect(reds('#f3eee4')).toBe(0);
+    }
+  });
   it('shows the natural leaves for the usual colour, and any other colour as it was chosen', () => {
     expect(paintOf('#5b8f4a', '#5b8f4a').share).toBe(0);
     expect(paintOf('#c02020', '#5b8f4a').share).toBe(1);

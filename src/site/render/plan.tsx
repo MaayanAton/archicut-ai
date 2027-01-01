@@ -248,6 +248,10 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
     } else if (g.type === 'line' && e.kind === 'path-stepping') {
       const s = solidsById.get(e.id);
       node = <g>{s && primsTopView(s.prims, ctx, bw, key)}</g>;
+    } else if (e.kind === 'string-lights') {
+      // 6.1: a cord with bulbs between posts.
+      const way = elementPath(e), at = way.slice(1).flatMap((b, i) => { const a = way[i], n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 650)); return Array.from({ length: n }, (_, k) => ctx.T(v2(a.x + ((b.x - a.x) * (k + 0.5)) / n, a.y + ((b.y - a.y) * (k + 0.5)) / n))); });
+      node = <g stroke={stroke} strokeWidth={lw(0.12)}><path d={pathD(way, ctx, false)} fill="none" />{at.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={Math.max(90 * ctx.k, lw(0.35))} fill={bw ? '#fff' : '#f6d98a'} />)}{way.map((q, i) => { const c = ctx.T(q); return <circle key={`p${i}`} cx={c.x} cy={c.y} r={Math.max(60 * ctx.k, lw(0.3))} fill={bw ? '#333' : e.color} />; })}</g>;
     } else if (g.type === 'line' && e.kind === 'path') {
       node = <path d={pathD(elementOutline(e), ctx, true)} fill={fill} stroke={stroke} strokeWidth={lw(0.25)} />;
     } else if (g.type === 'line') {

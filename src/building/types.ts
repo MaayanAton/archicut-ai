@@ -11,6 +11,7 @@ import type { Measure } from '../measure/model';
 import type { Units } from '../site/units';
 import type { SiteElement } from '../site/types';
 import type { AroundKind } from '../town/around';
+import type { GardenLook } from '../town/ownStyles';
 
 /** Version of the building data inside a project. Raised when the shape changes; see migrate.ts. */
 export const BUILDING_SCHEMA = 1;
@@ -678,6 +679,10 @@ export interface AroundSettings {
   seed: number;
   /** An automatic garden on the project's own plot, as long as nothing was drawn there. */
   garden: boolean;
+  /** The style of that garden; missing = as in the neighbourhood. */
+  look?: GardenLook;
+  /** Another garden of the same style. */
+  turn?: number;
   /** Shown in the plan, and in sections and elevations; missing = yes. */
   plan?: boolean; views?: boolean;
   /** In 3D, neighbours that stand between the camera and the house are left out; missing = yes. */

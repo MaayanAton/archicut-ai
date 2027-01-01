@@ -13,7 +13,7 @@ import { polyArea, rectAround } from '../site/poly';
 import { buildSiteModel, type SiteModel } from '../site/section';
 import type { SiteData, SiteElement } from '../site/types';
 import { AROUND_USUAL } from './around61';
-import type { BuildingData } from './types';
+import type { AroundSettings, BuildingData } from './types';
 import type { BuildingModel, LevelModel } from './model';
 import { entrance } from './tour';
 import { furn } from './furniture';
@@ -49,15 +49,26 @@ const onGround = (d: BuildingData, ids: Set<string>) => d.slabs.filter((s) => id
 /** Floors of the house outside its walls: a deck, a paved yard, the paving around a pool. */
 function paved(d: BuildingData, near: LevelModel[], walls: Vec2[][]): Vec2[][] {
   const ids = new Set(near.map((l) => l.level.id)), floors = [...(d.floorZones ?? []).filter((z) => ids.has(z.levelId) && z.pts.length >= 3).map((z) => z.pts), ...near.flatMap((l) => l.rooms.flatMap((r) => (r.net && r.room.mode === 'manual' ? [r.net] : [])))];
-  return floors.flatMap((f) => { const over = walls.filter((w) => boxesMeet(f, w)); return over.length ? difference(f, over).map((r) => r.outer) : [f]; }).filter((p) => polyArea(p) > 3e5);
+  return beyond(floors, walls);
 }
+/** What of these floors lies outside the walls. */
+const beyond = (floors: Vec2[][], walls: Vec2[][]) => floors.flatMap((f) => { const over = walls.filter((w) => boxesMeet(f, w)); return over.length ? difference(f, over).map((r) => r.outer) : [f]; }).filter((p) => polyArea(p) > 3e5);
 
 /** The house as its garden sees it: outlines, things that stand outside, and its doors. */
 export function houseSeen(d: BuildingData, m: BuildingModel): OwnHouse {
   const near = low(d, m), walls = near.flatMap((l) => l.gross).filter((g) => g.length >= 3), ids = new Set(near.map((l) => l.level.id)), things: Vec2[][] = [];
-  things.push(...onGround(d, ids), ...paved(d, near, walls));
+  const slabs = onGround(d, ids), zones = paved(d, near, walls);
+  things.push(...slabs, ...zones);
   for (const s of d.stairs) if (ids.has(s.levelId)) for (const x of m.solids) if (x.id === s.id) for (const p of x.prims) if (p.t === 'prism') things.push(p.poly);
-  for (const f of d.furniture) if (ids.has(f.levelId)) { if (!furn(f.kind).mount) things.push(rectAround(f.p, f.w, f.d, f.rot)); }
+  const crowns: { c: Vec2; r: number }[] = [];
+  for (const f of d.furniture) if (ids.has(f.levelId)) {
+    const on = furn(f.kind).mount;
+    if (on && on !== 'floor') continue;
+    // (A tree takes the ground of its stem; its crown keeps other trees and corners away.)
+    const tree = f.kind.startsWith('tree-');
+    things.push(rectAround(f.p, tree ? Math.min(f.w, 900) : f.w, tree ? Math.min(f.d, 900) : f.d, f.rot));
+    if (tree) crowns.push({ c: f.p, r: Math.max(f.w, f.d) / 2 });
+  }
   for (const c of d.columns) if (ids.has(c.levelId)) things.push(rectAround(c.p, c.w, c.round ? c.w : c.d, c.rot));
   const inside = (p: Vec2) => walls.some((g) => within(p, g)), door = entrance(d, m), glass: Way[] = [];
   let width = 1000;
@@ -68,7 +79,7 @@ export function houseSeen(d: BuildingData, m: BuildingModel): OwnHouse {
     if (door && Math.hypot(c.x - door.c.x, c.y - door.c.y) < 10) { width = o.s1 - o.s0; continue; }
     glass.push({ c, out: L ? v2(-o.n.x, -o.n.y) : o.n, w: o.s1 - o.s0 });
   }
-  return { walls, things, door: door ? { c: door.c, out: door.out, w: width } : null, glass };
+  return { walls, things, floors: [...beyond(slabs, walls), ...zones], crowns, door: door ? { c: door.c, out: door.out, w: width } : null, glass };
 }
 function within(p: Vec2, poly: Vec2[]): boolean {
   let on = false;
@@ -101,6 +112,9 @@ export function usualSide(d: BuildingData, m: BuildingModel): number {
   return s === -180 ? 180 : s;
 }
 
+/** What is set with the first garden of a project: a style, and the side of its street. Nothing where the surroundings were set before. */
+export const firstGarden = (d: BuildingData, m: BuildingModel): Partial<AroundSettings> => (d.around ? {} : { look: 'modern', side: usualSide(d, m) });
+
 /** The last answers. */
 const latest: { told: string; o: Outside }[] = [];
 /** Everything outside the house, or null: nothing was asked for. (always: then only its plot, for drawing in it.) */
@@ -117,7 +131,9 @@ export function outsideOf(d: BuildingData, m: BuildingModel, always = false): Ou
   const key = JSON.stringify([place, spec.kind, spec.size, Math.round(spec.side), spec.seed, ground]);
   const wish = { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed }, made = a?.on ? arounds(key, () => { let n = 0; return neighbourhoodAround(place, wish, () => `~n${n++}`); }) : null, plot: OwnPlot = made ? made.plot : plotAlone(place, wish);
   const near = (l: Vec2[][]) => l.map((w) => w.map((p) => round(p, 50)));
-  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([key, !!made, near(house.walls), near(house.things), house.door, house.glass]), () => { let n = 0; return ownGarden(plot, house, spec.kind, spec.seed, () => `~g${n++}`); }) : NONE;
+  // (A garden with a style has a number of its own: it stays when the neighbours change.)
+  const like = a?.look ? [a.look, 1, a.turn] : [spec.kind, spec.seed, a?.turn];
+  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([plot, like, near(house.walls), near(house.things), house.crowns, house.door, house.glass]), () => { let n = 0; return ownGarden(plot, house, spec.kind, a.look ? 1 : spec.seed, () => `~g${n++}`, a.look, a.turn); }) : NONE;
   // The kerb of the street is lowered where a driveway of the plot meets it.
   const ramps = made ? [...garden, ...yard].filter((e) => e.kind === 'curb-ramp') : NONE;
   const around = made && towns(`${key}|${JSON.stringify(ramps.map((r) => [r.geom, r.params]))}`, () => ({ made, model: site([...made.elements, ...ramps], ground) }));

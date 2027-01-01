@@ -7,6 +7,7 @@ import type { Project } from '../../document/types';
 import { groundFloor, outsideBox, renderOutsidePlan } from '../../building/render/outside';
 import { renderBuildingPlan, renderPlot } from '../../building/render/plan';
 import { withAround } from '../../building/around61';
+import { firstGarden } from '../../building/outside';
 import { hitTest } from '../../building/edit';
 import type { BuildingModel } from '../../building/model';
 import type { BuildingData } from '../../building/types';
@@ -114,7 +115,7 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
 
   const renew = async () => {
     if (d.yard?.length && !(await confirmDialog('גינה אוטומטית במקום הגינה שצוירה', 'כל מה שצויר בלשונית הזו יוחלף בגינה אוטומטית. אפשר לחזור אחורה בכפתור הביטול.', 'יצירת גינה אוטומטית', true))) return;
-    setData((dd) => { const { yard: _drawn, ...rest } = dd; void _drawn; return withAround(rest, { garden: true }); });
+    setData((dd) => { const { yard: _drawn, ...rest } = dd; void _drawn; return withAround(rest, { garden: true, ...firstGarden(dd, model) }); });
     useSiteUi.getState().select([]);
   };
   // The house itself is in the way of plants that are scattered over the lawn around it.

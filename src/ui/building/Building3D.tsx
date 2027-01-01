@@ -726,6 +726,20 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setPreset('cam');
   };
 
+  /** 6.1: the garden of the house and the house behind it, from above, from the side away from the street. */
+  const seeGarden = () => {
+    const s = st.current;
+    if (!s || walk || s.camera !== s.persp) return;
+    const lot = aroundRef.current?.lot ?? [], { c, R } = s.bounds, xs = lot.map((p) => p.x), ys = lot.map((p) => p.y);
+    const [x0, x1, y0, y1] = lot.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [c.x - R, c.x + R, c.y - R, c.y + R], r = Math.hypot(x1 - x0, y1 - y0) / 2;
+    const side = THREE.MathUtils.degToRad((dataRef.current.around?.side ?? -90) + 180), a = side + 0.62, dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.6).normalize();
+    // (A little towards the garden from the middle of the plot.)
+    const at = new THREE.Vector3((x0 + x1) / 2 + Math.cos(side) * r * 0.16, (y0 + y1) / 2 + Math.sin(side) * r * 0.16, dataRef.current.groundLevel);
+    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    moveTo(at.clone().addScaledVector(dir, r * 2.05), at, true);
+    setPreset('cam');
+  };
+
   /** 6.0: the dollhouse view: no roof and no ceilings, seen from above at an angle, with room names and areas. */
   const dollhouse = () => {
     const s = st.current;
@@ -957,7 +971,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onSeeGarden={seeGarden} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
         {!compact && measuring && (
           <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>
