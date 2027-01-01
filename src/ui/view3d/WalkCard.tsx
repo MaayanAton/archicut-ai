@@ -119,13 +119,13 @@ const spotOf = (e: MouseEvent<SVGSVGElement>): Vec2 | null => { const m = e.curr
 const Ground = ({ models }: { models: SiteModel[] }) => <>{models.flatMap((m, j) => siteShapes(m).map((s) => <path key={`${j}${s.cls}`} d={s.d} className={`s-${s.cls}`} />))}</>;
 
 /** The map of a site: its ground, a dot for every place one can go to, and where one is. */
-export function SiteMap({ model, lots, box, arrow, spots, here, onGo, onPlace }: { model: SiteModel; lots: Vec2[][]; box: MapBox; arrow: RefObject<SVGGElement | null>; spots: (Goal & { c: Vec2 })[]; here: string | null; onGo: (g: Goal) => void; onPlace: (p: Vec2) => void }) {
+export function SiteMap({ model, near, lots, box, arrow, spots, here, onGo, onPlace }: { model: SiteModel; /** The neighbours around it. */ near?: SiteModel; lots: Vec2[][]; box: MapBox; arrow: RefObject<SVGGElement | null>; spots: (Goal & { c: Vec2 })[]; here: string | null; onGo: (g: Goal) => void; onPlace: (p: Vec2) => void }) {
   const f = frameOf(box);
   return (
     <div className="walk-map" data-testid="walk-map">
       <svg viewBox={f.box} style={f.style} aria-hidden="true" data-box={f.box} data-follow="1" className="out" onClick={(e) => { if ((e.target as Element).closest('.s-spot')) return; const p = spotOf(e); if (p) onPlace(p); }}>
         {lots.map((l, i) => <path key={i} d={path(l)} className="s-lot" />)}
-        <Ground models={[model]} />
+        <Ground models={near ? [near, model] : [model]} />
         {spots.map((s) => <circle key={s.id} cx={Math.round(s.c.x)} cy={Math.round(-s.c.y)} r={4 * f.k} className={`s-spot ${s.id === here ? 'on' : ''}`} data-spot={s.id} onClick={() => onGo(s)}><title>{s.name}</title></circle>)}
         <Me arrow={arrow} k={f.k} />
       </svg>

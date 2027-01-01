@@ -1,6 +1,7 @@
 // Creating empty site data and bringing older or incomplete site data up to the current schema.
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
+import { cleanAround } from '../building/around61';
 import { cleanLight } from '../building/light';
 import { v2 } from '../geometry/vec';
 import { DEFAULT_LAYERS, isKnownKind, lib } from './library';
@@ -113,5 +114,6 @@ export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
     if (ms?.length) data.measures = ms; else delete data.measures;
   }
   if ('measureView' in raw) { if (isObj(raw.measureView) && raw.measureView.hide === true) data.measureView = { hide: true }; else delete data.measureView; }
+  if ('around' in raw) { const a = cleanAround(raw.around); if (a) data.around = { ...a, garden: false }; else delete data.around; }
   return { data, dropped };
 }

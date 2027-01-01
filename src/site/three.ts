@@ -10,7 +10,7 @@ import type { SiteData, SiteElement } from './types';
 import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
 import { linAt, primTop } from './prims';
-import { insetPolygon, pointInPoly, segmentInsideIntervals, triangulate } from './poly';
+import { insetPolygon, pointInPoly, segmentInsideIntervals, signedArea, triangulate } from './poly';
 import { lowered } from './streets';
 import { elementOutline } from './outline';
 import { groundGrid } from './drape';
@@ -444,11 +444,20 @@ export function landCuts(model: SiteModel): Vec2[][] {
 /** 6.1: bare earth between the surfaces of a plan. */
 const SOIL = richFinish('soil', '#b49a74');
 /** Terrain as a solid site model: draped top inside the lots (or the site extent) and soil sides. */
-export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { group: THREE.Group; zMin: number; step: number } {
+/** The pieces of ground that a site draws: its plots, or the box of everything. */
+export function groundOutlines(model: SiteModel): Vec2[][] {
+  const lots = model.items.filter((it) => it.e.kind === 'lot').map((it) => elementOutline(it.e)).filter((p) => p.length >= 3), dom = model.terrain.domain;
+  return lots.length ? lots : [[v2(dom.minX, dom.minY), v2(dom.maxX, dom.minY), v2(dom.maxX, dom.maxY), v2(dom.minX, dom.maxY)]];
+}
+
+/** The same pieces, a little smaller: there the ground of the landscape is cut out, so that it does not cover a hollow of the site. */
+export const groundCuts = (model: SiteModel): Vec2[][] => groundOutlines(model).map((o) => insetPolygon(o, 60));
+
+const RIM = richFinish('stone-natural');
+/** rim: the height of the ground around the site, when there are neighbours: where the edge of the site is higher or lower stands a wall. */
+export function terrainGroup(_d: SiteData, model: SiteModel, real = false, rim?: number): { group: THREE.Group; zMin: number; step: number } {
   const t = model.terrain;
-  const lots = model.items.filter((it) => it.e.kind === 'lot').map((it) => elementOutline(it.e)).filter((p) => p.length >= 3);
-  const dom = t.domain;
-  const outlines = lots.length ? lots : [[v2(dom.minX, dom.minY), v2(dom.maxX, dom.minY), v2(dom.maxX, dom.maxY), v2(dom.minX, dom.maxY)]];
+  const dom = t.domain, outlines = groundOutlines(model);
   const size = Math.max(dom.maxX - dom.minX, dom.maxY - dom.minY);
   const step = Math.max(size / 110, 250);
   // Holes where the ground is dug out: ponds, pools and fountains, and the streets between their kerbs.
@@ -471,8 +480,9 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
   const bottom = zMin - 1500;
   for (const ol of outlines) {
     const pos: number[] = [];
+    const wall: number[] = [], out = signedArea(ol) > 0 ? 1 : -1;
     for (let i = 0; i < ol.length; i++) {
-      const a = ol[i], b = ol[(i + 1) % ol.length], pts = grid.breaks(a, b);
+      const a = ol[i], b = ol[(i + 1) % ol.length], pts = grid.breaks(a, b), len = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = ((b.y - a.y) / len) * out * 25, ny = (-(b.x - a.x) / len) * out * 25;
       // Where a street runs out of the site the side is as low as the street.
       for (const g of t.dug) for (const [t0, t1] of segmentInsideIntervals(a, b, g.poly)) for (const u of [t0, t1]) pts.push(v2(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u));
       const at = (p: Vec2) => Math.hypot(p.x - a.x, p.y - a.y);
@@ -482,7 +492,21 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
         if (at(q) - at(p) < 0.01) continue;
         const mid = v2((p.x + q.x) / 2, (p.y + q.y) / 2), low = t.dug.find((g) => pointInPoly(mid, g.poly))?.drop ?? 0, zp = grid.z(p) - low, zq = grid.z(q) - low;
         pos.push(p.x, p.y, bottom, q.x, q.y, bottom, q.x, q.y, zq, p.x, p.y, bottom, q.x, q.y, zq, p.x, p.y, zp);
+        if (rim !== undefined && (Math.abs(zp - rim) > 40 || Math.abs(zq - rim) > 40)) {
+          const px = p.x + nx, py = p.y + ny, qx = q.x + nx, qy = q.y + ny, lp = Math.min(zp, rim) - 100, lq = Math.min(zq, rim) - 100, hp = Math.max(zp, rim), hq = Math.max(zq, rim);
+          // It is seen from the lower side.
+          if (zp + zq > 2 * rim === out > 0) wall.push(px, py, lp, qx, qy, lq, qx, qy, hq, px, py, lp, qx, qy, hq, px, py, hp);
+          else wall.push(px, py, lp, qx, qy, hq, qx, qy, lq, px, py, lp, px, py, hp, qx, qy, hq);
+        }
       }
+    }
+    if (wall.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(boxUV(g, RIM), finishMaterial(RIM));
+      m.receiveShadow = true; m.name = 'rim';
+      group.add(m);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

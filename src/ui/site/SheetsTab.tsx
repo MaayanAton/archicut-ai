@@ -228,6 +228,14 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
                   ? <div className="notice info">{Icons.info}<span>המידות מוסתרות כרגע בכל הפרויקט. <button className="btn sm" onClick={() => setData((dd) => setMeasureView(dd, { hide: false }))}>הצגת המידות</button></span></div>
                   : <Check checked={item.measures !== false} onChange={(v) => setItem(item.id, { measures: v ? undefined : false })}>מידות ומדידות</Check>)}
                 {item.type === 'plan' && <Check checked={item.contours} onChange={(v) => setItem(item.id, { contours: v })}>קווי גובה בתוכנית</Check>}
+                {item.type === 'plan' && d.around?.on && (
+                  <label className="field"><span>השכונה מסביב</span>
+                    <select className="input" value={item.reach ?? 0} onChange={(e) => setItem(item.id, { reach: Number(e.target.value) || undefined })} aria-label="כמה מהשכונה מראים">
+                      <option value={0}>בלי השכונה</option>
+                      {[5, 10, 20, 40, 80].map((m) => <option key={m} value={m * 1000}>עד {m} מ׳ מסביב לשטח</option>)}
+                    </select>
+                  </label>
+                )}
                 {item.type === 'view3d' && (
                   <>
                     <div className="grid2">

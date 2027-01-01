@@ -14,6 +14,8 @@ import { aimed } from '../../site/lights';
 import { elementOutline } from '../../site/outline';
 import { dist, localToWorld, rectAround } from '../../site/poly';
 import { hitElement, elementsInBox, rotateEl, snapPoint, translateEl, type SnapKind, normAngle } from '../../site/edit';
+import { renderOutsidePlan } from '../../building/render/outside';
+import { useSiteOutside } from './useSiteOutside';
 import { renderSitePlan, renderSectionMarks, SELECT_COLOR } from '../../site/render/plan';
 import type { SiteModel } from '../../site/section';
 import { nextSectionLabel } from '../../site/section';
@@ -102,6 +104,8 @@ export function PlanEditor({ project, model, contours, mode, setData, stage, mea
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dialog, setDialog] = useState<null | { t: 'hpoint'; p: Vec2 } | { t: 'mound'; p: Vec2 } | { t: 'text'; p: Vec2 } | { t: 'calib'; a: Vec2; b: Vec2 }>(null);
   const kRef = useRef(1), same = useSame();
+  /** 6.1: the neighbourhood around the site, light, under everything. */
+  const around = useSiteOutside(project.id, d, model), near = mode !== 'topo' && d.around?.plan !== false ? around : null;
   const downAt = useRef<Vec2 | null>(null);
 
   const layerOf = useMemo(() => new Map(d.layers.map((l) => [l.id, l])), [d.layers]);
@@ -460,6 +464,7 @@ export function PlanEditor({ project, model, contours, mode, setData, stage, mea
           return (
             <>
               {stage?.under?.(ctx)}
+              {near && same('around', [near], ctx, (c) => renderOutsidePlan(near, c, { garden: false, around: true }))}
               {d.grid.show && (!stage || d.grid.size * ctx.k >= 6) && renderGrid(d.grid.size, ctx, viewBox(toWorld, size))}
               {bgShown && renderBackground(bgShown, bgCtx(ctx))}
               {same('plan', [d, model, selSet, contours, mode, units], ctx, (c) => renderSitePlan(d, model, c, { selected: selSet, contours, showPoints: mode === 'topo' || d.terrain.showPoints, showSections: mode !== 'sections', fade: mode === 'topo', dimText: (mm) => dimText(mm, units) }))}

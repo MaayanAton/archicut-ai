@@ -16,7 +16,7 @@ import type { SiteModel } from './section';
 import { alongPath, pathPart, sidewalkAt } from './streets';
 import type { SiteElement } from './types';
 import { type Crown, crownsOf, eyesAt, thingsOf, throughCrowns, viewsOver } from './views';
-import { siteParts } from './walk';
+import { joinParts, siteParts } from './walk';
 
 type Group = 'places' | 'water' | 'play' | 'built' | 'street';
 const GROUPS: [Group, string][] = [['places', 'אזורים ורחבות'], ['water', 'מים'], ['play', 'משחק וספורט'], ['built', 'מבנים והצללה'], ['street', 'רחובות']];
@@ -113,9 +113,21 @@ export function siteGoals(model: SiteModel): { levelId: string | null; name: str
 
 // ---------------------------------------------------------------- the world
 
-const worlds = new WeakMap<SiteModel, WalkWorld>();
-/** The site as a world to walk in: as far as its ground reaches. */
-export function siteWorld(model: SiteModel): WalkWorld {
+/** The neighbours of a site, for its walk: what stands there, and the plot they stand around. */
+export interface Nearby { lot: Vec2[]; around: { model: SiteModel } }
+const worlds = new WeakMap<SiteModel, WalkWorld>(), wide = new WeakMap<SiteModel, { near: Nearby; w: WalkWorld }>();
+/** The site as a world to walk in: as far as its ground reaches, and as far as its neighbours do. */
+export function siteWorld(model: SiteModel, near: Nearby | null = null): WalkWorld {
+  if (near) {
+    const hit = wide.get(model);
+    if (hit?.near === near) return hit.w;
+    const own = siteParts(model), far = siteParts(near.around.model), all = [...siteWorld(model).bounds] as Box, B = 2500;
+    for (const l of [...far.dug, ...far.areas.map((a) => a.poly)]) for (const p of l) { all[0] = Math.min(all[0], p.x - B); all[1] = Math.min(all[1], p.y - B); all[2] = Math.max(all[2], p.x + B); all[3] = Math.max(all[3], p.y + B); }
+    // On the plot the ground is that of the site, and around it that of the neighbours.
+    const w = new WalkWorld({ ...joinParts(own, far), ground: (x, y) => (pointInPoly(v2(x, y), near.lot) ? own : far).ground(x, y) }, { all, fine: null });
+    wide.set(model, { near, w });
+    return w;
+  }
   let w = worlds.get(model);
   if (!w) {
     const d = model.terrain.domain, all: Box = [d.minX, d.minY, d.maxX, d.maxY], net = model.terrain.streets, lim = 40000;
@@ -342,7 +354,8 @@ const ON: Record<string, string> = { path: 'בשביל', 'path-stepping': 'בש�
 const areas = new WeakMap<SiteModel, { poly: Vec2[]; kind: string; order: number }[]>();
 
 /** What a place in a site is called, and the goal it belongs to. */
-export function siteWhere(model: SiteModel, p: Vec2): { id: string | null; name: string } {
+export function siteWhere(model: SiteModel, p: Vec2, beside: Nearby | null = null): { id: string | null; name: string } {
+  if (beside && !pointInPoly(p, beside.lot)) { const s = beside.around.model.terrain.streets; return { id: null, name: s && [...s.streets.values()].some((q) => [...q.carriage, ...q.walks].some((c) => pointInPoly(p, c))) ? 'ברחוב' : 'בשכונה' }; }
   const all = siteSights(model);
   let best: SiteGoal | null = null, m = Infinity;
   for (const s of all) if (s.within && s.group !== 'street' && pointInPoly(p, s.outline)) { const a = polyArea(s.outline); if (a < m) { m = a; best = s; } }

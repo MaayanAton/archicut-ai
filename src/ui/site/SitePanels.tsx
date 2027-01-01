@@ -24,6 +24,7 @@ import { useUnits } from '../units';
 import { ZSOURCE_LABELS } from '../../site/terrain';
 import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
+import { SiteAround } from './SiteAround';
 import { UrbanGenerators } from './UrbanPanels';
 import { HousePanel } from './HousePanel';
 import { isStreetKind, StreetPanel } from './StreetPanel';
@@ -250,6 +251,7 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
       <FencePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
       <LightPanel els={els} all={d.elements} model={model} change={lights} onStart={onStart} />
       {canScatterIn(e) && !plot && <ScatterPanel d={d} area={e} setData={setData} />}
+      {e.kind === 'lot' && !garden && <SiteAround d={d} model={model} setData={setData} />}
       {!plot && <UrbanGenerators d={d} e={e} setData={setData} />}
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}
       {g.type === 'point' && (

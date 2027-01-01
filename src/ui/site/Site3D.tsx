@@ -17,7 +17,7 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, landCuts, piecesAt, plainShape, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, groundCuts, landCuts, piecesAt, plainShape, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel, type Prim } from '../../site/prims';
 import { siteSnap } from '../../site/measures';
@@ -27,6 +27,9 @@ import { RulerCard, useRuler } from '../view3d/RulerCard';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
+import { SiteAround } from './SiteAround';
+import { useSiteOutside } from './useSiteOutside';
+import type { ProRequest } from '../view3d/proStore';
 import { planSiteTour, siteGoals, siteStand, siteStart, siteWhere, siteWorld } from '../../site/tour';
 import type { Goal } from '../../building/tour';
 import { setBuildingLook } from '../../building/three';
@@ -39,7 +42,7 @@ import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
-import { nearRadius } from '../../render6/landscape';
+import { finalOutside, OutsideView } from '../../render6/outside';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
@@ -70,6 +73,9 @@ interface St {
   live: Live;
   /** 6.1: who walks through the site. */
   walk: WalkControl;
+  /** 6.1: the neighbours of the site, the box of the site, and the height of the ground around it. */
+  outside: OutsideView;
+  box: THREE.Box3; ground: number;
 }
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
@@ -113,11 +119,22 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const [qKey, setQKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false), 'park');
+  const vizRef = useRef(viz);
+  vizRef.current = viz;
   const sel = useSiteUi((s) => s.sel);
   const dataRef = useRef(d);
   dataRef.current = d;
   const modelRef = useRef(model);
   modelRef.current = model;
+  /** 6.1: the neighbourhood around the site. */
+  const around = useSiteOutside(project.id, d, model), aroundRef = useRef(around);
+  aroundRef.current = around;
+  const [hood, setHood] = useState(false);
+  /** Neighbours that stand in the way of the camera step aside, except for someone who walks (all: for a picture of everything around the camera). */
+  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, all); };
+  /** Where the ground of the landscape is cut out: under the site, and for the streets around it. */
+  const groundNow = () => { const s = st.current, m = modelRef.current; s?.eng.setGroundCuts([...landCuts(m), ...groundCuts(m), ...(s.outside.now?.cuts ?? [])]); };
+  const lampsNow = () => { const s = st.current; s?.eng.setLamps(vizRef.current.lampsOut ? [...siteLamps(modelRef.current), ...(s.outside.now?.lamps ?? [])] : []); };
   /** 6.1: the corners and edges on the ground of the model they were made for. */
   const snapRef = useRef<{ of: SiteModel; geo: SnapGeo } | null>(null);
   const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
@@ -139,8 +156,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
-    const content = new THREE.Group(), batcher = new Batcher(content);
-    eng.scene.add(content, batcher.group, batcher.first);
+    const content = new THREE.Group(), batcher = new Batcher(content), outside = new OutsideView();
+    eng.scene.add(content, batcher.group, batcher.first, outside.group);
     eng.depthFirst = batcher.first;
     const plain = new THREE.Color(0xeef1f4);
     const vp = new THREE.Matrix4(), mark = new StepMark();
@@ -150,14 +167,14 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       arrive: () => eng.arrive(),
     });
     walker.source = {
-      world: () => siteWorld(modelRef.current),
+      world: () => siteWorld(modelRef.current, aroundRef.current),
       stand: (g) => (g.id === START.id ? siteStart(modelRef.current) : siteStand(modelRef.current, g)),
       tour: () => planSiteTour(modelRef.current),
-      where: (p) => { const at = siteWhere(modelRef.current, p); return { levelId: null, roomId: at.id, name: at.name, z: Math.round(p.z / 50) * 50 }; },
+      where: (p) => { const at = siteWhere(modelRef.current, p, aroundRef.current); return { levelId: null, roomId: at.id, name: at.name, z: Math.round(p.z / 50) * 50 }; },
     };
     const fitClip = () => {
       const { c, R } = s.bounds;
-      const reach = Math.max(R * 2.5 + 12000, nearRadius(R) * 1.05 + R);
+      const reach = Math.max(R * 2.5 + 12000, eng.groundR * 1.05 + R);
       const dist = s.camera.position.distanceTo(c);
       if (s.camera === persp) {
         persp.near = walker.on ? 40 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
@@ -174,14 +191,22 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         if (eng.camera !== s.camera) eng.setCamera(s.camera);
         eng.plainBackground = s.camera === ortho ? plain : null;
         eng.refreshNear();
+        aside();
       },
       after() {
         mark.place(markRef.current, persp, el.clientWidth, el.clientHeight, walker.on);
         if (ruler.on) ruler.draw();
         // Where the picture was taken from, for the browser tests: the view-projection matrix.
+        canvas.dataset.around = outside.coming ? 'coming' : outside.now ? 'here' : '';
+        canvas.dataset.aside = String(outside.left);
         canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
       },
-      idle: (ms) => (!batcher.pending ? null : batcher.work(ms) ? 'done' : 'more'),
+      idle(ms) {
+        if (!batcher.pending && !outside.pending) return null;
+        // (The view rests: new neighbours, which someone waits for, may take most of the time.)
+        if (batcher.pending) batcher.work(ms); else outside.work(outside.coming ? ms * 4 : ms);
+        return batcher.pending || outside.pending ? 'more' : 'done';
+      },
       level(dir) {
         const { q: now, autoMove: move } = qRef.current, to = now.choice === 'auto' ? autoStep(project.id, now.mode, dir) : null;
         if (to) move(to);
@@ -189,8 +214,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       waiting: setWaiting,
     });
     eng.onChange = () => live.renew();
-    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker };
+    eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
+    outside.ahead = (o) => eng.ahead(o);
+    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); setHood(false); };
+    eng.onWhole = () => aside(true);
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker, outside, box: new THREE.Box3(), ground: 0 };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
@@ -352,6 +380,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       walker.end();
       controls.dispose();
       batcher.clear();
+      outside.dispose();
       eng.scene.remove(content);
       eng.dispose();
       el.innerHTML = '';
@@ -388,8 +417,12 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
-  /** 6.1: the site for the professional render, at full detail. */
-  const finalScene = async () => { const t = st.current?.terrain; return { roots: t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [], holes: [] }; };
+  /** 6.1: the site for the professional render, at full detail, with what lies around it. */
+  const finalScene: ProRequest['scene'] = async (camera, all) => {
+    const s = st.current, t = s?.terrain, roots: THREE.Object3D[] = t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [];
+    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: around.ground }));
+    return { roots, holes: [] };
+  };
   const fitted = useRef(false);
   const joinedFor = useRef(-1);
   useEffect(() => {
@@ -398,11 +431,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     let tg: ReturnType<typeof terrainGroup> | null = null;
     // 6.0 look: leafy plants (the same sizes as in the plan and the sections), swaying when the quality has wind.
     const q6 = QUALITY[q.mode], low = q.mode === 'performance';
-    if (lastTerrain.current !== model.terrain || !s.terrain || !s.terrain.userData.real) {
+    if (lastTerrain.current !== model.terrain || !s.terrain || s.terrain.userData.rim !== around?.ground) {
       if (s.terrain) { s.eng.scene.remove(s.terrain); s.terrain.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-      tg = terrainGroup(d, model, true);
+      tg = terrainGroup(d, model, true, around?.ground);
       s.terrain = tg.group;
-      s.terrain.userData.real = true;
+      s.terrain.userData.rim = around?.ground;
       s.terrain.userData.step = tg.step;
       s.terrain.userData.zMin = tg.zMin;
       s.eng.scene.add(s.terrain);
@@ -443,15 +476,29 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     // fountains) it is left out too, so it does not show inside the basins. Where a sunk street goes on beyond
     // the site, it opens for the street.
     setGroundHoles([]);
-    s.eng.setGroundCuts(landCuts(model));
-    const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
-    s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
-    s.eng.setLamps(viz.lampsOut ? siteLamps(model) : []);
+    groundNow();
+    const box = s.box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
+    s.ground = around?.ground ?? edgeZ - 60;
+    s.eng.setBounds(b.c, b.R, s.ground, box);
+    lampsNow();
     s.eng.windy = windy;
     if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
     s.walk.renew();
     s.render();
-  }, [model, d, qKey, viz.lampsOut, arrived]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, d, qKey, viz.lampsOut, arrived, around?.ground]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- 6.1: the neighbours around the site ----------
+  useEffect(() => {
+    const s = st.current;
+    if (!s || !qKey) return;
+    s.outside.set(around, { mode: q.mode, wind: s.eng.q.wind, key: String(qKey) });
+    s.eng.setAround(s.outside.area);
+    groundNow(); lampsNow();
+    setHood(s.outside.coming);
+    s.walk.renew();
+    s.eng.changed();
+    s.render();
+  }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment ----------
   useEffect(() => {
@@ -511,6 +558,16 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       s.ortho.updateProjectionMatrix();
       moveTo(target.clone().addScaledVector(dir, R * 4), target, false);
     }
+  };
+
+  /** 6.1: the site and the street before it, from above at an angle (side: where the street passes, degrees in the plan). */
+  const seeAround = (side: number) => {
+    const s = st.current;
+    if (!s || walk || s.camera !== s.persp) return;
+    const a = THREE.MathUtils.degToRad(side - 41), dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.57).normalize(), { c, R } = s.bounds;
+    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    moveTo(c.clone().addScaledVector(dir, R * 2.2 + 30000), c, true);
+    setPreset('cam');
   };
 
   const stopWalk = () => { const s = st.current; s?.walk.end(); if (s) s.controls.enabled = true; setWalk(false); setNews(NOWHERE); };
@@ -658,7 +715,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       <div className="three-wrap">
         <div className="three-host" ref={host} data-testid="site-3d" />
         <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
-        {waiting && <Preparing />}
+        {(waiting || hood) && <Preparing hood={hood} />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
         {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
@@ -666,7 +723,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           <WalkCard
             words={WORDS} place={{ title: news.name ?? 'בשטח', sub: news.z === undefined ? '' : `מפלס ${fmtLevel(news.z)}` }}
             goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
-            map={<SiteMap model={model} lots={lots} box={siteWorld(model).bounds} arrow={arrowRef} spots={spots} here={news.roomId} onGo={goTo} onPlace={goThere} />}
+            map={<SiteMap model={model} lots={lots} box={siteWorld(model).bounds} near={around?.around.model} arrow={arrowRef} spots={spots} here={news.roomId} onGo={goTo} onPlace={goThere} />}
             onGo={goTo}
             onTour={() => { if (!st.current?.walk.startTour()) toast('אין עדיין לאן לסייר. אפשר ללכת בחופשיות בעזרת החיצים.'); }}
             onPause={() => st.current?.walk.pause()} onSkip={(by) => st.current?.walk.skip(by)} onStop={() => st.current?.walk.stop()} onClose={() => startWalk()}
@@ -674,7 +731,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<SiteAround d={d} model={model} setData={setData} onSee={seeAround} />} />}
         {!compact && measuring && <RulerCard ruler={ruler} d={d} setData={setData} kept='"מדידות" בתוכנית ובחתכים.' onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">

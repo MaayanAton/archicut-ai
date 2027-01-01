@@ -7,6 +7,8 @@ import { PAPER_MM, MARGIN, HText, CalibrationRuler, scaleLabel } from '../../dra
 import { addPt, boxH, boxValid, boxW, padBox, type Box, type ViewCtx, makeView } from '../../drawing/viewport';
 import type { SiteData, SiteSheet, SheetItem, SiteElement } from '../types';
 import { lib, makeElement, LIBRARY } from '../library';
+import { siteOutside } from '../around';
+import { outsideBox, renderOutsidePlan } from '../../building/render/outside';
 import { computeSection, type SectionResult, type SiteModel, buildSiteModel } from '../section';
 import { contours } from '../terrain';
 import { renderSitePlan, sitePlanBox, NorthArrow } from './plan';
@@ -36,16 +38,18 @@ export interface ItemGeom { x: number; y: number; w: number; h: number }
 const TITLE_GAP = 8;
 
 /** 6.1: the measurements that an item shows. */
-type Shows = { measures?: boolean };
+type Shows = { measures?: boolean; reach?: number };
+/** 6.1: the neighbourhood that the plan shows around the site. */
+const nearOf = (d: SiteData, model: SiteModel, it?: Shows) => (typeof it?.reach === 'number' && it.reach > 0 ? siteOutside(d, model) : null);
 const planMeasures = (d: SiteData, model: SiteModel, it?: Shows) => (d.measureView?.hide || it?.measures === false ? [] : siteMeasures(d, model));
 const secMeasures = (d: SiteData, model: SiteModel, r: SectionResult, id: string, it?: Shows) => (d.measureView?.hide || it?.measures === false ? [] : siteSectionMeasures(d, model, r, id));
-const reach = (b: Box, pts: Vec2[]): Box => pts.reduce((q, p) => addPt(q, p, 300), b);
+const widen = (b: Box, pts: Vec2[]): Box => pts.reduce((q, p) => addPt(q, p, 300), b);
 
 function planBox(d: SiteData, model: SiteModel, it?: Shows): Box {
-  const b = sitePlanBox(d, model, true);
-  return reach(boxValid(b) ? padBox(b, 1500) : { minX: 0, minY: 0, maxX: 10000, maxY: 10000 }, shownPts(planMeasures(d, model, it)));
+  const b = sitePlanBox(d, model, true), near = nearOf(d, model, it), n = near && outsideBox(near, it!.reach);
+  return widen(boxValid(b) ? padBox(b, 1500) : { minX: 0, minY: 0, maxX: 10000, maxY: 10000 }, [...shownPts(planMeasures(d, model, it)), ...(n ? [v2(n.minX, n.minY), v2(n.maxX, n.maxY)] : [])]);
 }
-const secBox = (d: SiteData, model: SiteModel, r: SectionResult, id: string, it?: Shows): Box => reach(sectionBox(r), shownPts(secMeasures(d, model, r, id, it)));
+const secBox = (d: SiteData, model: SiteModel, r: SectionResult, id: string, it?: Shows): Box => widen(sectionBox(r), shownPts(secMeasures(d, model, r, id, it)));
 
 function legendKinds(d: SiteData): string[] {
   const used = new Set(d.elements.map((e) => e.kind));
@@ -216,11 +220,11 @@ export function buildSiteSheet(d: SiteData, model: SiteModel, s: SiteSheet, opts
       const k = 1 / it.scale;
       const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
       const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
-      const dh = boxH(b) * k;
+      const dh = boxH(b) * k, near = nearOf(d, model, it);
       nodes.push(
         <g key={key}>
           <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} /></clipPath></defs>
-          <g clipPath={`url(#${clipBase}-${idx})`}>{renderSitePlan(d, model, ctx, { contours: it.contours ? cont : null, showPoints: d.terrain.showPoints, showSections: true, dimText: (mm) => dimText(mm, d.units) })}{renderMeasures(planMeasures(d, model, it), ctx)}</g>
+          <g clipPath={`url(#${clipBase}-${idx})`}>{near && renderOutsidePlan(near, ctx, { garden: false, around: true })}{renderSitePlan(d, model, ctx, { contours: it.contours ? cont : null, showPoints: d.terrain.showPoints, showSections: true, dimText: (mm) => dimText(mm, d.units) })}{renderMeasures(planMeasures(d, model, it), ctx)}</g>
           <HText x={it.x + boxW(b) * k} y={it.y + dh + 5.5} size={3.6} bold>{`${it.title || 'תוכנית המתחם'}  ${scaleLabel(it.scale)}`}</HText>
           <ScaleBar x={it.x} y={it.y + dh + 3} scale={it.scale} />
         </g>,

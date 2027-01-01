@@ -104,6 +104,16 @@ const arounds = memo<Around>(3), towns = memo<{ made: Around; model: SiteModel }
 const owns: { garden: SiteElement[]; yard: SiteElement[]; ground: number; model: SiteModel }[] = [];
 const NONE: SiteElement[] = [];
 
+type Wish = Pick<AroundSettings, 'kind' | 'size' | 'side' | 'seed'>;
+const asked = (place: AroundPlace, w: Wish) => JSON.stringify([place, w.kind, w.size, Math.round(w.side), w.seed]);
+/** The neighbours of a plot, remembered: the same wish gives the same neighbours. */
+export const neighbours = (place: AroundPlace, w: Wish): Around => arounds(asked(place, w), () => { let n = 0; return neighbourhoodAround(place, { kind: w.kind, size: w.size, side: w.side, seed: w.seed }, () => `~n${n++}`); });
+/** The same as a site on level ground. ramps: where the kerb of their street is lowered for the plot. */
+export function townOf(place: AroundPlace, w: Wish, ground: number, ramps: SiteElement[] = NONE): { made: Around; model: SiteModel } {
+  const made = neighbours(place, w);
+  return towns(`${asked(place, w)}|${ground}|${JSON.stringify(ramps.map((r) => [r.geom, r.params]))}`, () => ({ made, model: site([...made.elements, ...ramps], ground) }));
+}
+
 /** Where the street in front of a house passes usually: where its entrance looks, but not on the side of a view over water. Degrees in the plan: 0, 90, 180 or −90. */
 export function usualSide(d: BuildingData, m: BuildingModel): number {
   const door = houseSeen(d, m).door, turn = (a: number) => ((Math.round(a / 90) * 90 + 540) % 360) - 180, apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
@@ -137,15 +147,14 @@ export function outsideOf(d: BuildingData, m: BuildingModel, always = false): Ou
   const pts = [...house.walls.flat(), ...house.things.flat()], lot = d.lot.length >= 3 ? d.lot : [], xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), M = 1000;
   const box = pts.length ? [v2(Math.floor(Math.min(...xs) / M) * M, Math.floor(Math.min(...ys) / M) * M), v2(Math.ceil(Math.max(...xs) / M) * M, Math.floor(Math.min(...ys) / M) * M), v2(Math.ceil(Math.max(...xs) / M) * M, Math.ceil(Math.max(...ys) / M) * M), v2(Math.floor(Math.min(...xs) / M) * M, Math.ceil(Math.max(...ys) / M) * M)] : [];
   const place: AroundPlace = { lot, house: lot.length ? lot : box, open: WATER_VIEWS.includes(view) ? [d.viz?.viewDir ?? -90] : [] };
-  const key = JSON.stringify([place, spec.kind, spec.size, Math.round(spec.side), spec.seed, ground]);
-  const wish = { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed }, made = a?.on ? arounds(key, () => { let n = 0; return neighbourhoodAround(place, wish, () => `~n${n++}`); }) : null, plot: OwnPlot = made ? made.plot : plotAlone(place, wish);
+  const wish: Wish = { kind: spec.kind, size: spec.size, side: spec.side, seed: spec.seed }, made = a?.on ? neighbours(place, wish) : null, plot: OwnPlot = made ? made.plot : plotAlone(place, wish);
   const near = (l: Vec2[][]) => l.map((w) => w.map((p) => round(p, 50)));
   // (A garden with a style has a number of its own: it stays when the neighbours change.)
   const like = a?.look ? [a.look, 1, a.turn] : [spec.kind, spec.seed, a?.turn];
   const garden = a?.garden && !yard.length ? gardens(JSON.stringify([plot, like, near(house.walls), near(house.things), house.crowns, house.door, house.glass]), () => named(ownGarden(plot, house, spec.kind, a.look ? 1 : spec.seed, () => '', a.look, a.turn))) : NONE;
   // The kerb of the street is lowered where a driveway of the plot meets it.
   const ramps = made ? [...garden, ...yard].filter((e) => e.kind === 'curb-ramp') : NONE;
-  const around = made && towns(`${key}|${JSON.stringify(ramps.map((r) => [r.geom, r.params]))}`, () => ({ made, model: site([...made.elements, ...ramps], ground) }));
+  const around = made && townOf(place, wish, ground, ramps);
   let own = garden.length || yard.length ? owns.find((o) => o.garden === garden && o.yard === yard && o.ground === ground) : undefined;
   if (!own && (garden.length || yard.length)) { own = { garden, yard, ground, model: site(garden.length ? garden : yard, ground) }; owns.unshift(own); owns.length = Math.min(owns.length, 4); }
   const [a0, , a1] = box.length ? box : [v2(0, 0), v2(0, 0), v2(0, 0)];
