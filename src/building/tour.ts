@@ -4,8 +4,8 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { centroid, pointInPoly, polyArea } from '../site/poly';
-import { lib } from '../site/library';
 import { sidewalkAt } from '../site/streets';
+import { crownsOf, eyesAt, type Sight, thingsOf, throughCrowns, viewsOver } from '../site/views';
 import type { BuildingModel, OpeningModel } from './model';
 import type { Outside } from './outside';
 import type { BuildingData } from './types';
@@ -16,7 +16,8 @@ import { roomViews } from './viewpoints';
 /** Somewhere to go. */
 export interface Goal {
   id: string;
-  kind: 'room' | 'balcony' | 'front' | 'garden' | 'street';
+  /** place: something of a site (site/tour.ts). */
+  kind: 'room' | 'balcony' | 'front' | 'garden' | 'street' | 'place';
   name: string;
   /** null: outside. */
   levelId: string | null;
@@ -42,18 +43,11 @@ export function goals(d: BuildingData, m: BuildingModel, out: Outside | null = n
   return all;
 }
 
-/** Something in the garden that is worth a look: where, how much, and at what height. */
-interface Sight { p: Vec2; worth: number; z: number }
 /** What stands outside on the plot: items of the house, and what is drawn or laid out in its garden. */
 function gardenItems(d: BuildingData, m: BuildingModel, out: Outside | null = null): Sight[] {
   const ground = d.groundLevel ?? 0, low = m.levels.filter((l) => Math.abs(l.level.elevation - ground) < 1300);
   const own = d.furniture.filter((f) => low.some((l) => l.level.id === f.levelId) && !low.some((l) => l.gross.some((g) => pointInPoly(f.p, g)))).map((f) => ({ p: f.p, worth: Math.min(3, 0.6 + (f.w * f.d) / 4e6), z: ground + Math.min(900, f.h / 2) }));
-  for (const { e, s } of out?.own?.items ?? []) {
-    const L = lib(e.kind), g = e.geom, tree = e.kind.startsWith('tree-') || e.kind === 'palm';
-    if (s.car || /^(bollard|lamp|bin|gate|fence|wall|railing|curb|string)/.test(e.kind) || !(['furniture', 'leisure', 'play', 'water', 'built'].includes(L.category) || tree || /^(veg-bed|rock)/.test(e.kind))) continue;
-    if (g.type === 'point') own.push({ p: g.p, worth: tree ? 0.35 : Math.min(3, 0.8 + ((e.params.w ?? 1000) * (e.params.d ?? 1000)) / 4e6), z: ground + 600 }); else if (g.type === 'area') own.push({ p: centroid(g.pts), worth: 1.5, z: ground + 100 });
-  }
-  return own;
+  return out?.own ? [...own, ...thingsOf(out.own).map((q) => ({ ...q, z: ground + q.z }))] : own;
 }
 
 /** The outline of the house in plan and how high it is. */
@@ -106,7 +100,7 @@ export function standAt(d: BuildingData, m: BuildingModel, w: WalkWorld, g: Goal
   }
   const h = houseOf(d, m);
   if (!h) return null;
-  const e = entrance(d, m), door = e?.c ?? v2(h.c.x, h.y0), to = e?.out ?? v2(0, -1), side = v2(-to.y, to.x), eyes = (p: Place) => ({ ...p, z: p.z + EYE });
+  const e = entrance(d, m), door = e?.c ?? v2(h.c.x, h.y0), to = e?.out ?? v2(0, -1), side = v2(-to.y, to.x), eyes = eyesAt;
   if (g.kind === 'front') {
     // Far enough to see the house, a little to the side, so that it is not seen flat; and with nothing before it.
     const far = Math.min(12000, Math.max(5500, h.h * 1.15 + 3000)), look: Point3 = [door.x, door.y, h.ground + Math.min(3000, h.h * 0.42)];
@@ -124,14 +118,14 @@ export function standAt(d: BuildingData, m: BuildingModel, w: WalkWorld, g: Goal
     const net = around?.around?.model.terrain.streets;
     if (!net) return null;
     const a0 = ((around!.around!.made.plot.rot - 90) * Math.PI) / 180, u = v2(Math.cos(a0), Math.sin(a0)), v = v2(-u.y, u.x), hw = Math.abs(v.x) * (h.x1 - h.x0) * 0.5 + Math.abs(v.y) * (h.y1 - h.y0) * 0.5, hd = Math.abs(u.x) * (h.x1 - h.x0) * 0.5 + Math.abs(u.y) * (h.y1 - h.y0) * 0.5;
-    const seen = [-0.75, 0, 0.75].flatMap((k) => [0.35, 0.75].map((z): Place => ({ x: h.c.x + u.x * (hd + 200) + v.x * hw * k, y: h.c.y + u.y * (hd + 200) + v.y * hw * k, z: h.ground + h.h * z }))), leaves = crowns(around!, h);
+    const seen = [-0.75, 0, 0.75].flatMap((k) => [0.35, 0.75].map((z): Place => ({ x: h.c.x + u.x * (hd + 200) + v.x * hw * k, y: h.c.y + u.y * (hd + 200) + v.y * hw * k, z: h.ground + h.h * z }))), leaves = [around!.around!.model, around!.own].flatMap((x) => (x ? crownsOf(x, h.c) : []));
     let best: Stand | null = null, high = -Infinity;
     for (const r of [0, 4000, 8000, 12000, 17000, 23000]) for (let a = -66; a <= 66; a += 6) {
       const t = a0 + (a * Math.PI) / 180, l = hd + 9000 + r, x = h.c.x + Math.cos(t) * l, y = h.c.y + Math.sin(t) * l, place = w.near(x, y, h.ground, 900);
       if (!place || Math.hypot(place.x - x, place.y - y) > 1200 || Math.abs(place.z - h.ground) > 400) continue;
       const walk = sidewalkAt(net, place), road = place.z < h.ground - 90;
       if (!road && !(walk && walk.kerb > 0 && walk.edge > 0)) continue;
-      const eye = eyes(place), cover = seen.reduce((s, q) => s + Math.min(1, w.hidden(eye, q) / 3 + through(eye, q, leaves) / 1500), 0) / seen.length, wide = (2 * hw + 1000) / Math.hypot(place.x - h.c.x, place.y - h.c.y);
+      const eye = eyes(place), cover = seen.reduce((s, q) => s + Math.min(1, w.hidden(eye, q) / 3 + throughCrowns(eye, q, leaves) / 1500), 0) / seen.length, wide = (2 * hw + 1000) / Math.hypot(place.x - h.c.x, place.y - h.c.y);
       // (Not flat from the front, the house as wide as the picture allows, no parked car right before one, and rather not in the middle of the road.)
       const k = 6000 / Math.hypot(place.x - h.c.x, place.y - h.c.y), close = w.hidden(eye, { x: place.x + (h.c.x - place.x) * k, y: place.y + (h.c.y - place.y) * k, z: place.z + 500 });
       const mark = -cover * 4 - Math.min(1, close / 5) * 0.8 - Math.max(0, Math.abs(Math.abs(a) - 30) - 8) / 40 - Math.max(0, wide - 0.95) * 2 - Math.max(0, 0.6 - wide) * 1.5 - (road ? 0.35 : 0);
@@ -141,65 +135,18 @@ export function standAt(d: BuildingData, m: BuildingModel, w: WalkWorld, g: Goal
   }
   return gardenViews(d, m, w, h, around)[n] ?? null;
 }
-/** The crowns of the trees around a house, as upright drums; below them one sees past. */
-function crowns(out: Outside, h: { c: Vec2; ground: number }): { c: Vec2; r: number; lo: number; hi: number }[] {
-  return [...(out.around?.model.items ?? []), ...(out.own?.items ?? [])].flatMap(({ e }) => {
-    if (e.geom.type !== 'point' || lib(e.kind).category !== 'plants' || Math.hypot(e.geom.p.x - h.c.x, e.geom.p.y - h.c.y) > 60000) return [];
-    const q = { ...lib(e.kind).params, ...e.params };
-    return q.trunkH > 800 ? [{ c: e.geom.p, r: q.dia * 0.42, lo: h.ground + q.trunkH * 0.9, hi: h.ground + q.h }] : [];
-  });
-}
-/** How much of a line of sight lies in crowns, mm. */
-function through(a: Place, b: Place, list: ReturnType<typeof crowns>): number {
-  const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
-  let sum = 0;
-  for (const { c, r, lo, hi } of list) {
-    const s = ((c.x - a.x) * dx + (c.y - a.y) * dy) / l, q = Math.abs((c.x - a.x) * dy - (c.y - a.y) * dx) / l, z = a.z + ((b.z - a.z) * s) / l;
-    if (q < r && s > -r && s < l + r && z > lo && z < hi) sum += Math.min(l, s + Math.sqrt(r * r - q * q)) - Math.max(0, s - Math.sqrt(r * r - q * q));
-  }
-  return sum;
-}
-/** Height of the eyes while a place is looked for, mm. */
-const EYE = 1600;
-
 /** The places from which the garden is seen best: most of what stands in it lies in sight, if possible with the house behind it. A second one shows other things. */
 function gardenViews(d: BuildingData, m: BuildingModel, w: WalkWorld, h: NonNullable<ReturnType<typeof houseOf>>, out: Outside | null): Stand[] {
   const items = gardenItems(d, m, out);
   if (!items.length) return [];
   const on = out && (out.around || d.lot.length > 2) ? out.lot : null, xs = on ? on.map((p) => p.x) : items.map((i) => i.p.x), ys = on ? on.map((p) => p.y) : items.map((i) => i.p.y), by = on ? -700 : 5500, step = 2000;
-  const x0 = Math.min(...xs) - by, x1 = Math.max(...xs) + by, y0 = Math.min(...ys) - by, y1 = Math.max(...ys) + by, places: { place: Place; seen: { i: number; a: number; worth: number }[] }[] = [];
+  const x0 = Math.min(...xs) - by, x1 = Math.max(...xs) + by, y0 = Math.min(...ys) - by, y1 = Math.max(...ys) + by, places: Place[] = [];
   for (let y = y0; y <= y1; y += Math.max(step, (y1 - y0) / 24)) for (let x = x0; x <= x1; x += Math.max(step, (x1 - x0) / 24)) {
     if (on && !pointInPoly(v2(x, y), on)) continue;
     const place = w.near(x, y, h.ground, 500);
-    if (!place || Math.abs(place.z - h.ground) > 500 || Math.hypot(place.x - x, place.y - y) > 700) continue;
-    const seen = items.flatMap((q, i) => {
-      const l = Math.hypot(q.p.x - place.x, q.p.y - place.y);
-      if (l < 1800 || l > 20000) return [];
-      // (What one looks at does not hide itself.)
-      const k = Math.max(0, 1 - 900 / l), cover = w.hidden({ ...place, z: place.z + EYE }, { x: place.x + (q.p.x - place.x) * k, y: place.y + (q.p.y - place.y) * k, z: place.z + EYE + (q.z - place.z - EYE) * k });
-      return cover > 5 ? [] : [{ i, a: Math.atan2(q.p.y - place.y, q.p.x - place.x), worth: (q.worth * Math.min(1, l / 3500) * Math.min(1, 9000 / l)) / (1 + cover) }];
-    });
-    if (seen.length) places.push({ place, seen });
+    if (place && Math.abs(place.z - h.ground) <= 500 && Math.hypot(place.x - x, place.y - y) <= 700) places.push(place);
   }
-  const views: Stand[] = [], used = new Set<number>();
-  for (let n = 0; n < 2; n++) {
-    let best: { place: Place; a: number; got: number[] } | null = null, high = 0;
-    for (const { place, seen } of places) {
-      if (views.some((v) => Math.hypot(v.place.x - place.x, v.place.y - place.y) < 6000)) continue;
-      const home = Math.atan2(h.c.y - place.y, h.c.x - place.x);
-      for (let k = 0; k < 16; k++) {
-        const a = (k * Math.PI) / 8, off = (b: number) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
-        let mark = Math.max(0, 1 - off(home) / 1) * 1.1;
-        const got: number[] = [];
-        for (const s of seen) if (off(s.a) < 0.62) { mark += s.worth * (1 - 0.35 * (off(s.a) / 0.62)) * (used.has(s.i) ? 0.1 : 1); if (!used.has(s.i)) got.push(s.i); }
-        if (got.length && mark > high) { high = mark; best = { place, a, got }; }
-      }
-    }
-    if (!best || (n && best.got.length < 2)) break;
-    for (const i of best.got) used.add(i);
-    views.push({ place: best.place, look: [best.place.x + Math.cos(best.a) * 7000, best.place.y + Math.sin(best.a) * 7000, h.ground + 900] });
-  }
-  return views;
+  return viewsOver(w, places, items, { home: (p) => Math.atan2(h.c.y - p.y, h.c.x - p.x), aim: h.ground });
 }
 const closest = (p: Vec2, poly: Vec2[]): Vec2 => {
   let m = Infinity, out = poly[0];
@@ -208,7 +155,7 @@ const closest = (p: Vec2, poly: Vec2[]): Vec2 => {
 };
 
 /** A guided tour: parts that are walked in one go (between them one appears at the next place at once). */
-export interface TourPart { stops: Stop[]; legs: Leg[] }
+export interface TourPart { stops: Stop[]; legs: Leg[]; /** Where one appears, when that is not the first stop itself. */ from?: Stand }
 
 /** How long to stay in a room, seconds, by its size. */
 const stayIn = (area: number) => (area < 6e6 ? 1.6 : area < 14e6 ? 3.2 : 4.4);

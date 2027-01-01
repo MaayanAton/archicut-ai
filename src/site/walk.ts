@@ -5,7 +5,9 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { type Area, type Floor, HEAD, LOW, type WalkParts } from '../building/walk';
 import { lib } from './library';
-import { clipHalfPlane, convexHull } from './poly';
+import { orderOf } from './order';
+import { elementOutline } from './outline';
+import { clipHalfPlane, convexHull, rectAround } from './poly';
 import { type Lin, linAt, type Prim } from './prims';
 import type { SiteModel } from './section';
 import type { SiteElement } from './types';
@@ -48,10 +50,26 @@ function strips(poly: Vec2[], top: Lin): Floor[] {
 
 const middle = (e: SiteElement): Vec2 => { const g = e.geom; if (g.type === 'point') return g.p; if (g.type === 'dim') return g.a; const n = g.pts.length || 1; return g.pts.reduce((s, p) => v2(s.x + p.x / n, s.y + p.y / n), v2(0, 0)); };
 
+/** Ground one walks on rather than on grass, and plants one walks around. */
+const PAVED = new Set(['path', 'path-stepping', 'plaza', 'seating', 'gravel', 'parking', 'sport', 'ground-woodchips', 'ground-pebbles', 'splash-pad']);
+const BEDS = new Set(['planting', 'ground-flowerbed', 'ground-cover']);
+/** Paths, streets and flower beds, in the order in which they lie on each other. */
+function waysOf(model: SiteModel): NonNullable<WalkParts['ways']> {
+  const all: { poly: Vec2[]; as: 'path' | 'road' | 'bed'; order: number }[] = [], net = model.terrain.streets, put = (polys: Vec2[][], as: 'path' | 'road' | 'bed', order: number) => { for (const poly of polys) if (poly.length > 2) all.push({ poly, as, order }); };
+  for (const s of net?.streets.values() ?? []) { put(s.carriage, 'road', 4); put(s.walks, 'path', 4); }
+  for (const l of net?.lanes.values() ?? []) put(l.paving, 'path', 4);
+  for (const c of net?.crossings.values() ?? []) put([rectAround(c.c, c.w, c.d, c.rot)], 'path', 5);
+  for (const { e, s } of model.items) {
+    const as = PAVED.has(e.kind) ? 'path' : BEDS.has(e.kind) ? 'bed' : null;
+    if (as) put(s.surfaces.length ? s.surfaces.map((x) => x.poly) : [elementOutline(e)], as, orderOf(e));
+  }
+  return all.sort((a, b) => a.order - b.order);
+}
+
 /** What one can walk on in a site, and what is in the way there. */
 export function siteParts(model: SiteModel): WalkParts {
   const t = model.terrain, flat = !t.tris.length && !t.mounds.length && !t.pads.length && !t.verts.length;
-  const o: WalkParts = { floors: [], lines: [], areas: [], doors: [], dug: [], ground: flat ? () => t.base : (x, y) => t.z(v2(x, y)) };
+  const o: WalkParts = { floors: [], lines: [], areas: [], doors: [], dug: [], ground: flat ? () => t.base : (x, y) => t.z(v2(x, y)), ways: waysOf(model) };
   // On level ground the carriageways are floors of their own, a kerb lower.
   if (flat) for (const d of t.dug) { o.dug.push(d.poly); o.floors.push({ poly: d.poly, holes: [], z: t.base - d.drop }); }
   const put = (b: Pick<Block, 'poly' | 'lo' | 'hi'>, kind: Area['kind']) => o.areas.push({ poly: b.poly, lo: b.lo, hi: b.hi, kind, out: true });
@@ -103,7 +121,7 @@ function shrunk(poly: Vec2[], k: number): Vec2[] {
 
 /** Several worlds as one: the house, its garden, its neighbourhood. The ground is that of the first. */
 export function joinParts(first: WalkParts, ...more: WalkParts[]): WalkParts {
-  const o: WalkParts = { floors: [...first.floors], lines: [...first.lines], areas: [...first.areas], doors: [...first.doors], dug: [...first.dug], ground: first.ground };
+  const o: WalkParts = { floors: [...first.floors], lines: [...first.lines], areas: [...first.areas], doors: [...first.doors], dug: [...first.dug], ground: first.ground, ways: [first, ...more].flatMap((m) => m.ways ?? []) };
   for (const m of more) { for (const x of m.floors) o.floors.push(x); for (const x of m.lines) o.lines.push(x); for (const x of m.areas) o.areas.push(x); for (const x of m.doors) o.doors.push(x); for (const x of m.dug) o.dug.push(x); }
   return o;
 }

@@ -51,8 +51,8 @@ import { UnitsToggle, Values } from '../measure/MeasurePanel';
 import { fmtLenU } from '../../site/units';
 import { Ruler3D, snap3, spanSizes } from './ruler3d';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
-import type { Move } from '../../building/walker';
-import { keepKeys, moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
+import { moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
+import { fadeOver, StepMark, walkHow, walkKeys, WalkPad } from '../view3d/walkView';
 import { WalkDoors } from '../../render6/walkDoors';
 import { whereAt } from '../../building/walk';
 import { houseWorld, onPlot } from '../../building/walkOut';
@@ -294,22 +294,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       }
     };
 
-    // 6.1: a ring on the floor shows for a moment where one walks to.
-    let mark: { p: THREE.Vector3; at: number } | null = null;
-    const placeMark = () => {
-      const box = markRef.current;
-      if (!box) return;
-      const old = !mark || !walker.on || performance.now() - mark.at > 900;
-      box.style.display = old ? 'none' : '';
-      if (old || !mark) { mark = null; return; }
-      const v = new THREE.Vector3(), w = el.clientWidth, h = el.clientHeight, pts: string[] = [];
-      for (let i = 0; i < 28; i++) {
-        v.set(mark.p.x + 240 * Math.cos((i * Math.PI) / 14), mark.p.y + 240 * Math.sin((i * Math.PI) / 14), mark.p.z + 15).project(persp);
-        if (v.z > 1) { box.style.display = 'none'; return; }
-        pts.push(`${(((v.x + 1) / 2) * w).toFixed(1)},${(((1 - v.y) / 2) * h).toFixed(1)}`);
-      }
-      box.firstElementChild!.setAttribute('points', pts.join(' '));
-    };
+    const mark = new StepMark(), placeMark = () => mark.place(markRef.current, persp, el.clientWidth, el.clientHeight, walker.on);
 
     const ray = new THREE.Raycaster();
     const ndc = (ev: PointerEvent) => { const r = canvas.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); };
@@ -424,7 +409,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (walker.on) {
         if (!turned && click && ev.type === 'pointerup' && ev.button === 0) {
           const p = placeAt(ev);
-          if (p && walker.goTo(p)) { mark = { p: new THREE.Vector3(p.x, p.y, p.z), at: performance.now() }; s.render(); } else if (p) toast('אין דרך ללכת לשם. אפשר לבחור יעד מתוך "מעבר אל…".');
+          if (p && walker.goTo(p)) { mark.set(p.x, p.y, p.z); s.render(); } else if (p) toast('אין דרך ללכת לשם. אפשר לבחור יעד מתוך "מעבר אל…".');
         }
         turned = null; down = null;
         return;
@@ -479,24 +464,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const keyMap: Record<string, Move> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', KeyR: 'u', PageUp: 'u', KeyF: 'd', PageDown: 'd', ShiftLeft: 'run', ShiftRight: 'run' };
-    const kd = (e: KeyboardEvent) => {
-      if (!walker.on || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target as HTMLInputElement | null, tag = t?.tagName, range = tag === 'INPUT' && t!.type === 'range';
-      // A slider keeps the arrows, a text field all keys.
-      if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !range && t!.type !== 'checkbox') || (range && !e.code.startsWith('Key'))) return;
-      if (e.code === 'Space' && tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'SUMMARY' && walker.task?.kind === 'tour') { walker.pause(); e.preventDefault(); e.stopPropagation(); return; }
-      const k = keyMap[e.code];
-      if (!k) return;
-      if (k !== 'run' && walker.who.path) walker.stop();
-      walker.who.keys.add(k); e.preventDefault(); e.stopPropagation();
-    };
-    const ku = (e: KeyboardEvent) => { const k = keyMap[e.code]; if (k) walker.who.keys.delete(k); };
-    // Keys that are held while the window loses the focus are let go.
-    const quiet = () => walker.who.keys.clear();
-    window.addEventListener('blur', quiet);
-    window.addEventListener('keydown', kd, true);
-    window.addEventListener('keyup', ku);
+    const freeKeys = walkKeys(walker);
 
     const ro = new ResizeObserver(() => resize());
     const resize = () => {
@@ -515,9 +483,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      window.removeEventListener('keydown', kd, true);
-      window.removeEventListener('keyup', ku);
-      window.removeEventListener('blur', quiet);
+      freeKeys();
       walker.end(); doors.reset();
       controls.dispose();
       batcher.clear();
@@ -796,24 +762,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   // 6.1: the map is there now: its arrow too.
   useEffect(() => { if (walk) st.current?.walk.show(); }, [walk, model]);
   // How one walks.
-  useEffect(() => {
-    const who = st.current?.walk.who;
-    if (!who) return;
-    who.speed = how.speed * 1000; who.things = how.things;
-    who.grow(how.eye);
-    if (how.fly !== who.fly) { if (how.fly) { st.current!.walk.stop(); who.fly = true; } else who.land(); }
-  }, [how, project.id]);
-  const hold = (k: Move) => {
-    const go = () => { const w = st.current?.walk; if (!w) return; if (w.who.path) w.stop(); w.who.keys.add(k); }, stop = () => st.current?.walk.who.keys.delete(k);
-    return { onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); go(); }, onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop, onContextMenu: (e: React.MouseEvent) => e.preventDefault() };
-  };
-  /** Darkens the picture for a moment: a jump from one place to another is not seen. */
-  function fade(fn: () => void) {
-    const el = fadeRef.current;
-    if (!el) { fn(); return; }
-    el.classList.add('on');
-    window.setTimeout(() => { fn(); window.setTimeout(() => el.classList.remove('on'), 60); }, 190);
-  }
+  useEffect(() => walkHow(st.current?.walk, how), [how, project.id]);
+  function fade(fn: () => void) { fadeOver(fadeRef.current, fn); }
 
   // 6.0: keyboard: T = top view, Esc leaves the walkthrough (only in the full 3D tab).
   useEffect(() => {
@@ -959,17 +909,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         {!waiting && !hood && left.coming > 0 && <div className="models-wait" role="status"><i aria-hidden="true" />מביא את הרהיטים המפורטים…</div>}
         {!waiting && !hood && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
-        {walk && (
-          <div className="walk-pad" aria-label="שליטה בסיור" onMouseDown={keepKeys}>
-            <button className="btn icon" aria-label="פנייה שמאלה" {...hold('tl')}>↶</button>
-            <button className="btn icon" aria-label="קדימה" {...hold('f')}>▲</button>
-            <button className="btn icon" aria-label="פנייה ימינה" {...hold('tr')}>↷</button>
-            <button className="btn icon" aria-label="צעד שמאלה" {...hold('l')}>◀</button>
-            <button className="btn icon" aria-label="אחורה" {...hold('b')}>▼</button>
-            <button className="btn icon" aria-label="צעד ימינה" {...hold('r')}>▶</button>
-            {how.fly && <><button className="btn icon" aria-label="למעלה" {...hold('u')}>⤒</button><span /><button className="btn icon" aria-label="למטה" {...hold('d')}>⤓</button></>}
-          </div>
-        )}
+        {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
         {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
         {walk && !compact && (
           <WalkCard

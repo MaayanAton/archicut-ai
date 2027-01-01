@@ -47,11 +47,13 @@ export interface WalkParts {
   /** Where there is no ground: under the rooms that stand on it, and below them. */
   dug: Vec2[][];
   ground: (x: number, y: number) => number;
+  /** Paths, carriageways and flower beds on the ground, the later ones over the earlier; everything else is grass. (Without any all ground is alike.) */
+  ways?: { poly: Vec2[]; as: 'path' | 'road' | 'bed' }[];
 }
 
 export type Box = [number, number, number, number];
-/** How far one can go (x0, y0, x1, y1), and the part of it where ways are found to the nearest 10 cm; farther away they are found more coarsely. */
-export interface Reach { all: Box; fine: Box }
+/** How far one can go (x0, y0, x1, y1), and the part of it where ways are found to the nearest 10 cm; farther away (null: everywhere) they are found more coarsely. */
+export interface Reach { all: Box; fine: Box | null }
 const boxOf = (p: Vec2[], by = 0): Box => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of p) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } return [x0 - by, y0 - by, x1 + by, y1 + by]; };
 /** Even-odd test: is the place inside the outline? */
 const inside = (x: number, y: number, p: Vec2[]) => {
@@ -177,7 +179,7 @@ export class WalkWorld {
   private nav: Nav | null = null;
   private far: Nav | null = null;
   /** Where the fine net of ways reaches. */
-  private readonly fine: Box;
+  private readonly fine: Box | null;
 
   constructor(parts: WalkParts, reach: number | Reach = YARD) {
     this.parts = { ...parts, floors: parts.floors.filter((f) => f.poly.length > 2), areas: parts.areas.filter((a) => a.poly.length > 2) };
@@ -301,6 +303,20 @@ export class WalkWorld {
     return Infinity;
   }
 
+  /** Where a look meets the ground or a floor, or a little before the first thing in its way; null: nowhere in reach. */
+  aims(o: Place, d: Place, far = 250000): Place | null {
+    const flat = Math.hypot(d.x, d.y), met = Math.min(far, this.meets(o, d, far)), [x0, y0, x1, y1] = this.bounds, step = 110 / Math.max(0.05, Math.min(1, flat));
+    for (let s = 0; s < met; s += step) {
+      const x = o.x + d.x * s, y = o.y + d.y * s, z = o.z + d.z * s, g = this.below(x, y, z + step * Math.abs(d.z) + 60);
+      if (z <= g) return { x: Math.max(x0 + 500, Math.min(x1 - 500, x)), y: Math.max(y0 + 500, Math.min(y1 - 500, y)), z: g };
+    }
+    if (met >= far) return null;
+    const s = Math.max(0, met - 650 / (flat || 1)), x = o.x + d.x * s, y = o.y + d.y * s;
+    return { x, y, z: this.below(x, y, Math.max(this.parts.ground(x, y) + 400, o.z - 1200)) };
+  }
+
+  /** Is this a path, a sidewalk, a square? (Not: a floor of something built.) */
+  paved(p: Place): boolean { return this.netAt([p]).paved(p); }
   /** The nearest place with room to stand, at about the height z; null: there is none within reach. */
   near(x: number, y: number, z: number, reach = 2000): Place | null { return this.netAt([v2(x, y)]).near(x, y, z, reach); }
   /** The way from one place to another as a line of places; null: there is none. */
@@ -309,11 +325,11 @@ export class WalkWorld {
   nearest(from: Place, stops: Place[]): { to: number; way: Place[] } | null { return this.netAt([from, ...stops]).nearest(from, stops); }
 
   /** The net of ways is made when it is first needed (about a tenth of a second). */
-  get graph(): Nav { return (this.nav ??= new Nav(this.parts, this.fine)); }
+  get graph(): Nav { return this.fine ? (this.nav ??= new Nav(this.parts, this.fine)) : this.wide; }
   /** Can one go farther than the fine net? Then a coarser one leads there. */
-  private get wider() { return this.bounds.some((v, i) => Math.abs(v - this.fine[i]) > 1); }
+  private get wider() { const { fine } = this; return !fine || this.bounds.some((v, i) => Math.abs(v - fine[i]) > 1); }
   private get wide(): Nav { return (this.far ??= new Nav(this.parts, this.bounds, MOST_FAR, 150)); }
-  private netAt(places: Vec2[]): Nav { const [x0, y0, x1, y1] = this.fine, by = 400; return !this.wider || places.every((p) => p.x > x0 + by && p.x < x1 - by && p.y > y0 + by && p.y < y1 - by) ? this.graph : this.wide; }
+  private netAt(places: Vec2[]): Nav { const { fine } = this; if (!fine) return this.wide; const [x0, y0, x1, y1] = fine, by = 400; return !this.wider || places.every((p) => p.x > x0 + by && p.x < x1 - by && p.y > y0 + by && p.y < y1 - by) ? this.graph : this.wide; }
 }
 
 // ---------------------------------------------------------------- finding the way
@@ -324,6 +340,8 @@ const TIGHT = 1, OVER = 2, THROUGH = 3, NEVER = 4;
 const COST = [1, 9, 24, 70];
 /** What a free place costs by the room around it, in squares: ways keep to the middle where they can. */
 const TIDY = [3, 2.6, 1.9, 1.5, 1.25, 1.1, 1.03, 1];
+/** What a place costs by what one walks on: a floor, a path, grass, a carriageway (one rather takes the sidewalk), a flower bed. */
+const PATH = 1, GRASS = 2, ROAD = 3, BED = 4, TREAD = [1, 1, 1.9, 2.3, 6];
 /** Room for a person beside a wall in the net, a little less than when walking freely; and the least. */
 const LEAN = 195, LEAST = 125;
 /** To the eight sides. */
@@ -350,6 +368,8 @@ class Nav {
   private readonly soil: Uint8Array;
   private readonly bar: Uint8Array;
   private readonly room: Uint8Array;
+  /** What the ground is like there. */
+  private readonly tread: Uint8Array;
 
   constructor(o: WalkParts, [x0, y0, x1, y1]: Box, most = MOST, least = 100) {
     // (Coarser for large projects, so that they stay quick.)
@@ -380,8 +400,13 @@ class Nav {
     }
     this.size = n; this.next = next.subarray(0, n); this.cell = cell.subarray(0, n); this.z = z.subarray(0, n);
     this.soil = new Uint8Array(n).fill(1, built);
-    const bar = (this.bar = new Uint8Array(n)), room = (this.room = new Uint8Array(n));
+    const bar = (this.bar = new Uint8Array(n)), room = (this.room = new Uint8Array(n)), tread = (this.tread = new Uint8Array(n));
     this.block(o);
+    if (o.ways?.length) {
+      tread.fill(GRASS, built);
+      // (Floors are as good as paths, but a carriageway may be a floor of its own.)
+      for (const { poly, as } of o.ways) this.fill([poly], (i) => { for (let k = first[i]; k >= 0; k = this.next[k]) if (as === 'road' ? Math.abs(z[k] - o.ground(x0 + ((i % w) + 0.5) * c, y0 + (Math.floor(i / w) + 0.5) * c)) < 220 : k >= built) tread[k] = as === 'path' ? PATH : as === 'road' ? ROAD : BED; });
+    }
     // The room around every place. (Most of the garden is plain: its squares have one place each, all alike.)
     const plain = new Uint8Array(w * h);
     for (let i = 0; i < plain.length; i++) { const k = first[i]; if (k >= built && this.next[k] < 0 && !bar[k]) plain[i] = 1; }
@@ -470,10 +495,11 @@ class Nav {
     return m <= reach + 1500 ? best : -1;
   }
   near(x: number, y: number, z: number, reach: number): Place | null { const k = this.find(x, y, z, reach, 400); return k < 0 ? null : this.pos(k); }
+  paved(p: Place): boolean { const k = this.find(p.x, p.y, p.z, 300); return k >= 0 && this.tread[k] === PATH; }
 
   /** Looks for ways from a place (A* with a goal, else to every place) until `done` says it is enough. */
   private search(s: number, goal: number, done: (k: number, cost: number) => boolean): { cost: Float32Array; back: Int32Array } {
-    const { size: n, c, z, bar, room } = this, cost = new Float32Array(n).fill(Infinity), back = new Int32Array(n).fill(-1), shut = new Uint8Array(n), heap = new Heap();
+    const { size: n, c, z, bar, room, tread } = this, cost = new Float32Array(n).fill(Infinity), back = new Int32Array(n).fill(-1), shut = new Uint8Array(n), heap = new Heap();
     const E = goal >= 0 ? this.pos(goal) : null, w = this.w;
     const left = (k: number) => { if (!E) return 0; const i = this.cell[k]; return Math.hypot(this.x0 + ((i % w) + 0.5) * c - E.x, this.y0 + (Math.floor(i / w) + 0.5) * c - E.y); };
     cost[s] = 0; heap.push(s, left(s));
@@ -485,7 +511,7 @@ class Nav {
       for (const [dx, dy, l] of WAYS) {
         const q = this.beside(k, dx, dy);
         if (q < 0 || shut[q]) continue;
-        const v = cost[k] + l * c * (bar[q] ? COST[bar[q]] : TIDY[room[q]]) + 0.6 * Math.abs(z[q] - z[k]);
+        const v = cost[k] + l * c * (bar[q] ? COST[bar[q]] : TIDY[room[q]]) * TREAD[tread[q]] + 0.6 * Math.abs(z[q] - z[k]);
         if (v < cost[q]) { cost[q] = v; back[q] = k; heap.push(q, v + left(q)); }
       }
     }
@@ -515,12 +541,12 @@ class Nav {
 
   /** Can one walk straight from one place to another, with as much room on both sides? */
   private straight(a: number, b: number): boolean {
-    const { w, c, room, bar } = this, A = this.pos(a), B = this.pos(b), m = Math.max(1, Math.ceil((Math.hypot(B.x - A.x, B.y - A.y) / c) * 2)), need = Math.min(3, room[a], room[b]), most = Math.max(bar[a], bar[b]);
+    const { w, c, room, bar, tread } = this, rough = Math.max(PATH, tread[a], tread[b]), A = this.pos(a), B = this.pos(b), m = Math.max(1, Math.ceil((Math.hypot(B.x - A.x, B.y - A.y) / c) * 2)), need = Math.min(3, room[a], room[b]), most = Math.max(bar[a], bar[b]);
     let k = a;
     for (let i = 1; i <= m; i++) {
       const x = A.x + ((B.x - A.x) * i) / m, y = A.y + ((B.y - A.y) * i) / m, at = this.cell[k];
       const to = this.beside(k, Math.floor((x - this.x0) / c) - (at % w), Math.floor((y - this.y0) / c) - Math.floor(at / w));
-      if (to < 0 || room[to] < need || bar[to] > most) return false;
+      if (to < 0 || room[to] < need || bar[to] > most || tread[to] > rough) return false;
       k = to;
     }
     return k === b;

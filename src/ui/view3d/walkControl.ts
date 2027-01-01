@@ -9,8 +9,8 @@ import { Walker } from '../../building/walker';
 
 /** What the walker is busy with. */
 export interface WalkTask { kind: 'go' | 'tour'; name: string; /** Which stop of how many. */ n?: number; of?: number; paused?: boolean }
-/** Where the walker is; spot: what part of the outside. */
-export interface Here { levelId: string | null; roomId: string | null; spot?: 'garden' | 'street' | 'around' }
+/** Where the walker is; spot: what part of the outside. In a site: what the place is called, and its height (to 5 cm). */
+export interface Here { levelId: string | null; roomId: string | null; spot?: 'garden' | 'street' | 'around'; name?: string; z?: number }
 export interface WalkNews extends Here { task: WalkTask | null }
 
 /** What there is to walk in: a building, or a site. */
@@ -153,7 +153,7 @@ export class WalkControl {
     who.paused = true;
     this.h.fade(() => {
       if (this.tour !== tour || tour.part !== i) return;
-      this.put(p.stops[0]);
+      this.put(p.from ?? p.stops[0]);
       who.go(p.legs);
       if (at && who.path) who.jump(who.path.marks[Math.min(at, p.legs.length - 1)]);
       this.show(); this.tell();

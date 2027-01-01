@@ -16,7 +16,12 @@ export const SPEEDS = [{ v: 0.8, label: 'איטי' }, { v: 1.4, label: 'רגיל
 
 export interface WalkSettings { speed: number; eye: number; fly: boolean; things: boolean }
 
+/** What the card says where a house and a site differ. */
+export interface WalkWords { go: string; tour: string; things: string; speeds: { v: number; label: string }[] }
+const HOUSE: WalkWords = { go: 'מעבר אל חדר', tour: 'סיור מודרך: מחזית הבית דרך כל החדרים והקומות', things: 'עצירה ליד רהיטים', speeds: SPEEDS };
+
 interface Props {
+  words?: WalkWords;
   place: { title: string; sub: string };
   goals: { levelId: string | null; name: string; list: Goal[] }[];
   task: WalkTask | null;
@@ -37,7 +42,7 @@ const PLAY = 'M7 4.5v15l12-7.5z', PAUSE = 'M6 5h4v14H6zM14 5h4v14h-4z', STOP = '
 /** A button that is clicked with the mouse does not take the keys: the arrows and the space bar still belong to the walk. */
 export const keepKeys = (e: MouseEvent) => { if ((e.target as Element).closest('button')) e.preventDefault(); };
 
-export function WalkCard({ place, goals, task, map, settings: s, set, onGo, onTour, onPause, onSkip, onStop, onClose }: Props) {
+export function WalkCard({ words = HOUSE, place, goals, task, map, settings: s, set, onGo, onTour, onPause, onSkip, onStop, onClose }: Props) {
   // On a phone the card starts as one line, so that the picture stays free.
   const [open, setOpen] = useState(() => window.innerWidth > 720);
   const all = goals.flatMap((g) => g.list), many = all.length > 1;
@@ -65,22 +70,22 @@ export function WalkCard({ place, goals, task, map, settings: s, set, onGo, onTo
         {map}
         <div className="walk-go">
           {many && (
-            <select className="input" value="" aria-label="מעבר אל חדר" onChange={(e) => { const g = all.find((x) => x.id === e.target.value); e.target.blur(); if (g) onGo(g); }}>
+            <select className="input" value="" aria-label={words.go} onChange={(e) => { const g = all.find((x) => x.id === e.target.value); e.target.blur(); if (g) onGo(g); }}>
               <option value="">מעבר אל…</option>
               {goals.map((l) => <optgroup key={l.levelId ?? 'out'} label={l.name}>{l.list.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</optgroup>)}
             </select>
           )}
-          {task?.kind !== 'tour' && <button className="btn sm primary" onClick={onTour} title="סיור מודרך: מחזית הבית דרך כל החדרים והקומות">{Icons.film} סיור אוטומטי</button>}
+          {task?.kind !== 'tour' && <button className="btn sm primary" onClick={onTour} title={words.tour}>{Icons.film} סיור אוטומטי</button>}
         </div>
         <details className="walk-more">
           <summary>הגדרות הליכה</summary>
           <div className="walk-opts" role="group" aria-label="הגדרות הסיור">
-            <Seg value={s.speed} options={SPEEDS} onChange={(v) => set({ speed: v })} ariaLabel="מהירות הליכה" />
+            <Seg value={s.speed} options={words.speeds} onChange={(v) => set({ speed: v })} ariaLabel="מהירות הליכה" />
             <label className="env-row tight"><span>גובה העיניים</span>
               <input type="range" min={900} max={2000} step={10} value={s.eye} aria-label="גובה העיניים" onChange={(e) => set({ eye: Number(e.target.value) })} />
               <output>{(s.eye / 1000).toFixed(2)} מ׳</output>
             </label>
-            <Check checked={s.things} onChange={(v) => set({ things: v })}>עצירה ליד רהיטים</Check>
+            <Check checked={s.things} onChange={(v) => set({ things: v })}>{words.things}</Check>
             <Check checked={s.fly} onChange={(v) => set({ fly: v })}>מצב מעוף (גם דרך קירות)</Check>
           </div>
         </details>
@@ -113,14 +118,15 @@ const frameOf = ([x0, y0, x1, y1]: MapBox) => { const w = x1 - x0, h = y1 - y0, 
 const spotOf = (e: MouseEvent<SVGSVGElement>): Vec2 | null => { const m = e.currentTarget.getScreenCTM(); if (!m) return null; const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return { x: p.x, y: -p.y }; };
 const Ground = ({ models }: { models: SiteModel[] }) => <>{models.flatMap((m, j) => siteShapes(m).map((s) => <path key={`${j}${s.cls}`} d={s.d} className={`s-${s.cls}`} />))}</>;
 
-/** The map of a site. */
-export function SiteMap({ model, lots, box, arrow, onPlace }: { model: SiteModel; lots: Vec2[][]; box: MapBox; arrow: RefObject<SVGGElement | null>; onPlace: (p: Vec2) => void }) {
+/** The map of a site: its ground, a dot for every place one can go to, and where one is. */
+export function SiteMap({ model, lots, box, arrow, spots, here, onGo, onPlace }: { model: SiteModel; lots: Vec2[][]; box: MapBox; arrow: RefObject<SVGGElement | null>; spots: (Goal & { c: Vec2 })[]; here: string | null; onGo: (g: Goal) => void; onPlace: (p: Vec2) => void }) {
   const f = frameOf(box);
   return (
     <div className="walk-map" data-testid="walk-map">
-      <svg viewBox={f.box} style={f.style} aria-hidden="true" data-box={f.box} data-follow="1" className="out" onClick={(e) => { const p = spotOf(e); if (p) onPlace(p); }}>
+      <svg viewBox={f.box} style={f.style} aria-hidden="true" data-box={f.box} data-follow="1" className="out" onClick={(e) => { if ((e.target as Element).closest('.s-spot')) return; const p = spotOf(e); if (p) onPlace(p); }}>
         {lots.map((l, i) => <path key={i} d={path(l)} className="s-lot" />)}
         <Ground models={[model]} />
+        {spots.map((s) => <circle key={s.id} cx={Math.round(s.c.x)} cy={Math.round(-s.c.y)} r={4 * f.k} className={`s-spot ${s.id === here ? 'on' : ''}`} data-spot={s.id} onClick={() => onGo(s)}><title>{s.name}</title></circle>)}
         <Me arrow={arrow} k={f.k} />
       </svg>
     </div>

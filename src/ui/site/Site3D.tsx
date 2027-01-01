@@ -4,13 +4,13 @@
 
 import { addStillToSheets, stillForSheet } from '../view3d/studioSheet';
 import { itemSize, sheetArea } from '../../site/render/sheet';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
-import { v2 } from '../../geometry/vec';
+import { type Vec2, v2 } from '../../geometry/vec';
 import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import type { SiteData, SiteElement } from '../../site/types';
@@ -23,13 +23,8 @@ import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
-import { elementPath } from '../../site/outline';
-import { closestOnSegment } from '../../site/poly';
-
-/** Streets and paths a walkthrough can start on. */
-const WALKWAYS = new Set(['road', 'street-shared', 'path', 'path-stepping']);
-
-/** Kinds whose ground is dug out (basins). */
+import { planSiteTour, siteGoals, siteStand, siteStart, siteWhere, siteWorld } from '../../site/tour';
+import type { Goal } from '../../building/tour';
 import { setBuildingLook } from '../../building/three';
 import { onTextureLoaded, setTextureQuality } from '../../materials/three';
 import { setSurfaceDetail } from '../../surface/store';
@@ -44,6 +39,9 @@ import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
 import { Studio, type PathDriver } from '../view3d/Studio';
+import { moveArrow, SiteMap, WalkCard, type WalkSettings, type WalkWords } from '../view3d/WalkCard';
+import { WalkControl, type WalkNews } from '../view3d/walkControl';
+import { fadeOver, StepMark, walkHow, walkKeys, WalkPad } from '../view3d/walkView';
 
 type SProject = Extract<Project, { type: 'site' }>;
 
@@ -64,7 +62,8 @@ interface St {
   /** 6.1: the elements joined by material, and what is drawn when. */
   batcher: Batcher;
   live: Live;
-  updateWalk?: () => void;
+  /** 6.1: who walks through the site. */
+  walk: WalkControl;
 }
 
 const PRESETS: { v: ViewPreset; label: string }[] = [
@@ -76,7 +75,9 @@ const PRESETS: { v: ViewPreset; label: string }[] = [
   { v: 'west', label: 'ממערב' },
 ];
 
-const SPEEDS = [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }];
+const WORDS: WalkWords = { go: 'מעבר אל מקום', tour: 'סיור מודרך בין המקומות המעניינים', things: 'עצירה ליד ספסלים ומתקנים', speeds: [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }] };
+const START: Goal = { id: 'start', kind: 'place', levelId: null, name: 'תחילת הסיור' };
+const NOWHERE: WalkNews = { levelId: null, roomId: null, task: null };
 
 type Panel = null | 'env' | 'cams' | 'studio';
 
@@ -92,8 +93,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const [walk, setWalk] = useState(false);
   const [night, setNight] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [speed, setSpeed] = useState(1.4);
-  const [eyeH, setEyeH] = useState(1600);
+  const [how, setHow] = useState<WalkSettings>({ speed: 1.4, eye: 1600, fly: false, things: true });
+  const [news, setNews] = useState<WalkNews>(NOWHERE);
+  const arrowRef = useRef<SVGGElement>(null);
+  const fadeRef = useRef<HTMLDivElement>(null);
+  const markRef = useRef<SVGSVGElement>(null);
   const [q, chooseQ, autoMove] = useQualityChoice();
   const qRef = useRef({ q, autoMove });
   qRef.current = { q, autoMove };
@@ -105,9 +109,6 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   dataRef.current = d;
   const modelRef = useRef(model);
   modelRef.current = model;
-  const walkRef = useRef({ on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set<string>(), speed: 1.4, eye: 1600, last: 0 });
-  walkRef.current.speed = speed;
-  walkRef.current.eye = eyeH;
   const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   // ---------- renderer, once ----------
@@ -130,12 +131,24 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     eng.scene.add(content, batcher.group, batcher.first);
     eng.depthFirst = batcher.first;
     const plain = new THREE.Color(0xeef1f4);
+    const vp = new THREE.Matrix4(), mark = new StepMark();
+    const walker = new WalkControl({
+      camera: persp, draw: () => live.request(), news: setNews, fade: (fn) => fadeOver(fadeRef.current, fn),
+      moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
+      arrive: () => eng.arrive(),
+    });
+    walker.source = {
+      world: () => siteWorld(modelRef.current),
+      stand: (g) => (g.id === START.id ? siteStart(modelRef.current) : siteStand(modelRef.current, g)),
+      tour: () => planSiteTour(modelRef.current),
+      where: (p) => { const at = siteWhere(modelRef.current, p); return { levelId: null, roomId: at.id, name: at.name, z: Math.round(p.z / 50) * 50 }; },
+    };
     const fitClip = () => {
       const { c, R } = s.bounds;
       const reach = Math.max(R * 2.5 + 12000, nearRadius(R) * 1.05 + R);
       const dist = s.camera.position.distanceTo(c);
       if (s.camera === persp) {
-        persp.near = walkRef.current.on ? 40 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
+        persp.near = walker.on ? 40 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
         persp.far = Math.max(persp.near * 10, dist + reach);
         persp.updateProjectionMatrix();
       } else {
@@ -150,7 +163,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         eng.plainBackground = s.camera === ortho ? plain : null;
         eng.refreshNear();
       },
-      after() {},
+      after() {
+        mark.place(markRef.current, persp, el.clientWidth, el.clientHeight, walker.on);
+        // Where the picture was taken from, for the browser tests: the view-projection matrix.
+        canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
+      },
       idle: (ms) => (!batcher.pending ? null : batcher.work(ms) ? 'done' : 'more'),
       level(dir) {
         const { q: now, autoMove: move } = qRef.current, to = now.choice === 'auto' ? autoStep(project.id, now.mode, dir) : null;
@@ -160,7 +177,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     });
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live, walk: walker };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
@@ -171,10 +188,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const hit = ray.intersectObjects(content.children, true).find((h) => h.object.userData.id);
       return hit ? (hit.object.userData.id as string) : null;
     };
+    /** Where the pointer was last while it turns the head of the walker. */
+    let turned: { x: number; y: number } | null = null;
     let down: { x: number; y: number; id: string | null; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: SiteElement[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
       s.tween = null;
-      if (walkRef.current.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
+      turned = null;
+      if (walker.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
       const id = pick(ev);
       down = { x: ev.clientX, y: ev.clientY, id, drag: null };
       const selNow = useSiteUi.getState().sel;
@@ -192,12 +212,14 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       }
     };
     const onMove = (ev: PointerEvent) => {
-      const w = walkRef.current;
       live.touch();
-      if (w.on && down && ev.buttons) {
-        w.yaw -= (ev.movementX || 0) * 0.004;
-        w.pitch = Math.max(-1.2, Math.min(1.2, w.pitch - (ev.movementY || 0) * 0.004));
-        s.updateWalk?.();
+      if (walker.on && down && ev.buttons) {
+        // (The first few pixels may still be a click.)
+        if (!turned && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5) return;
+        const from = turned ?? down;
+        walker.who.look(-(ev.clientX - from.x) * 0.0036, -(ev.clientY - from.y) * 0.0036);
+        turned = { x: ev.clientX, y: ev.clientY };
+        walker.show();
         return;
       }
       if (!down?.drag) return;
@@ -215,8 +237,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (!down) return;
       const wasDrag = down.drag?.moved;
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
-      s.controls.enabled = !walkRef.current.on;
-      if (!wasDrag && click && !walkRef.current.on) {
+      s.controls.enabled = !walker.on;
+      if (walker.on) {
+        // A click on the ground: one walks there.
+        if (!turned && click && ev.type === 'pointerup' && ev.button === 0) {
+          ray.setFromCamera(ndc(ev), s.camera);
+          const p = walker.who.world?.aims(ray.ray.origin, ray.ray.direction);
+          if (p && walker.goTo(p)) { mark.set(p.x, p.y, p.z); s.render(); } else if (p) toast('אין דרך ללכת לשם. אפשר לבחור יעד מתוך "מעבר אל…".');
+        }
+        turned = null; down = null;
+        return;
+      }
+      if (!wasDrag && click) {
         const id = down.id;
         const ui = useSiteUi.getState();
         if (ev.shiftKey && id) ui.select(ui.sel.includes(id) ? ui.sel.filter((x) => x !== id) : [...ui.sel, id]);
@@ -236,33 +268,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     controls.addEventListener('start', () => { s.tween = null; });
     s.controls = controls;
 
-    s.updateWalk = () => {
-      const w = walkRef.current;
-      const cam = s.persp;
-      cam.position.copy(w.pos);
-      const dir = new THREE.Vector3(Math.cos(w.pitch) * Math.cos(w.yaw), Math.cos(w.pitch) * Math.sin(w.yaw), Math.sin(w.pitch));
-      cam.lookAt(w.pos.clone().add(dir));
-      s.render();
-    };
-
-    let raf = 0;
+    let raf = 0, lastTick = 0;
     const tick = (now: number) => {
-      const w = walkRef.current;
-      const dt = Math.min(0.1, w.last ? (now - w.last) / 1000 : 0);
-      w.last = now;
-      if (w.on && w.keys.size) {
-        const step = w.speed * 1000 * dt;
-        const f = new THREE.Vector3(Math.cos(w.yaw), Math.sin(w.yaw), 0), r = new THREE.Vector3(Math.sin(w.yaw), -Math.cos(w.yaw), 0);
-        if (w.keys.has('f')) w.pos.addScaledVector(f, step);
-        if (w.keys.has('b')) w.pos.addScaledVector(f, -step);
-        if (w.keys.has('r')) w.pos.addScaledVector(r, step);
-        if (w.keys.has('l')) w.pos.addScaledVector(r, -step);
-        if (w.keys.has('tl')) w.yaw += 1.8 * dt;
-        if (w.keys.has('tr')) w.yaw -= 1.8 * dt;
-        // The eyes follow the ground.
-        w.pos.z = modelRef.current.terrain.z(v2(w.pos.x, w.pos.y)) + w.eye;
-        s.updateWalk?.();
-      }
+      const dt = Math.min(0.1, lastTick ? (now - lastTick) / 1000 : 0);
+      lastTick = now;
+      walker.frame(dt, now);
       const tw = s.tween;
       if (tw) {
         const k = Math.min(1, (now - tw.start) / tw.dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
@@ -276,11 +286,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const keyMap: Record<string, string> = { ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr' };
-    const kd = (e: KeyboardEvent) => { if (!walkRef.current.on) return; const k = keyMap[e.code]; if (k) { walkRef.current.keys.add(k); e.preventDefault(); } };
-    const ku = (e: KeyboardEvent) => { const k = keyMap[e.code]; if (k) walkRef.current.keys.delete(k); };
-    window.addEventListener('keydown', kd);
-    window.addEventListener('keyup', ku);
+    const freeKeys = walkKeys(walker);
 
     const ro = new ResizeObserver(() => resize());
     const resize = () => {
@@ -299,8 +305,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      window.removeEventListener('keydown', kd);
-      window.removeEventListener('keyup', ku);
+      freeKeys();
+      walker.end();
       controls.dispose();
       batcher.clear();
       eng.scene.remove(content);
@@ -400,6 +406,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.eng.setLamps(viz.lampsOut ? siteLamps(model) : []);
     s.eng.windy = windy;
     if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
+    s.walk.renew();
     s.render();
   }, [model, d, qKey, viz.lampsOut, arrived]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -464,61 +471,25 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     }
   };
 
-  const stopWalk = () => { walkRef.current.on = false; walkRef.current.keys.clear(); setWalk(false); if (st.current) st.current.controls.enabled = true; };
+  const stopWalk = () => { const s = st.current; s?.walk.end(); if (s) s.controls.enabled = true; setWalk(false); setNews(NOWHERE); };
   const startWalk = (at?: { pos: THREE.Vector3; target: THREE.Vector3 }) => {
     const s = st.current;
     if (!s) return;
-    const w = walkRef.current;
     if (walk && !at) { stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
     s.camera = s.persp;
     s.controls.object = s.persp;
     s.controls.enabled = false;
-    w.on = true;
     if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
-    if (at) {
-      w.pos.copy(at.pos);
-      const dv = at.target.clone().sub(at.pos);
-      w.yaw = Math.atan2(dv.y, dv.x);
-      w.pitch = Math.atan2(dv.z, Math.hypot(dv.x, dv.y));
-    } else {
-      const dom = model.terrain.domain;
-      // 6.0: start on the street or path nearest to the middle of the south edge, looking along it into the site;
-      // without any, at the south edge looking north (as before).
-      const from = v2(dom.minX + (dom.maxX - dom.minX) * 0.5, dom.minY + 1500);
-      const mid = v2((dom.minX + dom.maxX) / 2, (dom.minY + dom.maxY) / 2);
-      let best: { p: { x: number; y: number }; yaw: number; d: number } | null = null;
-      for (const it of model.items) {
-        if (!WALKWAYS.has(it.e.kind) || it.e.geom.type !== 'line') continue;
-        const path = elementPath(it.e);
-        for (let i = 0; i + 1 < path.length; i++) {
-          const c = closestOnSegment(from, path[i], path[i + 1]);
-          if (best && c.d >= best.d) continue;
-          let yaw = Math.atan2(path[i + 1].y - path[i].y, path[i + 1].x - path[i].x);
-          if (Math.cos(yaw) * (mid.x - c.q.x) + Math.sin(yaw) * (mid.y - c.q.y) < 0) yaw += Math.PI;
-          best = { p: c.q, yaw, d: c.d };
-        }
-      }
-      w.pos.set(best ? best.p.x : from.x, best ? best.p.y : from.y, 0);
-      w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + eyeH;
-      w.yaw = best ? best.yaw : Math.PI / 2;
-      w.pitch = -0.05;
-    }
+    s.walk.begin(at ?? [START]);
     setWalk(true);
-    s.updateWalk?.();
+    // The keys are the walk's now, not those of the button that began it.
+    (document.activeElement as HTMLElement | null)?.blur();
   };
-  useEffect(() => {
-    const w = walkRef.current;
-    if (!w.on) return;
-    w.pos.z = model.terrain.z(v2(w.pos.x, w.pos.y)) + eyeH;
-    st.current?.updateWalk?.();
-  }, [eyeH]); // eslint-disable-line react-hooks/exhaustive-deps
-  const hold = (k: string) => ({
-    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); walkRef.current.keys.add(k); },
-    onPointerUp: () => walkRef.current.keys.delete(k),
-    onPointerLeave: () => walkRef.current.keys.delete(k),
-  });
+  // 6.1: the map is there now: its arrow too.
+  useEffect(() => { if (walk) st.current?.walk.show(); }, [walk, model]);
+  useEffect(() => walkHow(st.current?.walk, how), [how, project.id]);
 
   /** 6.0: F brings the selected elements to the middle of the view, close up, from the current direction. */
   const focusSelection = () => {
@@ -543,9 +514,10 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.code === 'Escape' && walkRef.current.on) { stopWalk(); return; }
-      if (e.code === 'KeyT' && !walkRef.current.on) { setProj('persp'); applyPreset('top', 'persp'); }
-      if (e.code === 'KeyF' && !walkRef.current.on) focusSelection();
+      const w = st.current?.walk;
+      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else stopWalk(); return; }
+      if (e.code === 'KeyT' && !w?.on) { setProj('persp'); applyPreset('top', 'persp'); }
+      if (e.code === 'KeyF' && !w?.on) focusSelection();
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -557,11 +529,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s || s.camera !== s.persp) { toast('אפשר לשמור מבט בפרספקטיבה בלבד.'); return; }
     const p = s.persp.position;
-    const tg = walkRef.current.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const tg = s.walk.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
     const r = (x: number) => Math.round(x);
     let n = cams.length + 1;
     while (cams.some((c) => c.name === `מבט ${n}`)) n++;
-    const cam: SavedCamera = { id: uid(), name: `מבט ${n}`, pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(walkRef.current.on ? { eye: true } : {}) };
+    const cam: SavedCamera = { id: uid(), name: `מבט ${n}`, pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(s.walk.on ? { eye: true } : {}) };
     setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), cam] }));
     toast(`המבט נשמר בשם "${cam.name}"`);
   };
@@ -605,11 +577,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       s.camera = sv.cam;
       s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
       s.controls.target.copy(sv.target);
-      if (!walkRef.current.on) s.controls.update(); else s.updateWalk?.();
+      if (!s.walk.on) s.controls.update(); else s.walk.show();
       saved.current = null;
       s.render();
     },
   };
+
+  // 6.1: where one can walk to, and the map of the site.
+  const places = useMemo(() => { if (!walk) return []; const l = siteGoals(model); return l.length ? [{ ...l[0], list: [START, ...l[0].list] }, ...l.slice(1)] : [{ levelId: 'places', name: 'באתר', list: [START] }]; }, [walk, model]);
+  const spots = useMemo(() => (walk ? siteGoals(model).flatMap((l) => l.list) : []), [walk, model]);
+  const lots = useMemo(() => d.elements.flatMap((e) => (e.kind === 'lot' && e.geom.type === 'area' ? [e.geom.pts] : [])), [d.elements]);
+  const goTo = (g: Goal) => { if (!st.current?.walk.go(g)) toast('אין כרגע מקום לעמוד בו שם.'); };
+  const goThere = (p: Vec2) => { const w = st.current?.walk; if (w?.who.world && !w.goTo({ x: p.x, y: p.y, z: w.who.world.below(p.x, p.y, model.terrain.z(p) + 500) })) toast('אין דרך ללכת לשם.'); };
 
   const selEl = sel.length === 1 ? d.elements.find((e) => e.id === sel[0]) : null;
   const waterView = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'].includes(viz.landscape);
@@ -634,25 +613,19 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         <div className="three-host" ref={host} data-testid="site-3d" />
         {waiting && <Preparing />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
-        {walk && (
-          <div className="walk-pad" aria-label="שליטה בסיור">
-            <button className="btn icon" aria-label="פנייה שמאלה" {...hold('tl')}>↶</button>
-            <button className="btn icon" aria-label="קדימה" {...hold('f')}>▲</button>
-            <button className="btn icon" aria-label="פנייה ימינה" {...hold('tr')}>↷</button>
-            <button className="btn icon" aria-label="צעד שמאלה" {...hold('l')}>◀</button>
-            <button className="btn icon" aria-label="אחורה" {...hold('b')}>▼</button>
-            <button className="btn icon" aria-label="צעד ימינה" {...hold('r')}>▶</button>
-          </div>
-        )}
+        {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
+        {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
         {walk && !compact && (
-          <div className="walk-opts" role="group" aria-label="הגדרות הסיור">
-            <Seg value={speed} options={SPEEDS.map((x) => ({ v: x.v, label: x.label }))} onChange={setSpeed} ariaLabel="מהירות התנועה" />
-            <label className="env-row tight"><span>גובה העיניים</span>
-              <input type="range" min={900} max={2000} step={10} value={eyeH} aria-label="גובה העיניים" onChange={(e) => setEyeH(Number(e.target.value))} />
-              <output>{(eyeH / 1000).toFixed(2)} מ׳</output>
-            </label>
-          </div>
+          <WalkCard
+            words={WORDS} place={{ title: news.name ?? 'בשטח', sub: news.z === undefined ? '' : `מפלס ${fmtLevel(news.z)}` }}
+            goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
+            map={<SiteMap model={model} lots={lots} box={siteWorld(model).bounds} arrow={arrowRef} spots={spots} here={news.roomId} onGo={goTo} onPlace={goThere} />}
+            onGo={goTo}
+            onTour={() => { if (!st.current?.walk.startTour()) toast('אין עדיין לאן לסייר. אפשר ללכת בחופשיות בעזרת החיצים.'); }}
+            onPause={() => st.current?.walk.pause()} onSkip={(by) => st.current?.walk.skip(by)} onStop={() => st.current?.walk.stop()} onClose={() => startWalk()}
+          />
         )}
+        <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
@@ -678,10 +651,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         {!compact && panel === 'studio' && st.current && (
           <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={finalScene} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
-        <div className={`three-hint small ${compact ? '' : 'top'}`}>
-          {walk ? `סיור: חיצים או W/A/S/D להליכה, Q/E לפנייה, גרירה להסתכלות. גובה העיניים ${(eyeH / 1000).toFixed(2)} מ׳ מעל הקרקע.` : `גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}
-          {selEl && !walk && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}
-        </div>
+        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הקרקע: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב · גובה העיניים {(how.eye / 1000).toFixed(2)} מ׳{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
+        {(compact || !walk) && (
+          <div className={`three-hint small ${compact ? '' : 'top'}`} key="hint">
+            {`גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}
+            {selEl && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}
+          </div>
+        )}
       </div>
     </div>
   );
