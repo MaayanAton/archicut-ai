@@ -266,6 +266,12 @@ export class VizEngine {
   /** 6.1: a picture of everything around the camera is about to be taken: what the view leaves out belongs in it. */
   onWhole: (() => void) | null = null;
 
+  /** 6.1: the shadows of the neighbours are other ones: they are drawn again with the next whole frame. */
+  aroundShade() { this.shadeDue = true; }
+  private shadeDue = false;
+  /** Towards what shines now: the sun, or the moon at night. */
+  get shine(): THREE.Vector3 { return this.night > 0.5 ? MOON : this.sunDir; }
+
   /** 6.1: the things of the project changed: their shadows, and where grass can grow. */
   changed() { this.fresh = true; this.touchShadows(); this.inRooms?.touch(); this.meadow?.touch(); }
   /** There may be things in the scene whose programs nobody asked for. */
@@ -1038,6 +1044,7 @@ export class VizEngine {
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
     const quick = !o.sum && o.scale !== undefined, outside = this.outsideNow = this.look(quick);
+    if (this.shadeDue && !quick) { this.shadeDue = false; this.wide.redraw(); this.touchShadows(); }
     this.inRooms?.drawShades(r, this.scene, quick ? 2 : 99);
     this.sky.time.value = this.clock ?? performance.now() / 1000;
     WIND_TIME.value = this.sky.time.value;

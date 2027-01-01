@@ -54,12 +54,15 @@ describe('6.1 the surroundings in the 3D view of a house', () => {
     v.dispose();
   }, 30000);
 
-  it('step out of the way of a view from outside, and leave their shadows', () => {
+  it('step out of the way of a view from outside; only the shadows that reach the project stay', () => {
     const v = new OutsideView(), o = seen({}), c = o.house.c, r = o.house.r;
     v.set(o, look); v.finish();
     const box = new THREE.Box3(new THREE.Vector3(c.x - r * 0.7, c.y - r * 0.7, 0), new THREE.Vector3(c.x + r * 0.7, c.y + r * 0.7, 7000)), cam = new THREE.PerspectiveCamera(45);
     cam.up.set(0, 0, 1);
-    const from = (x: number, y: number, z: number) => { cam.position.set(c.x + x, c.y + y, z); cam.lookAt(c.x, c.y, 3000); cam.updateMatrixWorld(); return v.open(cam, box, 0); };
+    const from = (x: number, y: number, z: number) => { cam.position.set(c.x + x, c.y + y, z); cam.lookAt(c.x, c.y, 3000); cam.updateMatrixWorld(); return v.open(cam, box, 0, sun); };
+    // First a low sun behind the camera: the shadows of the houses across the street reach the garden.
+    const sun = new THREE.Vector3(0, -1, 0.12).normalize(); let told = 0;
+    v.onShade = () => told++;
     /** The triangles that are really there: those that are left out have no size. */
     const real = (l: THREE.Mesh[]) => l.reduce((s, m) => {
       const i = m as THREE.InstancedMesh, ix = m.geometry.index;
@@ -72,26 +75,31 @@ describe('6.1 the surroundings in the 3D view of a house', () => {
     const whole = real(all), shadow = real(shades);
     expect(shades.length).toBeGreaterThan(10); expect(shades.every((m) => m.castShadow && m.userData.viewOnly)).toBe(true);
     // From the street, across the neighbours' gardens.
-    expect(from(0, -60000, 2500)).toBe(true); expect(v.left).toBeGreaterThan(2); expect(real(all)).toBeLessThan(whole - 1000); expect(real(shades)).toBe(shadow);
-    const n = v.left; expect(from(0, -60000, 2500)).toBe(false); expect(v.left).toBe(n);
+    expect(from(0, -60000, 2500)).toBe(true); expect(v.left).toBeGreaterThan(2); expect(real(all)).toBeLessThan(whole - 1000);
+    const n = v.left, low = real(shades); expect(from(0, -60000, 2500)).toBe(false); expect(v.left).toBe(n);
+    // Then the sun of noon: what is not seen has no shadow either. And from behind the house: nothing of them is lost.
+    sun.set(0, -0.5, 1).normalize(); told = 0; expect(from(0, -60000, 2500)).toBe(true); expect(told).toBe(1); expect(v.left).toBe(n); expect(real(shades)).toBeLessThan(low - 1000); expect(low).toBeGreaterThan(real(all) - whole + shadow);
     // From above, and for a walk or a photo, everything is there again.
-    from(0, -30000, 60000); expect(v.left).toBe(0); expect(real(all)).toBe(whole);
-    from(60000, 0, 2500); expect(v.left).toBeGreaterThan(0); expect(v.open(null, box, 0)).toBe(true); expect(real(all)).toBe(whole);
+    from(0, -30000, 60000); expect(v.left).toBe(0); expect(real(all)).toBe(whole); expect(real(shades)).toBe(shadow);
+    from(60000, 0, 2500); expect(v.left).toBeGreaterThan(0); expect(v.open(null, box, 0, sun)).toBe(true); expect(real(all)).toBe(whole); expect(real(shades)).toBe(shadow);
     v.dispose();
   }, 30000);
 
-  it('come into a professional render as fine as the camera sees them; what the view leaves out stays as a shadow', async () => {
+  it('come into a professional render as fine as the camera sees them; what the view leaves out stays as a shadow on the project', async () => {
     const o = seen({}), c = o.house.c, r = o.house.r, box = new THREE.Box3(new THREE.Vector3(c.x - r * 0.7, c.y - r * 0.7, 0), new THREE.Vector3(c.x + r * 0.7, c.y + r * 0.7, 7000)), cam = new THREE.PerspectiveCamera(45);
-    const from = async (at: [number, number, number], to: [number, number, number], all = false, hide = true) => {
+    const from = async (at: [number, number, number], to: [number, number, number], all = false, hide = true, alt = 0.06) => {
       cam.up.set(0, 0, 1); cam.position.set(c.x + at[0], c.y + at[1], at[2]); cam.lookAt(c.x + to[0], c.y + to[1], to[2]); cam.updateMatrixWorld();
       const l: THREE.Mesh[] = [];
-      for (const g of await finalOutside(o, cam, { all, hide, house: box, ground: 0 })) g.traverse((x) => { if ((x as THREE.Mesh).isMesh) l.push(x as THREE.Mesh); });
+      for (const g of await finalOutside(o, cam, { all, hide, house: box, ground: 0, sun: new THREE.Vector3(0, -1, alt).normalize() })) g.traverse((x) => { if ((x as THREE.Mesh).isMesh) l.push(x as THREE.Mesh); });
       const named = (m: THREE.Object3D): THREE.Object3D | null => (m.userData.id ? m : m.parent && named(m.parent)), past = l.filter((m) => named(m)?.userData.unseen);
       return { all: triangles(l), past: triangles(past), garden: past.some((m) => !/^(past |~)/.test(named(m)!.userData.id as string)) };
     };
     const street = await from([0, -60000, 2500], [0, 0, 3000]), open = await from([0, -60000, 2500], [0, 0, 3000], false, false), round = await from([0, -60000, 2500], [0, 0, 3000], true), high = await from([0, -90000, 250000], [0, 0, 0]);
     // The same things in all of them; only the camera looks past some.
     expect(street.past).toBeGreaterThan(5000); expect(street.garden).toBe(false); expect(Math.abs(street.all - open.all)).toBeLessThan(open.all * 0.02); expect(open.past).toBe(0); expect(round.past).toBeLessThan(street.past);
+    // At noon no shadow of them reaches the plot, and they are not there at all.
+    const noon = await from([0, -60000, 2500], [0, 0, 3000], false, true, 3);
+    expect(noon.past).toBeLessThan(street.past * 0.2); expect(noon.all).toBeLessThan(street.all - street.past * 0.8);
     // From far away the plain shapes do.
     expect(high.past).toBe(0); expect(high.all).toBeLessThan(street.all * 0.8);
   }, 60000);

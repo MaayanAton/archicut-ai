@@ -175,7 +175,7 @@ async function building(d: BuildingData, s: Shot = {}) {
   const out = outsideOf(d, m), lamps = lampDefs(m, null, darkLamps(m, s.viz?.lampsIn !== false, s.viz?.lampsOut !== false));
   if (out && s.final) {
     const t0 = performance.now();
-    for (const g of await finalOutside(out, e.camera, { all: false, hide: true, house: b.box, ground: d.groundLevel })) { g.userData.lab = true; e.scene.add(g); }
+    for (const g of await finalOutside(out, e.camera, { all: false, hide: true, house: b.box, ground: d.groundLevel, sun: e.shine })) { g.userData.lab = true; e.scene.add(g); }
     outsideMs = performance.now() - t0;
     const all = [out.around?.model, out.own].filter((x) => !!x);
     e.setAround(null); e.setGroundCuts(all.flatMap(sThree.landCuts)); lamps.push(...all.flatMap(siteLamps));

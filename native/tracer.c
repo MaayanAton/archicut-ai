@@ -591,7 +591,8 @@ INL int inHole(float x, float y) {
 
 // ------------------------------------------------------------------ rays
 
-/* eye: the camera's own line of sight: what the view leaves out (flag 8 of an element) is not met by it. */
+/* eye: the camera's own line of sight: what the view leaves out (flag 8 of an element) is not met by it. For shadow()
+   it means the light of the sky, which comes in through the walls of such things. */
 typedef struct { v4 ox, oy, oz, dx, dy, dz, ix, iy, iz; int nx, ny, nz; Vec o, d; int eye; } RayP;
 typedef struct { float t, u, v; uint32_t tri; int32_t inst; int32_t pack, lane; } Hit;
 
@@ -620,6 +621,12 @@ INL int hitBoxes(const RayP *r, const Node *n, float tmax, float *out) {
 }
 
 /** Tests the four triangles of a pack: mask of hits with 0 < t < tmax; t, u and v go to the outputs. */
+/** Does a ray along d leave something closed through this triangle? */
+INL int inner(const Pack *p, int i, Vec d) {
+  Vec e1 = V(p->e1[0][i], p->e1[1][i], p->e1[2][i]), e2 = V(p->e2[0][i], p->e2[1][i], p->e2[2][i]);
+  return dot(cross(e1, e2), d) > 0.0f;
+}
+
 INL int hitPack(const RayP *r, const Pack *p, float tmax, float *ot, float *ou, float *ov) {
   v4 e1x = wasm_v128_load(p->e1[0]), e1y = wasm_v128_load(p->e1[1]), e1z = wasm_v128_load(p->e1[2]);
   v4 e2x = wasm_v128_load(p->e2[0]), e2y = wasm_v128_load(p->e2[1]), e2z = wasm_v128_load(p->e2[2]);
@@ -701,7 +708,10 @@ static void closest(const RayP *r, int32_t root, Hit *h, int32_t inst) {
         uint32_t id = p->id[i];
         if (id & CHECK) {
           id &= ~CHECK;
-          if (r->eye && S.objFlag && (S.objFlag[inst >= 0 ? S.inst[inst].obj : S.tobj[id]] & 8)) continue;
+          if (S.objFlag && (S.objFlag[inst >= 0 ? S.inst[inst].obj : S.tobj[id]] & 8)) {
+            // What is left out encloses nothing either: light from around it reaches the ground it stands on.
+            if (r->eye || inner(p, i, r->d)) continue;
+          }
           const Mat *mt = &S.mat[S.tmat[id]];
           if (mt->flags & M_CUT) { if (alphaAt(mt, id, u[i], v[i]) < 0.5f) continue; }
           if (mt->flags & M_HOLES) { if (inHole(r->o.x + r->d.x * t[i], r->o.y + r->d.y * t[i])) continue; }
@@ -739,6 +749,7 @@ static int shadow(const RayP *r, int32_t root, float tmax, int32_t owner, Vec *T
       const Inst *in = &S.inst[i];
       RayP q;
       prep(&q, xfP(in->inv, r->o), xfD(in->inv, r->d));
+      q.eye = r->eye;
       if (!shadow(&q, S.root[in->mesh], tmax, owner, T, (int32_t)i)) return 0;
     } else {
       const Pack *p = &S.pack[(uint32_t)cur & 0x3fffffffu];
@@ -751,6 +762,8 @@ static int shadow(const RayP *r, int32_t root, float tmax, int32_t owner, Vec *T
         id &= ~CHECK;
         const Mat *mt = &S.mat[S.tmat[id]];
         int32_t ob = inst >= 0 ? S.inst[inst].obj : S.tobj[id];
+        // (The light of the sky, as in closest; the sun's stays outside, so its shadow is whole.)
+        if (r->eye && S.objFlag && (S.objFlag[ob] & 8) && inner(p, i, r->d)) continue;
         if (ob == owner && owner >= 0) { if (mt->trans > 0.0f) *T = mul(*T, lerp(V(0.55f, 0.55f, 0.55f), V(mt->base[0], mt->base[1], mt->base[2]), 0.5f)); continue; }
         if (mt->flags & (M_NOSHADOW | M_TINT)) continue;
         if (mt->flags & M_HOLES) { if (inHole(r->o.x + r->d.x * t[i], r->o.y + r->d.y * t[i])) continue; }
@@ -788,6 +801,16 @@ static int visible(Vec o, Vec d, float tmax, int32_t owner, Vec *T) {
   prep(&r, o, d);
   *T = V(1, 1, 1);
   return shadow(&r, S.root[0], tmax, owner, T, -1);
+}
+
+/** The same for the light of the sky. */
+static int openSky(Vec o, Vec d, Vec *T) {
+  RayP r;
+  nRays++;
+  prep(&r, o, d);
+  r.eye = 1;
+  *T = V(1, 1, 1);
+  return shadow(&r, S.root[0], FAR, -1, T, -1);
 }
 
 // ------------------------------------------------------------------ the sky and the landscape around
@@ -1348,7 +1371,7 @@ static Vec skyLight(const Surf *s, const Bsdf *b, const Aim *aim, float u, float
   Vec f = evalWorld(b, d, &pb, 0), T;
   if (f.x + f.y + f.z <= 0.0f) return V(0, 0, 0);
   pl = skyPdf(aim, s->p, d);
-  if (pl <= 1e-9f || !visible(offset(s, d), d, FAR, -1, &T)) return V(0, 0, 0);
+  if (pl <= 1e-9f || !openSky(offset(s, d), d, &T)) return V(0, 0, 0);
   Vec e = envAt(d);
   return scl(mul(mul(f, T), e), pl / (pl * pl + pb * pb) * terminator(s, d));
 }

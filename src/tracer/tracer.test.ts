@@ -101,6 +101,15 @@ describe('light simulation', () => {
     for (const r of [past, placed]) { expect(r.albedo[0]).toBeCloseTo(0.5, 2); expect(r.l[0]).toBeLessThan(open.l[0] * 0.4); expect(r.l[0]).toBeGreaterThan(0.01); }
   });
 
+  it('the ground under a house that is left out lies in its shadow, but is not black', async () => {
+    const mats: TraceMat[] = [{ base: [0.5, 0.5, 0.5], spec: 0 }, { base: [0.8, 0.1, 0.1], spec: 0 }], light = { mats, sun: { dir: [0, -0.8, 0.6] as P3, e: [3, 3, 3] as P3 }, env: [0.2, 0.2, 0.2] as P3 };
+    const house = block(-4000, -4000, 0, 4000, 4000, 3000, 1, 1), cam = look([0, -12000, 6000], [0, 0, 0], 16, 0.02);
+    const shut = await shoot(sceneOf([...floor(), ...house], { ...light, flag: [0, 8, 0, 0] }), cam, 64);
+    expect(shut.albedo[0]).toBeCloseTo(0.5, 2);
+    // The whole sky reaches it (0.2 · 0.5), the sun does not.
+    expect(shut.l[0]).toBeGreaterThan(0.085); expect(shut.l[0]).toBeLessThan(0.115);
+  });
+
   it('never gives back more light than a surface gets (shiny, metal, coated, fabric)', async () => {
     const looks: TraceMat[] = [{ base: [1, 1, 1], rough: 0.3 }, { base: [1, 1, 1], rough: 0.25, metal: 1 }, { base: [1, 1, 1], rough: 0.6, cc: 1, ccRough: 0.05 }, { base: [1, 1, 1], rough: 0.95, sheen: 0.8, sheenC: [0.8, 0.8, 0.8] }, { base: [1, 1, 1], rough: 0.02, metal: 1 }, { base: [1, 1, 1], trans: 0.5, spec: 0 }];
     for (const m of looks) {

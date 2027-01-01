@@ -21,7 +21,7 @@ import { inFinalMaterials } from '../materials/three';
 import { linear } from '../surface/compose';
 import type { LampDef } from './engine';
 import { Batcher, joined, kindOf } from './batch';
-import { covers, holds, sightOf, type Tall } from './inTheWay';
+import { covers, holds, inside, shades, sightOf, type Tall } from './inTheWay';
 import type { Lawn } from './land/lawn';
 import { leafMaterial, woodMaterial } from './plants/leaves';
 import { paintOf, type PlantDetail, type PlantKind, plantShapes, SITE_PLANTS } from './plants/plants';
@@ -49,8 +49,11 @@ export interface Town { cuts: Vec2[][]; lamps: LampDef[] }
 
 /** Some of the triangles of a joined mesh, one plant of a row, or a whole mesh (full: null). full: the numbers with nothing left out. */
 interface Part { mesh: THREE.Mesh; from: number; count: number; full: Uint32Array | Float32Array | null }
-/** A house, a tree, a lamp post…: it can stand in the way of a view (inTheWay.ts). */
-interface Thing extends Tall { parts: Part[]; off: boolean }
+/**
+ * A house, a tree, a lamp post…: it can stand in the way of a view (inTheWay.ts). dark: what gives its shadow. off: it is
+ * left out; gone: and its shadow with it. falls: its shadow reaches the project (missing: not asked yet for this sun).
+ */
+interface Thing extends Tall { parts: Part[]; dark: Part[]; off: boolean; gone: boolean; falls?: boolean }
 /** Lower things never do, mm above the ground. */
 const LOW = 1000;
 interface Made { meshes: THREE.Object3D[]; things: Thing[] }
@@ -64,7 +67,7 @@ function thingOf(it: SiteModel['items'][number]): Thing | null {
   const hull = convexHull(elementOutline(it.e)), top = Math.max(-Infinity, ...it.s.prims.map((p) => primTop(p)).filter(Number.isFinite));
   if (hull.length < 3 || !Number.isFinite(top)) return null;
   const c = { x: hull.reduce((a, p) => a + p.x, 0) / hull.length, y: hull.reduce((a, p) => a + p.y, 0) / hull.length };
-  return { hull, c, r: Math.max(...hull.map((p) => dist(p, c))), top, parts: [], off: false };
+  return { hull, c, r: Math.max(...hull.map((p) => dist(p, c))), top, parts: [], dark: [], off: false, gone: false };
 }
 
 /** Makes the neighbours; it stops after every small step, so that the page keeps answering. */
@@ -109,7 +112,13 @@ function* build(model: SiteModel, house: Outside['house'], look: OutsideLook): G
       if (tall) list.forEach(({ thing }, i) => thing?.parts.push({ mesh: m, from: from[i], count: from[i + 1] - from[i], full }));
       if (f.castShadow && shadows) {
         if (!tall) m.castShadow = true;
-        else { const twin = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) twin.setAttribute(k, a); twin.setIndex(new THREE.BufferAttribute(full, 1)); twin.boundingSphere = g.boundingSphere; out.push(shade(new THREE.Mesh(twin, f.material))); }
+        else {
+          const twin = new THREE.BufferGeometry(), dark = shade(new THREE.Mesh(twin, f.material));
+          for (const [k, a] of Object.entries(g.attributes)) twin.setAttribute(k, a);
+          twin.setIndex(new THREE.BufferAttribute(full.slice(), 1)); twin.boundingSphere = g.boundingSphere;
+          list.forEach(({ thing }, i) => thing?.dark.push({ mesh: dark, from: from[i], count: from[i + 1] - from[i], full }));
+          out.push(dark);
+        }
       }
       out.push(m);
       yield;
@@ -122,6 +131,14 @@ function* build(model: SiteModel, house: Outside['house'], look: OutsideLook): G
     o.matrixAutoUpdate = false; o.userData.sunOnly = true;
   }
   return { meshes: out, things };
+}
+
+/** Takes a part out of its mesh, or puts it back. */
+function leave({ mesh, from, count, full }: Part, out: boolean) {
+  if (!full) { mesh.visible = !out; return; }
+  const row = mesh as THREE.InstancedMesh, a = row.isInstancedMesh ? row.instanceMatrix : mesh.geometry.index!;
+  if (out) a.array.fill(0, from, from + count); else a.array.set(full.subarray(from, from + count), from);
+  a.addUpdateRange(from, count); a.needsUpdate = true;
 }
 
 /** What only gives a shadow: the same shape, with everything that a view may leave out. */
@@ -154,24 +171,26 @@ function plants(r: Row, wind: boolean, shadows: boolean): THREE.Mesh[] {
     if (!shadows) return [x];
     if (!tall) { x.castShadow = true; return [x]; }
     const twin = shade(new THREE.InstancedMesh(g, mat, n));
-    twin.instanceMatrix = new THREE.InstancedBufferAttribute(full, 16); twin.instanceColor = x.instanceColor; twin.boundingSphere = x.boundingSphere;
+    twin.instanceMatrix = new THREE.InstancedBufferAttribute(full.slice(), 16); twin.instanceColor = x.instanceColor; twin.boundingSphere = x.boundingSphere;
+    r.list.forEach((p, i) => p.thing?.dark.push({ mesh: twin, from: i * 16, count: 16, full }));
     return [x, twin];
   });
 }
 
 /** Up to which distance from the camera (mm, for a usual lens) a professional render takes the finest shapes, and beyond which the plain ones. */
 const FINE = { plant: 40e3, house: 45e3, car: 35e3, thing: 30e3, plain: 260e3 };
-export interface FinalLook { /** A picture of everything around the camera. */ all: boolean; /** What stands before the house is left out, as in the view. */ hide: boolean; /** The box of the house, and the height of the ground it stands on. */ house: THREE.Box3; ground: number }
+export interface FinalLook { /** A picture of everything around the camera. */ all: boolean; /** What stands before the house is left out, as in the view. */ hide: boolean; /** The box of the house, and the height of the ground it stands on. */ house: THREE.Box3; ground: number; /** Towards the sun or the moon. */ sun: THREE.Vector3 }
 /**
  * 6.1: the surroundings for a professional render, as fine as this camera can show them. What the view leaves out before
- * the house is not in the picture either, but its shadow and its mirror image are. Works in short steps, so that the
- * page keeps answering.
+ * the house is not in the picture either; when its shadow reaches the project, that shadow and its mirror image are.
+ * Works in short steps, so that the page keeps answering.
  */
-export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide, house, ground }: FinalLook): Promise<THREE.Object3D[]> {
+export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide, house, ground, sun }: FinalLook): Promise<THREE.Object3D[]> {
   const out: THREE.Object3D[] = [], lens = camera as THREE.PerspectiveCamera, at = camera.getWorldPosition(new THREE.Vector3()), sight = hide && !all ? sightOf(camera, house, ground) : null;
   // A long lens brings things nearer; a parallel view shows all of them, and from far away.
   const k = all ? 1 : Math.tan(THREE.MathUtils.degToRad(lens.isPerspectiveCamera ? lens.getEffectiveFOV() : 50) / 2) / 0.45, flat = !all && !lens.isPerspectiveCamera;
   const away = (c: Vec2, r: number) => (flat ? 60e3 : Math.hypot(Math.max(0, dist(c, at) - r), at.z - ground) * k);
+  const onto = targets(o, house);
   let mark = performance.now();
   const rest = async () => { if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); } };
   for (const [model, covered] of [[o.around?.model, undefined], [o.own, o.covered]] as const) {
@@ -180,6 +199,7 @@ export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide
     const layers = surfaceLayers(model, covered), rows = new Map<string, Row>(), past = new Map<string, Row>();
     for (const it of model.items) {
       const e = it.e, t = thingOf(it), c = t?.c ?? middle(e), d = away(c, t?.r ?? 0), plant = SITE_PLANTS[e.kind], fine = d < FINE.plant ? 2 : 1, off = hide && !!t && model !== o.own && t.top > ground + LOW && (holds(t, at) || (!!sight && covers(sight, t)));
+      if (off && !shades(t, sun, ground, onto)) continue;
       // (The plants of the garden are made one by one, as in the view: there each has its own shape.)
       if (plant && e.geom.type === 'point' && model !== o.own) { addPlant(off ? past : rows, e, plant, fine, model.terrain.z(e.geom.p), null); continue; }
       const g = inFinalMaterials(() => elementGroup(e.id, it.s, model.terrain, STEP, {
@@ -194,6 +214,12 @@ export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide
     for (const [key, r] of past) { for (const m of inFinalMaterials(() => plants(r, false, false))) { m.userData.id = `past ${key}`; m.userData.unseen = true; out.push(m); } await rest(); }
   }
   return out;
+}
+
+/** The project, from above: a house and its garden, or a whole site. Who casts a shadow on it, casts it also when it is not seen itself. */
+function targets(o: Outside | null | undefined, house: THREE.Box3): Vec2[][] {
+  const { min: a, max: b } = house, ring = house.isEmpty() ? [] : [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }], own = o?.own && areaOf(o.own).hull;
+  return [o?.site ? inside(ring) : ring, own ? inside(own) : []].filter((l) => l.length > 2);
 }
 
 const areas = new WeakMap<SiteModel, WideArea>();
@@ -231,6 +257,10 @@ export class OutsideView {
   now: Town | null = null;
   /** Called when the neighbours are there, or gone. */
   onTown: (() => void) | null = null;
+  /** Called when the shadows of the neighbours are other ones. */
+  onShade: (() => void) | null = null;
+  /** For which sun and which project it is known whose shadows reach it. */
+  private asked = '';
   /** Prepares the graphics card for things that will be shown; true when it is ready (missing: it need not be asked). */
   ahead: ((o: THREE.Object3D) => boolean) | null = null;
 
@@ -297,25 +327,23 @@ export class OutsideView {
 
   /**
    * Leaves out what stands between the camera and the house (its box, on the ground), or only what the camera itself
-   * stands in (all: a picture of everything around it); without a camera everything is shown. Their shadows stay. True:
-   * the picture is another one now.
+   * stands in (all: a picture of everything around it); without a camera everything is shown. Shadows that reach the
+   * house or its garden stay (sun: towards the sun or the moon). True: the picture is another one now.
    */
-  open(cam: THREE.Camera | null, house: THREE.Box3, ground: number, all = false): boolean {
-    const w = cam && !all && this.things.length ? sightOf(cam, house, ground) : null;
-    let any = false;
+  open(cam: THREE.Camera | null, house: THREE.Box3, ground: number, sun: THREE.Vector3, all = false): boolean {
+    const w = cam && !all && this.things.length ? sightOf(cam, house, ground) : null, own = this.last?.[0]?.own;
+    const key = this.things.length ? [...sun.toArray(), ...house.min.toArray(), ...house.max.toArray(), ground].map((v) => v.toFixed(3)).join() : '';
+    if (key !== this.asked || own !== this.of) { this.asked = key; this.of = own; for (const t of this.things) t.falls = undefined; }
+    let any = false, dark = false, onto: Vec2[][] | null = null;
     for (const t of this.things) {
-      const off = !!cam && (holds(t, cam.position) || (!!w && covers(w, t)));
-      if (off === t.off) continue;
-      t.off = off; any = true;
-      for (const { mesh, from, count, full } of t.parts) {
-        if (!full) { mesh.visible = !off; continue; }
-        const row = mesh as THREE.InstancedMesh, a = row.isInstancedMesh ? row.instanceMatrix : mesh.geometry.index!;
-        if (off) a.array.fill(0, from, from + count); else a.array.set(full.subarray(from, from + count), from);
-        a.addUpdateRange(from, count); a.needsUpdate = true;
-      }
+      const off = !!cam && (holds(t, cam.position) || (!!w && covers(w, t))), gone = off && t.dark.length > 0 && !(t.falls ??= shades(t, sun, ground, onto ??= targets(this.last?.[0], house)));
+      if (off !== t.off) { t.off = off; any = true; for (const p of t.parts) leave(p, off); }
+      if (gone !== t.gone) { t.gone = gone; dark = true; for (const p of t.dark) leave(p, gone); }
     }
-    return any;
+    if (dark) this.onShade?.();
+    return any || dark;
   }
+  private of: SiteModel | null | undefined = null;
 
   /** How many things are left out now (for tests). */
   get left() { return this.things.reduce((n, t) => n + (t.off ? 1 : 0), 0); }
@@ -334,5 +362,5 @@ export class OutsideView {
   /** The graphics card was reset, and what only it had is gone: everything is made again. */
   restored() { this.clear(); this.empty(); this.onTown?.(); if (this.last) this.set(...this.last); }
 
-  dispose() { this.onTown = null; this.last = null; this.clear(); this.empty(); }
+  dispose() { this.onTown = null; this.onShade = null; this.last = null; this.clear(); this.empty(); }
 }

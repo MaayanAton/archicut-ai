@@ -131,7 +131,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   aroundRef.current = around;
   const [hood, setHood] = useState(false);
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks (all: for a picture of everything around the camera). */
-  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, all); };
+  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, s.eng.shine, all); };
   /** Where the ground of the landscape is cut out: under the site, and for the streets around it. */
   const groundNow = () => { const s = st.current, m = modelRef.current; s?.eng.setGroundCuts([...landCuts(m), ...groundCuts(m), ...(s.outside.now?.cuts ?? [])]); };
   const lampsNow = () => { const s = st.current; s?.eng.setLamps(vizRef.current.lampsOut ? [...siteLamps(modelRef.current), ...(s.outside.now?.lamps ?? [])] : []); };
@@ -216,7 +216,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
     outside.ahead = (o) => eng.ahead(o);
-    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); setHood(false); };
+    outside.onTown = () => { groundNow(); lampsNow(); eng.aroundShade(); eng.changed(); setHood(false); };
+    outside.onShade = () => eng.aroundShade();
     eng.onWhole = () => aside(true);
     const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker, outside, box: new THREE.Box3(), ground: 0 };
     st.current = s;
@@ -420,7 +421,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   /** 6.1: the site for the professional render, at full detail, with what lies around it. */
   const finalScene: ProRequest['scene'] = async (camera, all) => {
     const s = st.current, t = s?.terrain, roots: THREE.Object3D[] = t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [];
-    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: around.ground }));
+    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: around.ground, sun: s.eng.shine }));
     return { roots, holes: [] };
   };
   const fitted = useRef(false);

@@ -39,7 +39,7 @@ export function siteOutside(d: SiteData, model: SiteModel): SiteOutside | null {
   const ground = Math.round(zs.reduce((s, z) => s + z, 0) / zs.length / 10) * 10, around = townOf(place, a, ground), key = JSON.stringify([around.made.plot.lot, ground]);
   if (last && last.key === key && last.o.around === around) return last.o;
   const ring = around.made.plot.lot, xs = ring.map((p) => p.x), ys = ring.map((p) => p.y), c = v2((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
-  last = { key, o: { around, garden: [], yard: [], own: null, lot: ring, covered: [], house: { c, r: Math.max(...ring.map((p) => Math.hypot(p.x - c.x, p.y - c.y))) }, ground } };
+  last = { key, o: { around, garden: [], yard: [], own: null, lot: ring, covered: [], house: { c, r: Math.max(...ring.map((p) => Math.hypot(p.x - c.x, p.y - c.y))) }, site: true, ground } };
   return last.o;
 }
 

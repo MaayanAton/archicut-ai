@@ -33,6 +33,8 @@ export interface Outside {
   lot: Vec2[]; covered: Vec2[][];
   /** The middle of the house and how far it reaches from there. */
   house: { c: Vec2; r: number };
+  /** It lies around a whole site (site/around.ts), not around a house. */
+  site?: true;
 }
 
 /** A site of these elements on level ground. */

@@ -14,6 +14,13 @@ export interface Sight { hull: Vec2[]; u: Vec2; at: (s: number) => number }
 
 /** As much of the house (from the ground, mm) may be covered: garden walls and low hedges may stay. */
 const FOOT = 1000;
+/** A shadow that reaches less than this over the edge of a garden or a park does not count, mm. */
+const EDGE = 3000;
+/** A garden or a park (convex, counter-clockwise) without its edge. */
+export const inside = (h: Vec2[]): Vec2[] => h.reduce((part, a, i) => {
+  const b = h[(i + 1) % h.length], L = Math.hypot(b.x - a.x, b.y - a.y), n = v2((a.y - b.y) / (L || 1), (b.x - a.x) / (L || 1));
+  return L < 1e-6 || part.length < 3 ? part : clipHalfPlane(part, v2(a.x + n.x * EDGE, a.y + n.y * EDGE), n);
+}, h);
 
 /** The lines of sight from a camera to the house (box), which stands on the ground. Null: nothing can be in the way. */
 export function sightOf(cam: THREE.Camera, box: THREE.Box3, ground: number): Sight | null {
@@ -35,6 +42,19 @@ export function sightOf(cam: THREE.Camera, box: THREE.Box3, ground: number): Sig
 
 /** Does the camera (at p) stand in it: in a room of a neighbour, in the crown of a tree? */
 export const holds = (t: Tall, p: THREE.Vector3): boolean => p.z < t.top && Math.hypot(p.x - t.c.x, p.y - t.c.y) < t.r && pointInPoly(p, t.hull);
+
+/**
+ * Does its shadow fall on the project (onto: convex outlines from above)? to: towards the sun or the moon. When it does
+ * not, something that is left out of a picture takes its shadow with it: nobody could tell where that came from.
+ */
+export function shades(t: Tall, to: THREE.Vector3, ground: number, onto: Vec2[][]): boolean {
+  const far = Math.max(0, t.top - ground) / Math.max(0.02, to.z), sx = -to.x * far, sy = -to.y * far, fall = convexHull([...t.hull, ...t.hull.map((p) => v2(p.x + sx, p.y + sy))]), n = fall.length;
+  return onto.some((o) => {
+    let part = o;
+    for (let i = 0; i < n && part.length > 2; i++) { const a = fall[i], b = fall[(i + 1) % n]; part = clipHalfPlane(part, a, v2(a.y - b.y, b.x - a.x)); }
+    return part.length > 2;
+  });
+}
 
 /** Does it cover a part of the house? */
 export function covers(w: Sight, t: Tall): boolean {

@@ -22,7 +22,8 @@ export async function surroundedPicture(d: BuildingData, model: BuildingModel, o
   const az = THREE.MathUtils.degToRad((d.around?.side ?? -90) + (ortho ? 45 : 28)), dir = new THREE.Vector3(Math.cos(az), Math.sin(az), ortho ? 0.78 : 0.62).normalize();
   const camera = snapshotCamera(c, R, w / h, ortho, dir);
   camera.updateMatrixWorld(true);
-  const around = await finalOutside(out, camera, { all: false, hide: true, house: box, ground: d.groundLevel });
+  const around = await finalOutside(out, camera, { all: false, hide: true, house: box, ground: d.groundLevel, sun: new THREE.Vector3(0, 0, 1) });
+  // (On a white table nothing leaves a shadow that is not there.)
   for (const o of around) o.traverse((x) => { if (x.userData.unseen) x.visible = false; });
   // Bare earth under what has no lawn of its own.
   const earth = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(out.lot.map((p) => new THREE.Vector2(p.x, p.y)))), new THREE.MeshStandardMaterial({ color: '#cfd8bd', roughness: 1 }));

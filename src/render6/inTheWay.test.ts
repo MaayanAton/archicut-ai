@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { v2 } from '../geometry/vec';
 import { rectAround } from '../site/poly';
-import { covers, holds, sightOf, type Tall } from './inTheWay';
+import { covers, holds, inside, shades, sightOf, type Tall } from './inTheWay';
 
 const house = new THREE.Box3(new THREE.Vector3(-5000, -4000, 0), new THREE.Vector3(5000, 4000, 7000));
 const thing = (x: number, y: number, w: number, d: number, top: number): Tall => ({ hull: rectAround(v2(x, y), w, d, 0), c: v2(x, y), r: Math.hypot(w, d) / 2, top });
@@ -42,6 +42,20 @@ describe('6.1 what stands between the camera and the house', () => {
     expect(covers(sightOf(look([30000, 0, 1700]), house, 0)!, side)).toBe(true);
     // From the front it runs beside the view.
     expect(covers(sightOf(look([0, -45000, 1700]), house, 0)!, side)).toBe(false);
+  });
+
+  it('keeps its shadow when that reaches the house', () => {
+    const plot = [rectAround(v2(0, 0), 20000, 16000, 0)], sun = (az: number, alt: number) => { const a = (az * Math.PI) / 180, b = (alt * Math.PI) / 180; return new THREE.Vector3(Math.cos(a) * Math.cos(b), Math.sin(a) * Math.cos(b), Math.sin(b)); };
+    // A house of 7 m whose wall stands 8 m south of the plot, with the sun in the south: 7 / tan(alt) long.
+    expect(shades(across, sun(-90, 50), 0, plot)).toBe(false); expect(shades(across, sun(-90, 35), 0, plot)).toBe(true);
+    // The sun from the other side, or from the east: it falls beside the plot.
+    expect(shades(across, sun(90, 10), 0, plot)).toBe(false); expect(shades(across, sun(0, 10), 0, plot)).toBe(false); expect(shades(across, sun(-90, -3), 0, plot)).toBe(true);
+    // A tower does it at every hour of a winter day, and what stands on the plot itself always.
+    expect(shades(thing(0, -30000, 15000, 15000, 40000), sun(-90, 35), 0, plot)).toBe(true); expect(shades(thing(9000, 0, 300, 300, 4000), sun(0, 89), 0, plot)).toBe(true);
+    // Less than 3 m over the edge of a garden does not count.
+    expect(inside(plot[0]).map((p) => [Math.abs(p.x), Math.abs(p.y)])).toEqual(Array(4).fill([7000, 5000])); expect(inside(rectAround(v2(0, 0), 5000, 50000, 30))).toEqual([]);
+    expect(shades(across, sun(-90, 35), 0, [inside(plot[0])])).toBe(false); expect(shades(across, sun(-90, 25), 0, [inside(plot[0])])).toBe(true);
+    expect(shades(across, sun(-90, 10), 0, [])).toBe(false); expect(shades(beside, sun(0, 20), 0, [rectAround(v2(-50000, 0), 1000, 1000, 0), plot[0]])).toBe(true);
   });
 
   it('works for drawings in parallel, and not when one looks away', () => {

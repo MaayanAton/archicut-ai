@@ -173,7 +173,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   };
   /** Where the ground is cut out: for streets and for what is sunk into the garden. */
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks there (all: for a picture of everything around the camera). */
-  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, all); };
+  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, s.eng.shine, all); };
   const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? landCuts(own) : [])]); };
   const lampsNow = () => {
     const s = st.current, own = aroundRef.current?.own;
@@ -254,7 +254,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
     outside.ahead = (o) => eng.ahead(o);
-    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); setHood(false); };
+    outside.onTown = () => { groundNow(); lampsNow(); eng.aroundShade(); eng.changed(); setHood(false); };
+    outside.onShade = () => eng.aroundShade();
     eng.onWhole = () => aside(true);
     const walker = new WalkControl({
       camera: persp, draw: () => live.request(), news: setNews, fade,
@@ -593,7 +594,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   /** What the professional render draws: the house as the view shows it, and what lies around it. */
   const finalScene: ProRequest['scene'] = async (camera, all) => {
     const s = st.current, roots = await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark);
-    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: d.groundLevel }));
+    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: d.groundLevel, sun: s.eng.shine }));
     return { roots, holes: holesOf(d), done: dropFinal };
   };
 
