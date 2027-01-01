@@ -5,7 +5,7 @@ import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Vec2 } from '../../geometry/vec';
 import { type DrawnMeasure, type Looked, type Measure, SITE_KINDS } from '../../measure/model';
-import { labelSpot, sectionLines, sectionSnap } from '../../measure/shapes';
+import { sectionLines, sectionSnap } from '../../measure/shapes';
 import { hitElement } from '../../site/edit';
 import { siteChangeAt } from '../../site/measureEdit';
 import { drawingOf, elementLines, siteLook, siteMeasures, siteSectionMeasures, siteSnap, siteSolid } from '../../site/measures';
@@ -37,7 +37,7 @@ export function pickInPlan(model: SiteModel, look: (m: Measure) => Looked | null
       return top ? { ref: top.e.id, at: p } : { error: NO_SURFACE };
     }
     const e = hitElement(model.items.map((x) => x.e).filter((x) => x.geom.type !== 'dim' && x.kind !== 'text'), p, tol), l = e && probe(e.id, 'item');
-    return e && l ? { ref: e.id, at: labelSpot(l), off: 600 } : { error: NO_ITEM };
+    return e && l ? { ref: e.id, off: 600 } : { error: NO_ITEM };
   };
 }
 
@@ -60,7 +60,7 @@ function sectionSheet(d: SiteData, model: SiteModel, res: SectionResult, id: str
         if (!pointInPoly(p, at(shapes[i]))) continue;
         if (shapes[i].role === 'earth') break;
         const l = look({ id: '', levelId: '', sectionId: id, kind: 'item', pts: [], ref: shapes[i].id });
-        if (l) return { ref: shapes[i].id, at: labelSpot(l), off: 500 };
+        if (l) return { ref: shapes[i].id, off: 500 };
       }
       return { error: 'לחצי על פריט שרואים בחתך: קיר, מבנה, עץ או מתקן.' };
     },

@@ -2,9 +2,8 @@
 // of every element by name, and its sizes. Also the boxes around outlines, for lengths and widths.
 
 import { type Vec2, v2 } from '../geometry/vec';
-import { add, dist, dot, mul, norm, perpL, pointInPoly, sub } from '../site/poly';
+import { add, dist, dot, norm, perpL, pointInPoly, sub } from '../site/poly';
 import type { NamedLine } from './anchor';
-import { innerPoint, type Looked } from './model';
 import type { SnapGeo } from './snap';
 
 interface Pt { s: number; z: number }
@@ -83,15 +82,4 @@ export function reachIn(res: Drawing, id: string): { s0: number; s1: number; z0:
   let s0 = Infinity, s1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const c of [...res.cut, ...res.beyond]) if (c.id === id) for (const q of c.poly) { s0 = Math.min(s0, q.s); s1 = Math.max(s1, q.s); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
   return s1 > s0 && z1 > z0 ? { s0, s1, z0, z1 } : null;
-}
-
-/** Where an item's label stands: in the middle of a wide item, beside a narrow one (away from its dimension lines). */
-export function labelSpot(l: Looked): Vec2 {
-  const o = l.outline, c = innerPoint(o), xs = o.map((p) => p.x), ys = o.map((p) => p.y);
-  if (o.length !== 4) return c;
-  const a = dist(o[0], o[1]), b = dist(o[1], o[2]), thin = Math.min(a, b);
-  if (thin >= 700 && Math.max(...xs) - Math.min(...xs) >= 900 && Math.max(...ys) - Math.min(...ys) >= 700) return c;
-  // The dimension lines run along sides 0-1 and 1-2; the label goes beyond the opposite long side.
-  const u = a >= b ? norm(sub(o[1], o[0])) : norm(sub(o[2], o[1]));
-  return add(c, mul(perpL(u), thin / 2 + 420));
 }

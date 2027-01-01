@@ -131,10 +131,12 @@ function lookPlan(model: SiteModel, x: Measure, U: Units): Looked | null {
   }
   if (g.type === 'line') {
     const path = elementPath(e), n = path.length, wide = prm(e, 'width') > 0 && pts.length > 2, along = { label: 'אורך', text: len(size.length!) };
-    if (n === 2 && wide) return { outline: pts, sides: [{ a: pts[0], b: pts[1], label: 'אורך' }, ...(prm(e, 'width') >= 400 ? [{ a: pts[1], b: pts[2], label: 'רוחב' }] : [])], title, facts: [...facts, ...area] };
+    // A width that is too narrow for a line of its own is said in words.
+    const two = n === 2 && wide, drawn = two && prm(e, 'width') >= 400, thin = wide && !drawn ? [{ label: 'רוחב', text: len(prm(e, 'width')) }] : [];
+    if (two) return { outline: pts, sides: [{ a: pts[0], b: pts[1], label: 'אורך' }, ...(drawn ? [{ a: pts[1], b: pts[2], label: 'רוחב' }] : [])], title, facts: [...thin, ...facts, ...area] };
     // A longer line: the length of every straight piece, or only the whole of a curved one.
     const sides = isCurved(e) || n > 13 ? [] : path.slice(1).map((b, i) => (wide ? { a: pts[i], b: pts[i + 1] } : { a: path[i], b })).map((q, i) => ({ ...q, label: `קטע ${i + 1}` }));
-    return { outline: wide ? pts : [...path, ...[...path].reverse()], sides, title, facts: [along, ...facts, ...area] };
+    return { outline: wide ? pts : [...path, ...[...path].reverse()], sides, title, facts: [along, ...thin, ...facts, ...area] };
   }
   const b = boxAlong(pts, g.type === 'point' ? norm(sub(localToWorld(v2(0, 0), g.rot, v2(1, 0)), v2(0, 0))) : mainDir(pts));
   return { outline: pts, sides: [{ a: b[0], b: b[1], label: g.type === 'point' ? 'רוחב' : 'אורך' }, { a: b[1], b: b[2], label: g.type === 'point' ? 'עומק' : 'רוחב' }], title, facts: g.type === 'area' ? [...area, ...facts, whole] : facts };

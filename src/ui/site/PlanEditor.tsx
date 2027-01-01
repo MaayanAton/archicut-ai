@@ -28,6 +28,7 @@ import { MField } from './fields';
 type SProject = Extract<Project, { type: 'site' }>;
 
 const SNAP_PX = 12;
+const CHOOSE: SiteTool = { t: 'select' };
 
 export const toolHint = (tool: SiteTool, draftLen: number, areaMode: 'polygon' | 'rect'): string => {
   switch (tool.t) {
@@ -89,7 +90,9 @@ type Drag =
 export function PlanEditor({ project, model, contours, mode, setData, stage, measuring }: Props) {
   const d = project.data;
   const ui = useSiteUi();
-  const { tool, sel, areaMode } = ui, units = measuring?.sheet.units ?? 'm';
+  const { sel, areaMode } = ui, units = measuring?.sheet.units ?? 'm';
+  // Beside a section that is being measured, the plan only chooses.
+  const tool: SiteTool = mode !== 'plan' && ui.tool.t === 'measure' && ui.tool.kind ? CHOOSE : ui.tool;
   const ms = useMeasureLayer(mode === 'plan' ? measuring ?? null : null, { kind: tool.t === 'measure' ? tool.kind ?? null : null, kinds: SITE_KINDS, choosing: tool.t === 'select', sel: ui.selM, select: ui.selectMeasure });
   /** A tool for measurements that are kept; beside a section it measures there, not here. */
   const keeps = tool.t === 'measure' && !!tool.kind;

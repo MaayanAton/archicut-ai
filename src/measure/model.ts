@@ -3,7 +3,7 @@
 // distance along the drawing and the level). Everything is in mm; texts are written in the project's unit.
 
 import { fmt, type Vec2, v2 } from '../geometry/vec';
-import { add, centroid, closestOnSegment, dist, mul, norm, perpL, pointInPoly, polyArea, polylineLength, signedArea, sub } from '../site/poly';
+import { add, centroid, closestOnSegment, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, signedArea, sub } from '../site/poly';
 import { dimText, fmtArea, fmtLenU, fmtLevel, type Units } from '../site/units';
 import { type Anchor, type LineOf, resolvePoint } from './anchor';
 
@@ -74,7 +74,7 @@ export interface MeasureGeo {
   closed: boolean;
   arc: { c: Vec2; a0: number; a1: number; reach: number } | null;
   rays: [Vec2, Vec2][];
-  label: { p: Vec2; lines: string[]; head: number } | null;
+  label: { p: Vec2; lines: string[]; head: number; /** Where it goes when the item is too small for it (labelAt). */ away?: Vec2 } | null;
   /** A slope: the head of its arrow, which points downhill, and the levels at its ends. */
   arrow?: { from: Vec2; to: Vec2 };
   marks?: { p: Vec2; text: string }[];
@@ -196,11 +196,11 @@ export function measureGeo(m: Measure, o: { units: Units; vertical?: boolean; lo
     case 'room': case 'item': {
       const l = o.look?.(m);
       if (!l) return null;
-      const out = signedArea(l.outline) >= 0 ? -1 : 1;
+      const out = signedArea(l.outline) >= 0 ? -1 : 1, at = m.pts[0] ?? innerPoint(l.outline);
       const off = m.off ?? 0;
       return geo({
         outline: l.outline, closed: true, dims: m.kind === 'item' ? l.sides.map((s) => ({ a: s.a, b: s.b, off: out * off, text: dimText(dist(s.a, s.b), U) })) : [],
-        label: { p: m.pts[0] ?? innerPoint(l.outline), lines: [...(nm ? [nm] : []), ...l.facts.slice(0, 2).map((f) => (m.kind === 'room' && f.label === 'שטח' ? f.text : `${f.label} ${f.text}`))], head: nm ? 1 : 0 },
+        label: { p: at, ...(m.kind === 'item' && !m.pts[0] ? { away: awayFrom(l, at) } : {}), lines: [...(nm ? [nm] : []), ...l.facts.slice(0, 2).map((f) => (m.kind === 'room' && f.label === 'שטח' ? f.text : `${f.label} ${f.text}`))], head: nm ? 1 : 0 },
         main: m.kind === 'room' ? l.facts[0]?.text ?? '' : l.sides.map((s) => dimText(dist(s.a, s.b), U)).join(' × '),
         values: [...(m.kind === 'item' ? l.sides.map((s) => ({ label: s.label, text: fmtLenU(dist(s.a, s.b), U, 3) })) : []), ...l.facts],
       });
@@ -233,13 +233,31 @@ export function resolveMeasure(m: Measure, line: LineOf): Measure {
 /** Points of a measurement that can be dragged. */
 export const measureHandles = (m: Measure): Vec2[] => (m.kind === 'room' || m.kind === 'item' ? [] : m.pts);
 
-/** Distance (mm) from p to a drawn measurement: its lines, or its label. labelR: how near the label counts, mm. */
+/** Away from the dimension lines of an item: across its longer side, to the other side of it. */
+function awayFrom(l: Looked, p: Vec2): Vec2 | undefined {
+  if (!l.sides.length || l.sides.length > 2) return undefined;
+  const s = [...l.sides].sort((a, b) => dist(b.a, b.b) - dist(a.a, a.b))[0], n = perpL(norm(sub(s.b, s.a)));
+  return mul(n, dot(n, sub(p, s.a)) < 0 ? -1 : 1);
+}
+
+/** Where the middle of a label is drawn when a unit of the paper is u mm: in the middle of a large item, or beside one that is too small for the words. */
+export function labelAt(g: MeasureGeo, u: number): Vec2 {
+  const l = g.label!, o = g.outline;
+  if (!l.away || !o) return l.p;
+  const size = 2.7 * u, w = Math.max(...l.lines.map((t) => t.length)) * size * 0.52, h = l.lines.length * size * 1.35;
+  const wide = Math.max(...o.map((q) => q.x)) - Math.min(...o.map((q) => q.x)), high = Math.max(...o.map((q) => q.y)) - Math.min(...o.map((q) => q.y));
+  if (wide > w + 2 * u && high > h + 2 * u) return l.p;
+  const far = Math.max(...o.map((q) => dot(sub(q, l.p), l.away!)));
+  return add(l.p, mul(l.away, far + 1.2 * u + (Math.abs(l.away.x) * w + Math.abs(l.away.y) * h) / 2));
+}
+
+/** Distance (mm) from p to a drawn measurement: its lines, or its label. labelR: how near the label counts, mm (14.4 px on the screen, where a unit of the paper is 4 px). */
 export function measureHit(g: MeasureGeo, p: Vec2, labelR: number): number {
   let d = Infinity;
   for (const x of g.dims) { const L = dist(x.a, x.b) || 1, n = v2((-(x.b.y - x.a.y) / L) * x.off, ((x.b.x - x.a.x) / L) * x.off); d = Math.min(d, closestOnSegment(p, add(x.a, n), add(x.b, n)).d); }
   if (g.outline) { const k = g.outline.length; for (let i = 0; i < (g.closed ? k : k - 1); i++) d = Math.min(d, closestOnSegment(p, g.outline[i], g.outline[(i + 1) % k]).d); }
   for (const [a, b] of g.rays) d = Math.min(d, closestOnSegment(p, a, b).d);
-  if (g.label) d = Math.min(d, Math.max(0, dist(p, g.label.p) - labelR));
+  if (g.label) d = Math.min(d, Math.max(0, dist(p, labelAt(g, labelR / 3.6)) - labelR));
   return d;
 }
 
@@ -263,7 +281,7 @@ const isV = (p: unknown): p is Vec2 => !!p && typeof p === 'object' && Number.is
 /** Keeps the valid measurements of a stored project. ok: does the level or the section exist? */
 export function cleanMeasures(raw: unknown, ok: (m: Measure) => boolean): Measure[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const need: Record<MeasureKind, number> = { dist: 2, path: 2, rect: 2, area: 3, angle: 3, room: 1, item: 1, slope: 2 };
+  const need: Record<MeasureKind, number> = { dist: 2, path: 2, rect: 2, area: 3, angle: 3, room: 1, item: 0, slope: 2 };
   const out: Measure[] = [];
   for (const x of raw as Measure[]) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !(x.kind in need) || !Array.isArray(x.pts) || x.pts.length < need[x.kind] || !x.pts.every(isV)) continue;

@@ -5,7 +5,7 @@ import type { Vec2 } from '../geometry/vec';
 import { Dimension } from '../drawing/dimension';
 import type { ViewCtx } from '../drawing/viewport';
 import { Halo } from '../site/render/plan';
-import type { DrawnMeasure, Measure, MeasureGeo } from './model';
+import { type DrawnMeasure, labelAt, type Measure, type MeasureGeo } from './model';
 
 export const MEASURE_COLOR = '#0b6e8f';
 const SEL = '#e8590c';
@@ -26,21 +26,21 @@ export function renderMeasure(m: Pick<Measure, 'id' | 'kind' | 'color'>, g: Meas
     out.push(<path key="head" d={`M${b.x} ${b.y}L${b.x - ux * h - uy * h * 0.32} ${b.y - uy * h + ux * h * 0.32}L${b.x - ux * h + uy * h * 0.32} ${b.y - uy * h - ux * h * 0.32}Z`} fill={col} />);
   }
   g.marks?.forEach((k, i) => { const q = ctx.T(k.p), size = 2.3 * pu; out.push(<circle key={`c${i}`} cx={q.x} cy={q.y} r={0.7 * pu} fill={col} />, <Halo key={`k${i}`} width={size * 0.35} text={<text x={q.x + 1.5 * pu} y={q.y - 1.5 * pu} fontSize={size} direction="ltr" fontFamily="Rubik, Arial, sans-serif" fill={col}>{k.text}</text>} />); });
-  let labelAt = g.label ? ctx.T(g.label.p) : null, anchor: 'middle' | 'start' = 'middle';
+  let spot = g.label ? ctx.T(labelAt(g, pu / ctx.k)) : null, anchor: 'middle' | 'start' = 'middle';
   if (g.arc) {
     // The arc keeps a readable size on paper: neither tiny nor longer than the measured sides.
     const { c, a0, a1, reach } = g.arc, r = Math.min(reach * ctx.k * 0.8, 9 * pu), n = Math.max(8, Math.ceil((a1 - a0) * 12)), C = ctx.T(c);
     const at = (t: number, rr: number) => ({ x: C.x + rr * Math.cos(t), y: C.y - rr * Math.sin(t) });
     out.push(<path key="arc" d={`M${Array.from({ length: n + 1 }, (_, i) => { const q = at(a0 + ((a1 - a0) * i) / n, r); return `${q.x.toFixed(2)} ${q.y.toFixed(2)}`; }).join('L')}`} fill="none" stroke={col} strokeWidth={0.3 * pu} />);
-    labelAt = at((a0 + a1) / 2, r + 4.6 * pu);
+    spot = at((a0 + a1) / 2, r + 4.6 * pu);
   }
   g.dims.forEach((x, i) => out.push(<Dimension key={`d${i}`} a={x.a} b={x.b} offset={x.off} ctx={ctx} color={col} text={x.text} width={0.18} halo />));
-  if (g.label && labelAt) {
+  if (g.label && spot) {
     const size = 2.7 * pu, gap = size * 1.35, L = g.label;
-    if (m.kind === 'path') { labelAt = { x: labelAt.x + 2 * pu, y: labelAt.y - 4 * pu }; anchor = 'middle'; }
+    if (m.kind === 'path') { spot = { x: spot.x + 2 * pu, y: spot.y - 4 * pu }; anchor = 'middle'; }
     L.lines.forEach((t, i) => {
-      const y = labelAt!.y + (i - (L.lines.length - 1) / 2) * gap;
-      out.push(<Halo key={`t${i}`} width={size * 0.35} text={<text x={labelAt!.x} y={y} fontSize={size} textAnchor={anchor} dominantBaseline="middle" direction="rtl" fontFamily="Rubik, Arial, sans-serif" fontWeight={i <= L.head ? 700 : 400} fill={col} style={{ pointerEvents: 'none' }}>{t}</text>} />);
+      const y = spot!.y + (i - (L.lines.length - 1) / 2) * gap;
+      out.push(<Halo key={`t${i}`} width={size * 0.35} text={<text x={spot!.x} y={y} fontSize={size} textAnchor={anchor} dominantBaseline="middle" direction="rtl" fontFamily="Rubik, Arial, sans-serif" fontWeight={i <= L.head ? 700 : 400} fill={col} style={{ pointerEvents: 'none' }}>{t}</text>} />);
     });
   }
   return <g key={m.id} data-measure={m.id} data-kind={m.kind} opacity={o.draft ? 0.85 : undefined}>{out}</g>;

@@ -9,7 +9,7 @@ import type { BuildingModel } from '../../building/model';
 import type { BSectionResult } from '../../building/section';
 import type { BuildingData } from '../../building/types';
 import type { Looked, Measure } from '../../measure/model';
-import { labelSpot, sectionLines, sectionSnap } from '../../measure/shapes';
+import { sectionLines, sectionSnap } from '../../measure/shapes';
 import { pointInPoly } from '../../site/poly';
 import type { MeasureSheet } from '../measure/measuring';
 import type { SetB } from './PlanEditor';
@@ -37,7 +37,7 @@ export function planSheet(d: BuildingData, model: BuildingModel, levelId: string
         return r ? { ref: r.room.id, at: p } : { error: 'כאן אין חדר מוגדר. יוצרים חדר בכלי "חדר", ואז מודדים אותו.' };
       }
       const id = hitTestAll(d, model, levelId, p, tol).find((x) => MEASURED.has(findEl(d, x)!.type)), l = id ? probe(id) : null;
-      return id && l ? { ref: id, at: labelSpot(l), off: 450 } : { error: 'לחצי על קיר, דלת, חלון, רהיט, מדרגות או גג.' };
+      return id && l ? { ref: id, off: 450 } : { error: 'לחצי על קיר, דלת, חלון, רהיט, מדרגות או גג.' };
     },
     onAdd: addTo(setData, { levelId }),
   };
@@ -54,7 +54,7 @@ export function sectionSheet(d: BuildingData, model: BuildingModel, res: BSectio
         const c = shapes[i];
         if (c.line || !pointInPoly(p, c.poly.map((q) => v2(q.s, q.z)))) continue;
         const l = look({ id: '', levelId: '', sectionId, kind: 'item', pts: [], ref: c.id });
-        if (l) return { ref: c.id, at: labelSpot(l), off: 350 };
+        if (l) return { ref: c.id, off: 350 };
       }
       return { error: 'לחצי על חלק של הבניין: קיר, חלון, דלת, גג או רהיט.' };
     },

@@ -7,7 +7,7 @@ import type { Vec2 } from '../../geometry/vec';
 import { v2 } from '../../geometry/vec';
 import type { ViewCtx } from '../../drawing/viewport';
 import { anchorsFor, type NamedLine } from '../../measure/anchor';
-import { autoOffset, type DrawnMeasure, measureGeo, measureHandles, measureHit, measureKind, type Looked, type Measure, type MeasureKind } from '../../measure/model';
+import { autoOffset, type DrawnMeasure, labelAt, measureGeo, measureHandles, measureHit, measureKind, type Looked, type Measure, type MeasureKind } from '../../measure/model';
 import { renderMeasure } from '../../measure/render';
 import { measureSnap, type SnapAt, type SnapGeo } from '../../measure/snap';
 import { add, dist, dot, mul, norm, perpL, sub } from '../../site/poly';
@@ -28,7 +28,7 @@ export interface MeasureSheet {
   /** Steps of the grid when nothing is near, mm. */
   grid: number | null;
   /** The room or item under a point, and where its label goes; or why there is none. */
-  pick: (kind: 'room' | 'item', p: Vec2, tol: number) => { ref: string; at: Vec2; off?: number } | { error: string };
+  pick: (kind: 'room' | 'item', p: Vec2, tol: number) => { ref: string; /** Where its label stands; without it, where there is room. */ at?: Vec2; off?: number } | { error: string };
   look: (m: Measure) => Looked | null;
   /** The height of the ground at a point of a site's plan. */
   level?: (p: Vec2) => number;
@@ -83,7 +83,7 @@ export function useMeasuring(kind: MeasureKind | null, sheet: MeasureSheet) {
       if (!kind) return false;
       if (kind === 'room' || kind === 'item') {
         const r = sheet.pick(kind, w, tol);
-        if ('error' in r) toast(r.error); else sheet.onAdd({ kind, pts: [r.at], ref: r.ref, ...(r.off ? { off: r.off } : {}) });
+        if ('error' in r) toast(r.error); else sheet.onAdd({ kind, pts: r.at ? [r.at] : [], ref: r.ref, ...(r.off ? { off: r.off } : {}) });
         return true;
       }
       const now = Date.now(), dbl = now - clicked.current < 350;
@@ -137,6 +137,9 @@ function SnapMark({ p, at }: { p: Vec2; at: SnapAt }) {
 
 // ---------------------------------------------------------------- changing measurements that exist
 
+/** A unit of the paper (4 px on the screen) in reaches of the pointer (9 px). */
+const UNIT = 4 / 9;
+
 export type Grab = { t: 'pt'; i: number } | { t: 'off'; dim: number } | { t: 'label' };
 
 /** What a pointer takes hold of: a point of the selected measurement, or the line or the label of any of them. */
@@ -150,7 +153,7 @@ export function grabMeasure(list: DrawnMeasure[], w: Vec2, tol: number, selected
   for (const x of list) if (x.geo && !x.m.hidden) { const d = measureHit(x.geo, w, tol * 1.6); if (d < bd || (d <= bd && x === sel)) { bd = d; best = x; } }
   if (!best) return null;
   const g = best.geo!;
-  if ((best.m.kind === 'room' || best.m.kind === 'item') && g.label && dist(g.label.p, w) < tol * 2.5) return { id: best.m.id, grab: { t: 'label' } };
+  if ((best.m.kind === 'room' || best.m.kind === 'item') && g.label && dist(labelAt(g, tol * UNIT), w) < tol * 2.5) return { id: best.m.id, grab: { t: 'label' } };
   const dim = g.dims.findIndex((x) => { const u = norm(sub(x.b, x.a)), n = mul(perpL(u), x.off), q = sub(w, add(x.a, n)); return Math.abs(dot(q, perpL(u))) < tol && dot(q, u) > -tol && dot(q, u) < dist(x.a, x.b) + tol; });
   return { id: best.m.id, grab: dim >= 0 && best.m.kind !== 'path' ? { t: 'off', dim } : { t: 'label' } };
 }
@@ -173,7 +176,7 @@ export function dragMeasure(m: Measure, drawn: DrawnMeasure, grab: Grab, start: 
     const { off: _old, ...rest } = m;
     return v ? { ...rest, off: v } : rest;
   }
-  if (m.kind === 'room' || m.kind === 'item') return { ...m, pts: [add(m.pts[0] ?? drawn.geo!.label!.p, sub(w, start))] };
+  if (m.kind === 'room' || m.kind === 'item') return { ...m, pts: [add(m.pts[0] ?? labelAt(drawn.geo!, tol * UNIT), sub(w, start))] };
   return m;
 }
 
