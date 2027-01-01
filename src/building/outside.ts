@@ -118,6 +118,15 @@ export const firstGarden = (d: BuildingData, m: BuildingModel): Partial<AroundSe
 /** The last answers. */
 const latest: { told: string; o: Outside }[] = [];
 /** Everything outside the house, or null: nothing was asked for. (always: then only its plot, for drawing in it.) */
+/**
+ * Every element of a garden that makes itself is named by what it is: when the house or the plot changes and the garden
+ * is made again, what was measured in it stays on its lawn, its terrace or its tree.
+ */
+function named(list: SiteElement[]): SiteElement[] {
+  const n = new Map<string, number>();
+  return list.map((e) => { const i = n.get(e.kind) ?? 0; n.set(e.kind, i + 1); return { ...e, id: `~g-${e.kind}-${i}` }; });
+}
+
 export function outsideOf(d: BuildingData, m: BuildingModel, always?: false): Outside | null;
 export function outsideOf(d: BuildingData, m: BuildingModel, always: boolean): Outside;
 export function outsideOf(d: BuildingData, m: BuildingModel, always = false): Outside | null {
@@ -133,7 +142,7 @@ export function outsideOf(d: BuildingData, m: BuildingModel, always = false): Ou
   const near = (l: Vec2[][]) => l.map((w) => w.map((p) => round(p, 50)));
   // (A garden with a style has a number of its own: it stays when the neighbours change.)
   const like = a?.look ? [a.look, 1, a.turn] : [spec.kind, spec.seed, a?.turn];
-  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([plot, like, near(house.walls), near(house.things), house.crowns, house.door, house.glass]), () => { let n = 0; return ownGarden(plot, house, spec.kind, a.look ? 1 : spec.seed, () => `~g${n++}`, a.look, a.turn); }) : NONE;
+  const garden = a?.garden && !yard.length ? gardens(JSON.stringify([plot, like, near(house.walls), near(house.things), house.crowns, house.door, house.glass]), () => named(ownGarden(plot, house, spec.kind, a.look ? 1 : spec.seed, () => '', a.look, a.turn))) : NONE;
   // The kerb of the street is lowered where a driveway of the plot meets it.
   const ramps = made ? [...garden, ...yard].filter((e) => e.kind === 'curb-ramp') : NONE;
   const around = made && towns(`${key}|${JSON.stringify(ramps.map((r) => [r.geom, r.params]))}`, () => ({ made, model: site([...made.elements, ...ramps], ground) }));

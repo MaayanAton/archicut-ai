@@ -35,10 +35,14 @@ export function yardLook(y: YardPlan): (x: Measure) => Looked | null {
 }
 /** The edges that measured points stay on: those of the garden, then those of the house. */
 export const yardLines = (y: YardPlan, house = true): NamedLine[] => [...elementLines(y.site.items), ...(house && y.ground ? planLines(y.d, y.m, y.ground).filter((l) => l.id !== 'lot') : [])];
-/** more: outlines of what stands beside the plot. */
+/**
+ * more: outlines of what stands beside the plot. A bed or a path that ends just before a wall is not caught there: the
+ * wall is what is meant.
+ */
 export function yardSnap(y: YardPlan, more: Vec2[][]): SnapGeo {
   const a = siteSnap(y.site, undefined, more), b = y.ground ? planSnap(y.d, y.m, y.ground) : { corners: [], edges: [] };
-  return { corners: [...a.corners, ...b.corners], edges: [...a.edges, ...b.edges] };
+  const walls = y.walls.flatMap(ring), at = (p: Vec2) => walls.some(([q, r]) => { const d = closestOnSegment(p, q, r).d; return d > 1 && d < 120; });
+  return { corners: [...a.corners.filter((p) => !at(p)), ...b.corners], edges: [...a.edges.filter(([p, q]) => !(at(p) && at(q))), ...b.edges] };
 }
 
 let drawn: { d: BuildingData['measures']; u: BuildingData['units']; m: BuildingModel; site: SiteModel; list: DrawnMeasure[] } | null = null;

@@ -1,5 +1,6 @@
 // Version 6.1 measurements in a site project, in a real browser: distances, whole surfaces, items and ground slopes in the
 // plan, exact numbers that change the elements, centimetres, a section, show and hide, a sheet with PDF, and a reload.
+// Then the garden of a house: its distances from the plot, and measurements that its plan and its sheet show too.
 const { check, start, done, openProject } = require('./lib.cjs');
 const { clickWorld, setField, viewOf, planIds } = require('./site_lib.cjs');
 const { execFileSync } = require('child_process');
@@ -160,6 +161,51 @@ const P = 'site-plan', S = 'site-section';
   await page.waitForTimeout(400);
   await page.keyboard.press('m');
   check(JSON.stringify(await rows()) === JSON.stringify(['מהדשא לספסל 610 ס״מ', 'מדשאה 70 מ״ר', (await rows())[2], 'שיפוע 5%', 'זווית 90°']), `after a reload everything is there (${(await rows()).join(', ')})`);
+  // ---- the garden of a house: a plot of 18 × 18 m, a house of 10 × 8 m ----
+  await openProject(page, 'הדגמה: בית פרטי דו־קומתי');
+  await page.getByRole('tab', { name: /פיתוח שטח/ }).click();
+  await page.waitForTimeout(400);
+  await page.getByTestId('yard-make').click();
+  await page.waitForTimeout(900);
+  await page.keyboard.press('m');
+  await panel.getByLabel('מרחקי הבית מגבולות המגרש').check();
+  await page.waitForTimeout(200);
+  const gap = (await page.getByTestId('plot-dims').locator('text').evaluateAll((l) => [...new Set(l.map((e) => `${e.textContent}@${Math.round(e.getBoundingClientRect().x)}`))].map((t) => t.split('@')[0]))).sort();
+  check(gap.join(' ') === '4 4 4 6', `one check shows how far the house is from every side of its plot (${gap.join(' ')})`);
+  await clickWorld(page, -3960, 6800); await hover(-60, 6800); await clickWorld(page, -40, 6800);
+  check((await rows())[0] === 'מרחק 4 מ׳', `a distance from the plot to a wall of the house (${(await rows())[0]})`);
+  check(await panel.getByRole('radio', { name: 'שיפוע' }).count() === 0, 'the level ground of a garden has no slopes to measure');
+  await kind('משטח שלם');
+  await clickWorld(page, 12500, 4000);
+  check((await rows())[1] === 'מדשאה 324 מ״ר', `the lawn of the garden (${(await rows())[1]})`);
+  await clickWorld(page, 5000, 4000);
+  check(await panel.locator('.measure-row').count() === 3, `a room of the house is measured in the garden too (${(await rows())[2]})`);
+  await shot('measure-yard');
+  await row(0);
+  await page.getByRole('radio', { name: /גבול/ }).first().click();
+  await setField(page, 'מידה מדויקת', '5');
+  await page.waitForTimeout(200);
+  const now = await page.getByTestId('plot-dims').locator('text').evaluateAll((l) => l.map((e) => e.textContent));
+  check(/^מרחק 5 מ׳/.test(await values()) && now.includes('5'), `typing 5 moves the side of the plot (${await values()})`);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'תוכנית' }).first().click();
+  await page.waitForTimeout(700);
+  check(await page.getByTestId('yard-dims').locator('[data-measure]').count() === 3, 'the plan of the house shows them with the garden');
+  await shot('measure-yard-plan');
+  await page.getByRole('tab', { name: /גיליונות/ }).click();
+  await page.getByRole('button', { name: /גיליון סביבה/ }).first().click();
+  await page.getByTestId('bsheet-preview').waitFor();
+  await page.getByTestId('bsheet-preview').getByTestId('yard-dims').first().waitFor({ timeout: 40000 });
+  const top = await page.getByTestId('bsheet-preview').getByTestId('yard-dims').first().locator('text').evaluateAll((l) => l.map((e) => e.textContent));
+  check(top.includes('5') && top.includes('6') && top.includes('342 מ״ר'), `and so does the sheet of the surroundings (${[...new Set(top)].join(' | ')})`);
+  await shot('measure-yard-sheet');
+  await page.waitForTimeout(900);
+  await openProject(page, 'הדגמה: בית פרטי דו־קומתי');
+  await page.getByRole('tab', { name: /פיתוח שטח/ }).click();
+  await page.waitForTimeout(600);
+  await page.keyboard.press('m');
+  check(/^מרחק 5 מ׳,מדשאה 342 מ״ר/.test(String(await rows())) && await panel.getByLabel('מרחקי הבית מגבולות המגרש').isChecked(), `after opening the project again they are there (${(await rows()).join(', ')})`);
+
   done(errors);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
