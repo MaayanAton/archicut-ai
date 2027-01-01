@@ -13,7 +13,9 @@ import { type Block, type Face, type Form, type Hole, outline, type Rail, ROOF_T
 /** The kinds of surfaces: each is one material. */
 export type Stuff = 'plaster' | 'stone' | 'wood' | 'timber' | 'flat' | 'metal' | 'gloss' | 'roof' | 'tiles' | 'gravel' | 'window' | 'glass' | 'haze' | 'glow' | 'lamp'
   /** Gardens: canvas and cushions, fire, water, earth, sand, and the finish that was chosen for the piece. */
-  | 'cloth' | 'fire' | 'water' | 'earth' | 'sand' | 'spray' | 'own';
+  | 'cloth' | 'fire' | 'water' | 'earth' | 'sand' | 'spray' | 'own'
+  /** A lamp with another light: its colour and strength, or 'off'. */
+  | `lamp:${string}`;
 export type Detail = 0 | 1 | 2;
 /** What is painted: the skins of the house, and the parts of its openings. */
 export type Coat = Skin | 'frame' | 'door' | 'gate' | 'lamp';
@@ -26,7 +28,7 @@ const STUFF: Record<Coat, Stuff> = {
 };
 
 export class Sheet { pos: number[] = []; nor: number[] = []; /** mm on the surface; the windows: their place in the picture of windows. */ uv: number[] = []; col: number[] = []; idx: number[] = [] }
-export type HouseMesh = Partial<Record<Stuff, Sheet>>;
+export type HouseMesh = Partial<Record<Exclude<Stuff, `lamp:${string}`>, Sheet>> & { [own: `lamp:${string}`]: Sheet };
 
 type V3 = [number, number, number];
 const cross = (a: V3, b: V3, c: V3): V3 => { const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; };

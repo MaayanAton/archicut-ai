@@ -20,7 +20,7 @@ import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import { MaterialPicker, type QuickCat } from '../materials/MaterialPicker';
 import { MField } from '../site/fields';
-import { LightFields } from './Design4';
+import { LightFields } from '../light';
 import type { SetB } from './PlanEditor';
 import { ColorField, Measures } from './Panels';
 

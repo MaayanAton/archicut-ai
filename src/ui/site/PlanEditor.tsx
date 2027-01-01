@@ -10,6 +10,7 @@ import { Dialog, toast } from '../common';
 import { Icons } from '../icons';
 import type { SiteData, SiteElement, SiteSection } from '../../site/types';
 import { lib, makeElement, prm } from '../../site/library';
+import { aimed } from '../../site/lights';
 import { elementOutline } from '../../site/outline';
 import { dist, localToWorld, rectAround } from '../../site/poly';
 import { hitElement, elementsInBox, rotateEl, snapPoint, translateEl, type SnapKind, normAngle } from '../../site/edit';
@@ -139,7 +140,9 @@ export function PlanEditor({ project, model, contours, mode, setData, stage, mea
         const L = lib(tool.kind);
         if (L.geom === 'point') {
           if (tool.kind === 'text') { setDialog({ t: 'text', p }); return; }
-          addElements([makeElement(tool.kind, { type: 'point', p, rot: 0 }, uid())]);
+          // (A light that shines up looks at the tree beside it from the start.)
+          const el = makeElement(tool.kind, { type: 'point', p, rot: 0 }, uid());
+          addElements([aimed(el, model)?.e ?? el]);
           return;
         }
         if (L.geom === 'dim') {

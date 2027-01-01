@@ -4,12 +4,15 @@
 // them out of the next one. Outside, all stays as it was: the sky and the landscape around.
 
 import * as THREE from 'three';
+import { IN_CELL, REACH } from './field';
 import { FAR, ROW, SIDE, SPREAD } from './shades';
 
 /** Most levels of a building that the map holds. */
 export const LEVELS = 8;
-/** Texels of a room in the table before its lamps, and texels per lamp. */
+/** Texels of a room in the table before its lamps, and texels per lamp. The first row is for the lamps outside (field.ts). */
 export const HEAD = 4, PER_LAMP = 3;
+/** Lamps in one row of the table. */
+const IN_ROW = 32;
 /** The light of a strip in a case ends before this, mm (see roomLamp). */
 export const FAR_IN = 10000;
 
@@ -164,6 +167,25 @@ void roomLamp( const in highp vec4 a, const in highp vec4 b, const in highp vec4
 	color = b.rgb * f;
 }
 
+// The lamps that reach a place outside: t is the head of their part of the table (the plan is divided into squares), list
+// gets three of them in each number. Returns the most there can be.
+int lampsHere( const in highp vec4 t, const in highp vec2 p, out highp vec4 list ) {
+	highp vec4 o = texelFetch( uRoomTab, ivec2( 0, 0 ), 0 );
+	highp vec2 q = ( p - o.xy ) * o.z;
+	list = vec4( 0.0 );
+	if ( q.x < 0.0 || q.y < 0.0 || q.x >= o.w || q.y >= t.x ) return 0;
+	int c = int( q.y ) * int( o.w ) + int( q.x ), w = textureSize( uRoomTab, 0 ).x;
+	list = texelFetch( uRoomTab, ivec2( c % w, int( t.z ) + c / w ), 0 );
+	return ${IN_CELL};
+}
+// Outside, the light of a lamp ends softly where it is too weak to be seen (reachOf in field.ts): every square has only the lamps that reach it.
+float lampReach( const in highp vec4 a, const in highp vec4 b, const in highp vec4 h, const in highp vec3 p ) {
+	highp vec3 L = p - a.xyz;
+	if ( a.w > 1.9 ) L -= h.xyz * clamp( dot( L, h.xyz ) / max( 1.0, dot( h.xyz, h.xyz ) ), - 1.0, 1.0 );
+	highp float q = dot( L, L ) / ( ${(REACH * REACH).toFixed(1)} * sqrt( max( b.r, max( b.g, b.b ) ) ) );
+	return pow2( saturate( 1.0 - q * q ) );
+}
+
 // How much of a lamp is seen from p (n: which way the surface faces): code tells the lamp's square and where its own body ends.
 float lampSeen( const in highp float code, const in highp vec3 lamp, const in highp vec3 p, const in vec3 n ) {
 	highp float tile = floor( code ) - 1.0, near = fract( code ) * 4096.0;
@@ -213,12 +235,21 @@ C.lights_fragment_begin += /* glsl */`
 			int rid = side == 0 ? roomHit.id : roomHit.other;
 			float part = side == 0 ? 1.0 - roomHit.share : roomHit.share;
 			if ( part <= 0.0 ) break;
-			int n = int( texelFetch( uRoomTab, ivec2( 1, rid ), 0 ).w );
+			highp vec4 lampT = texelFetch( uRoomTab, ivec2( 1, rid ), 0 ), lampList = vec4( 0.0 );
+			int n = int( lampT.w );
+			if ( rid == 0 && n > 0 ) n = lampsHere( lampT, roomP.xy, lampList );
 			for ( int i = 0; i < n; i ++ ) {
-				int x = ${HEAD} + i * ${PER_LAMP};
+				int which = i, row = rid;
+				if ( rid == 0 ) {
+					which = ( int( lampList[ i / 3 ] ) >> ( 8 * ( i % 3 ) ) ) & 255;
+					if ( which == 255 ) break;
+					row = int( lampT.y ) + which / ${IN_ROW}; which %= ${IN_ROW};
+				}
+				int x = ${HEAD} + which * ${PER_LAMP};
 				vec3 dir;
-				highp vec4 lampA = texelFetch( uRoomTab, ivec2( x, rid ), 0 ), lampH = texelFetch( uRoomTab, ivec2( x + 2, rid ), 0 );
-				roomLamp( lampA, texelFetch( uRoomTab, ivec2( x + 1, rid ), 0 ), lampH, roomP, directLight.color, dir );
+				highp vec4 lampA = texelFetch( uRoomTab, ivec2( x, row ), 0 ), lampB = texelFetch( uRoomTab, ivec2( x + 1, row ), 0 ), lampH = texelFetch( uRoomTab, ivec2( x + 2, row ), 0 );
+				roomLamp( lampA, lampB, lampH, roomP, directLight.color, dir );
+				if ( rid == 0 ) directLight.color *= lampReach( lampA, lampB, lampH, roomP );
 				#ifdef CLEAR_GLASS
 					// The clear shade of a lamp is not lit up by the bulb inside it.
 					directLight.color *= smoothstep( 120.0, 500.0, distance( lampA.xyz, roomP ) );

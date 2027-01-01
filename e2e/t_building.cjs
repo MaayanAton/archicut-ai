@@ -28,7 +28,8 @@ const toastText = async (page) => (await page.locator('.toast').allInnerTexts())
   check(await page.getByRole('button', { name: /תכנון אדריכלי ומתחמים/ }).count() === 1, '"new drawing" still offers site planning');
   await page.getByRole('button', { name: /תכנון מבנים ועיצוב פנים/ }).click();
   await page.waitForTimeout(600);
-  check(await page.getByRole('tab').count() === 5, 'building project opens with 5 work areas (plan, 3D, sections, tables, sheets)');
+  const areas = await page.getByRole('tab').allInnerTexts();
+  check(areas.length === 6 && ['תוכנית', 'תלת', 'פיתוח שטח', 'חתכים', 'טבלאות', 'גיליונות'].every((t) => areas.some((x) => x.includes(t))), 'building project opens with 6 work areas (plan, 3D, site development, sections, tables, sheets)');
   check(await page.getByRole('button', { name: 'בית חדש במידות חוץ' }).count() === 1, 'empty project offers a quick start');
 
   // ---- a 10 × 8 m house from outside dimensions ----

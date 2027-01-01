@@ -6,6 +6,7 @@ import type { BSolid } from '../../building/model';
 import { linAt } from '../../site/prims';
 import { packLamps } from '../../tracer/core';
 import { toHalfSigned } from '../../tracer/half';
+import { fieldOf, LAMPS } from './field';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
 import type { LitLamp, VizEngine } from '../engine';
 import { coneOf, DOWN, lampI } from '../engine';
@@ -31,9 +32,15 @@ export interface RoomsSource {
 
 type Shining = LitLamp & { k: number };
 
+/** A project without rooms (a site): only its lamps shine, all of them at the same time. */
+export const OPEN_AIR: RoomsSource = { solids: [], levels: [], ground: { z: 0, x0: 0, y0: 0, x1: 0, y1: 0, below: false, holes: [] }, lamps: new Set(), soft: () => false };
+
 const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
 /** Most lamps that light one room; width of the picture of the sky, px; pause after an edit and between two moves of the sun, ms. */
 const MOST = 32, SKY = 128, REST = 350, STEP = 150;
+/** Width of the table of the lamps (roomShader.ts): a row for what is outside, one for each room, then the lamps outside and their squares. */
+const WIDE = HEAD + MOST * PER_LAMP;
+const table = (rows: number) => new THREE.DataTexture(new Float32Array(WIDE * rows * 4), WIDE, rows, THREE.RGBAFormat, THREE.FloatType);
 /** A room with less light than this at night is dark. */
 const DARK = 0.03;
 /** Where each of the numbers of a point is in the picture of the light: block × 4 + channel (roomShader.ts, roomGrid). */
@@ -55,7 +62,7 @@ export class Rooms {
   /** Average light (red, green, blue) in each room: of the grid, and of the room's own lamps. */
   private mean = new Float32Array(3); private direct = new Float32Array(3);
   private lamps: Shining[] = []; private lampKey = '';
-  private eye = new THREE.Vector3(); private outside = 8;
+  private eye = new THREE.Vector3();
   private near = 0;
   private texMap: THREE.DataArrayTexture | null = null;
   private texTab: THREE.DataTexture | null = null;
@@ -224,7 +231,7 @@ export class Rooms {
     this.deep = Math.max(1, ...grids.map((g) => g.n[2]));
     const H = Math.max(1, y + row), s = this.texSH = new THREE.Data3DTexture(new Uint16Array(W * H * this.deep * 5 * 4), W, H, this.deep * 5);
     s.format = THREE.RGBAFormat; s.type = THREE.HalfFloatType; s.minFilter = s.magFilter = THREE.LinearFilter; s.unpackAlignment = 1;
-    const w = HEAD + MOST * PER_LAMP, tab = this.texTab = new THREE.DataTexture(new Float32Array(w * (m.spaces.length + 1) * 4), w, m.spaces.length + 1, THREE.RGBAFormat, THREE.FloatType);
+    const w = WIDE, tab = this.texTab = table(m.spaces.length + 1);
     const d = tab.image.data as unknown as Float32Array;
     grids.forEach((g, i) => d.set([...g.o, 0, 1 / g.step[0], 1 / g.step[1], 1 / g.step[2], 0, this.place[i].x, this.place[i].y, g.n[0], g.n[1], g.n[2], this.deep, 0, 0], g.space * w * 4));
     this.lampKey = '';
@@ -243,33 +250,38 @@ export class Rooms {
     t.needsUpdate = true;
   }
 
-  /** The lamps as they shine now (each lights its own space). near: of those outside, the nearest to here are used, `outside` of them. */
-  setLamps(list: Shining[], near: THREE.Vector3, outside: number) {
-    this.lamps = list; this.outside = outside;
+  /** The lamps as they shine now: each lights its own space. near: only the nearest to here count when there are too many outside. */
+  setLamps(list: Shining[], near: THREE.Vector3) {
+    this.lamps = list;
     this.eye.copy(near);
     this.writeLamps();
   }
 
   private writeLamps() {
-    const l = this.light, t = this.texTab;
-    if (!l || !t) return;
+    const l = this.light;
+    if (!l || !this.texTab) return;
     const by = new Map<number, Shining[]>(), top = (q: Shining) => Math.max(...q.rgb) * q.k;
     for (const q of this.lamps) { const id = spaceAt(l.map, l.tops, q.x, q.y, q.z - 70), have = by.get(id); if (have) have.push(q); else by.set(id, [q]); }
     const far = (q: Shining) => (q.x - this.eye.x) ** 2 + (q.y - this.eye.y) ** 2 + (q.z - this.eye.z) ** 2;
-    for (const [id, own] of by) by.set(id, id ? own.sort((a, b) => top(b) - top(a)).slice(0, MOST) : own.sort((a, b) => far(a) - far(b)).slice(0, Math.min(MOST, this.outside)));
+    for (const [id, own] of by) if (own.length > (id ? MOST : LAMPS)) by.set(id, id ? own.sort((a, b) => top(b) - top(a)).slice(0, MOST) : own.sort((a, b) => far(a) - far(b)).slice(0, LAMPS));
     const key = JSON.stringify([...by]);
     if (key === this.lampKey) return;
     this.lampKey = key;
     this.stands = [];
     this.picture?.stale();
     this.direct = new Float32Array(l.map.spaces.length * 3 + 3);
+    // Outside, every square of the plan knows its lamps (field.ts). They have rows of their own behind those of the rooms.
+    const out = by.get(0) ?? [], from = l.map.spaces.length + 1, rows = Math.ceil(out.length / MOST), field = fieldOf(out.map((q) => ({ x: q.x, y: q.y, rgb: q.rgb.map((c) => c * lampI(q)), half: q.type === 'strip' ? q.half : undefined })));
+    this.roomy(from + rows + (field ? Math.ceil((field.w * field.h) / WIDE) : 0));
+    const t = this.texTab;
     const w = t.image.width, d = t.image.data as unknown as Float32Array;
     for (let id = 0; id <= l.map.spaces.length; id++) {
       const own = by.get(id) ?? [], o = id * w * 4, g = l.grids.find((x) => x.space === id);
-      d[o + 7] = own.length;
+      if (id) d[o + 7] = own.length;
+      else d.set(field ? [field.x, field.y, 1 / field.cell, field.w, field.h, from, from + rows, own.length] : [0, 0, 0, 0, 0, 0, 0, 0], 0);
       own.forEach((q, i) => {
         const strip = q.type === 'strip' && q.half, I = lampI(q), rgb = q.rgb.map((c) => c * I);
-        const at = o + (HEAD + i * PER_LAMP) * 4;
+        const at = (id ? o : (from + Math.floor(i / MOST)) * w * 4) + (HEAD + (i % MOST) * PER_LAMP) * 4;
         // (Which way: roomShader.ts, roomLamp.)
         const s = q.within ? Math.min(0.98, q.within / FAR_IN) : 1;
         if (strip) d.set([q.x, q.y, q.z, q.dir ? 3 + 0.9 * q.dir[2] * s : 2, ...rgb, (q.dir?.[0] ?? 0) * s, ...q.half!, ((q.dir?.[1] ?? 0) * s) / 2], at);
@@ -280,9 +292,19 @@ export class Rooms {
         if (g && !q.within) { const r = reach(q, g); rgb.forEach((c, k) => { this.direct[id * 3 + k] += c * r; }); }
       });
     }
+    if (field) d.set(field.cells, (from + rows) * w * 4);
     t.needsUpdate = true;
     this.writeFill();
     this.choose(this.eye);
+  }
+
+  /** The table gets at least so many rows; what is in it stays. */
+  private roomy(rows: number) {
+    const t = this.texTab!;
+    if (t.image.height >= rows) return;
+    this.texTab = table(rows + 8);
+    (this.texTab.image.data as unknown as Float32Array).set(t.image.data as unknown as Float32Array);
+    t.dispose();
   }
 
   /** How much of the faint light at night a room needs: a lit one nothing at all. */

@@ -34,6 +34,7 @@ import { onTextureLoaded, setTextureQuality } from '../../materials/three';
 import { setSurfaceDetail } from '../../surface/store';
 import { VizEngine } from '../../render6/engine';
 import { onModel, setViewLook } from '../../library/store';
+import { OPEN_AIR } from '../../render6/light/rooms';
 import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
@@ -127,6 +128,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     let eng: VizEngine;
     try {
       eng = new VizEngine();
+      eng.setRooms(OPEN_AIR);
     } catch {
       setError('המכשיר לא תומך בתצוגה תלת־ממדית (WebGL). התוכנית, החתכים והגיליונות ממשיכים לעבוד.');
       return;

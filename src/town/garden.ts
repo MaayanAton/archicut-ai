@@ -357,6 +357,20 @@ export function bulbs(k: Pieces, line: V3[], h: number, c: V3, n: Detail): V3[] 
   return out;
 }
 
+/** A light in the ground: a ring of steel around a round glass. (It stands out of the ground as far as the paving is drawn above it.) */
+const groundLight: Make = (k, { p, c, n }) => {
+  const r = p('dia') / 2, N = around(n, 12), z = 33;
+  k.lathe([0, 0, 0], [[r, 0], [r, z - 2], [r - 3, z], [r * 0.78, z], [r * 0.76, z - 5]], N, c, 'metal'); k.lathe([0, 0, 0], [[r * 0.77, z - 4]], N, [1, 1, 1], 'lamp', 't');
+};
+
+/** A small spot on a spike, that can be turned up towards a tree or a wall. */
+const spikeLight: Make = (k, { p, c, n }) => {
+  const h = p('h'), t = (p('tilt') * Math.PI) / 180, N = around(n, 9), dir: V3 = [0, -Math.cos(t), Math.sin(t)], on = (a: number): V3 => [0, dir[1] * a, h + dir[2] * a];
+  k.lathe([0, 0, 0], [[6, 0], [9, 30], [9, Math.max(40, h - 20)]], 6 + n * 2, c, 'flat', 't');
+  k.tube([on(-62), on(-50), on(70)], [34, 44, 46], N, c, 'flat'); k.tube([on(69), on(72)], 38, N, [1, 1, 1], 'lamp');
+  if (n) for (const a of [-38, -24, -10]) k.tube([on(a), on(a + 6)], 49, N, c, 'flat');
+};
+
 /** One stone of a path: look 0 a cut slab, 1 a natural stone, 2 a round one. Its outline to the left around, in the frame of the stone. */
 export function stoneOutline(w: number, d: number, look: number, seed: number): [number, number][] {
   const q = dice(seed + 11), a = w / 2, b = d / 2;
@@ -367,5 +381,5 @@ export function stoneOutline(w: number, d: number, look: number, seed: number): 
 
 export const GARDEN: Record<string, Make> = {
   table, 'picnic-set': picnic, 'chair-outdoor': chair, 'bench-curved': benchCurved, 'bench-tree': benchTree, lounger, bbq: grill, 'fire-pit': firePit, 'shade-sail': sail, umbrella, 'fountain-wall': waterWall,
-  hammock, 'swing-bench': swingBench, 'garden-shed': shed, urn, rock, 'veg-bed': vegetables,
+  hammock, 'swing-bench': swingBench, 'garden-shed': shed, urn, rock, 'veg-bed': vegetables, 'light-ground': groundLight, 'light-spike': spikeLight,
 };

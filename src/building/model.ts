@@ -4,6 +4,7 @@
 import { type Vec2, v2 } from '../geometry/vec';
 import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
+import { lightColor } from './light';
 import type { BuildingData, CeilingDesign, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, Stair, ViewState, Wall, WallZone } from './types';
 import { effectiveZones } from './surfaces';
 import { isRich, patternAnchor, richFinish, type FinishLike } from '../materials/finish';
@@ -134,14 +135,7 @@ export function shownEl(d: BuildingData, x: { hidden?: boolean; layer?: string }
   return !l || l.visible;
 }
 
-/** Colour of a light from its temperature setting. */
-export function lightColor(temp: string | undefined): string {
-  if (!temp || temp === 'warm') return '#ffd7a8';
-  if (temp === 'neutral') return '#fff1de';
-  if (temp === 'cold') return '#e3ecff';
-  return /^#[0-9a-f]{6}$/i.test(temp) ? temp : '#ffd7a8';
-}
-
+export { lightColor };
 /** Colour of an item's light (6.1: an item may have its own default, such as the blue light inside a spa tub). */
 export const itemLightColor = (f: Furniture) => lightColor(f.light?.temp ?? furn(f.kind).light?.temp);
 

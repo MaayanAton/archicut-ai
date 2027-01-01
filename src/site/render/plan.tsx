@@ -8,6 +8,7 @@ import { Dimension } from '../../drawing/dimension';
 import { addPt, emptyBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import type { SiteData, SiteElement, SiteSection } from '../types';
 import { lib, prm } from '../library';
+import { AIMED, aimOf } from '../lights';
 import { centroid, insetPolygon, localToWorld, offsetPath, polyArea, rotatePt, sub, norm, perpL, mul, add } from '../poly';
 import { USE_OF, isZoning } from '../urbanLib';
 import { elementOutline, elementPath, pointSize } from '../outline';
@@ -252,6 +253,14 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       // 6.1: a cord with bulbs between posts.
       const way = elementPath(e), at = way.slice(1).flatMap((b, i) => { const a = way[i], n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 650)); return Array.from({ length: n }, (_, k) => ctx.T(v2(a.x + ((b.x - a.x) * (k + 0.5)) / n, a.y + ((b.y - a.y) * (k + 0.5)) / n))); });
       node = <g stroke={stroke} strokeWidth={lw(0.12)}><path d={pathD(way, ctx, false)} fill="none" />{at.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={Math.max(90 * ctx.k, lw(0.35))} fill={bw ? '#fff' : '#f6d98a'} />)}{way.map((q, i) => { const c = ctx.T(q); return <circle key={`p${i}`} cx={c.x} cy={c.y} r={Math.max(60 * ctx.k, lw(0.3))} fill={bw ? '#333' : e.color} />; })}</g>;
+    } else if (e.kind === 'light-line') {
+      // 6.1: a strip of light: long and short dashes.
+      node = <path d={pathD(elementPath(e), ctx, false)} fill="none" stroke={bw ? '#222' : '#c98a1b'} strokeWidth={lw(0.45)} strokeDasharray={`${lw(2.6)} ${lw(0.7)} ${lw(0.5)} ${lw(0.7)}`} />;
+    } else if (g.type === 'point' && AIMED.has(e.kind)) {
+      // 6.1: a light that shines up: a circle with the light it throws.
+      const c = ctx.T(g.p), r = Math.max((pointSize(e).w / 2) * ctx.k, lw(0.9)), dir = aimOf(e), flat = Math.hypot(dir[0], dir[1]), to = ctx.T(localToWorld(g.p, g.rot, v2(0, -1000))), L = Math.hypot(to.x - c.x, to.y - c.y) || 1, u = { x: (to.x - c.x) / L, y: (to.y - c.y) / L }, a = Math.min(60, prm(e, 'cone')) * (Math.PI / 180), ink = bw ? '#222' : '#8a5a10';
+      const ray = (k: number) => { const x = u.x * Math.cos(k) - u.y * Math.sin(k), y = u.x * Math.sin(k) + u.y * Math.cos(k); return { x1: c.x + x * r * 1.3, y1: c.y + y * r * 1.3, x2: c.x + x * r * 3.4, y2: c.y + y * r * 3.4 }; };
+      node = <g stroke={ink} strokeWidth={lw(0.18)}>{(flat > 0.2 ? [-a, 0, a] : [0, 1, 2, 3].map((k) => Math.PI / 4 + (k * Math.PI) / 2)).map((k, i) => <line key={i} {...ray(k)} />)}<circle cx={c.x} cy={c.y} r={r} fill={bw ? '#fff' : '#f6d98a'} /></g>;
     } else if (g.type === 'line' && e.kind === 'path') {
       node = <path d={pathD(elementOutline(e), ctx, true)} fill={fill} stroke={stroke} strokeWidth={lw(0.25)} />;
     } else if (g.type === 'line') {

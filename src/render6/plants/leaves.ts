@@ -40,10 +40,13 @@ export const LEAF: { map: THREE.Texture; slope: THREE.Texture; gain: { value: nu
 /** The side of the small sheet, px. */
 const FIRST = 256;
 
+/** (Who waits for the pictures need not have asked for a material before.) */
+const textures = () => { LEAF.map ??= texture(true); LEAF.slope ??= texture(false); };
 let coming: Promise<void> | null = null;
 /** Brings the sheet (once). Resolves when it is here or cannot come. */
 export function leavesHere(): Promise<void> {
   if (!page || LEAF.levels) return Promise.resolve();
+  textures();
   if (!coming) { coming = bring().catch((e) => { console.warn('leaves', e); setTimeout(() => { coming = null; }, 20000); }); alsoAwait(coming); }
   return coming;
 }
@@ -108,7 +111,7 @@ const leafMats: (THREE.MeshStandardMaterial | undefined)[] = [];
 export function leafMaterial(wind: boolean): THREE.MeshStandardMaterial {
   const hit = leafMats[wind ? 1 : 0];
   if (hit) return hit;
-  LEAF.map ??= texture(true); LEAF.slope ??= texture(false);
+  textures();
   void leavesHere();
   const m = new THREE.MeshStandardMaterial({ map: LEAF.map, normalMap: LEAF.slope, color: new THREE.Color(LEAF_TOP, LEAF_TOP, LEAF_TOP), roughness: 0.58, metalness: 0, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide });
   m.alphaToCoverage = true;

@@ -1,6 +1,7 @@
 // Creating empty building data and bringing stored or imported building data up to the current schema.
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
+import { cleanLight } from './light';
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
 import { cleanMeasures } from '../measure/model';
@@ -63,9 +64,6 @@ export function cleanFinish<T extends { material: string; color: string }>(f: un
   if ('v' in out && out.v !== 4) delete out.v;
   return out as T;
 }
-
-/** A light's settings: lit, strength and tone. */
-const cleanLight = (l: Record<string, unknown>) => ({ on: l.on !== false, dim: isNum(l.dim) ? clamp01(l.dim) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' });
 
 function clean4<T extends Record<string, unknown>>(x: T): T {
   const o: Record<string, unknown> = x;

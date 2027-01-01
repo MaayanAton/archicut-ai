@@ -37,6 +37,7 @@ import * as bOut from '../building/render/outside';
 import { outsideOf } from '../building/outside';
 import { finalOutside, OutsideView } from './outside';
 import { designsIn } from '../site/homeItems';
+import { OPEN_AIR } from './light/rooms';
 import { siteLamps } from './siteLamps';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
@@ -223,6 +224,7 @@ async function site(d: SiteData, s: Shot = {}) {
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
   holes = []; setGroundHoles(holes);
   e.setGroundCuts(sThree.landCuts(m));
+  e.setRooms(OPEN_AIR);
   e.setLamps(siteLamps(m));
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);

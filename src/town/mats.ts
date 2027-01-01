@@ -26,7 +26,13 @@ function dyed(id: string): TownMat {
 const plain = (o: THREE.MeshPhysicalMaterialParameters): TownMat => ({ mat: new THREE.MeshPhysicalMaterial({ vertexColors: true, ...o }), w: 1000, h: 1000, colors: true, shadow: true });
 
 function make(stuff: Stuff, roof: RoofKind): TownMat {
-  switch (stuff) {
+  if (stuff.startsWith('lamp:')) {
+    // A lamp that its owner set: a glass that is off, or another colour and strength.
+    const [, color, dim] = stuff.split(':'), off = color === 'off', m = new THREE.MeshPhysicalMaterial({ color: off ? '#dcd8cf' : '#fbf6ea', roughness: 0.45, ...(off ? {} : { emissive: new THREE.Color(color), emissiveIntensity: 2.2 * (0.25 + 0.75 * Number(dim)) }) });
+    if (!off) lampGlow(m);
+    return { mat: m, w: 1000, h: 1000, colors: false, shadow: false };
+  }
+  switch (stuff as Exclude<Stuff, `lamp:${string}`>) {
     case 'plaster': return dyed('shlicht');
     case 'stone': return dyed('stone-cladding');
     case 'wood': return dyed('wood-cladding');

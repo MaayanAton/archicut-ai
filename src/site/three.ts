@@ -19,6 +19,7 @@ import type { TerrainModel } from './terrain';
 import { linear } from '../surface/compose';
 import { hedgeMeshes, paintOf, plantMeshes, SITE_PLANTS, type PlantDetail } from '../render6/plants/plants';
 import { lib, MATERIALS, prm } from './library';
+import { hasStrip } from './lights';
 import { siteLook } from './look';
 import { lawnOf } from '../render6/land/lawn';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
@@ -27,7 +28,7 @@ import type { Detail as HouseDetail } from '../town/mesh';
 import { SurfaceMaterial } from '../surface/material';
 import { carGroup, houseGroup, townMeshes } from '../town/three';
 import { markMesh, streetMeshes } from '../town/streetMesh';
-import { inYard, stonesOf, yardMesh } from '../town/yardMesh';
+import { hiddenStrip, inYard, stonesOf, yardMesh } from '../town/yardMesh';
 import { loadModels, modelNow, viewLook } from '../library/store';
 import type { QualityMode } from '../render6/quality';
 import { detailGroup } from '../render6/models';
@@ -337,6 +338,15 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     const y = new THREE.Group();
     y.add(...townMeshes(yard.mesh, 'marseille', yard.own));
     if (yard.at) { y.position.set(yard.at.x, yard.at.y, yard.at.z); y.rotation.z = (yard.at.rot * Math.PI) / 180; }
+    for (const m of y.children) m.userData.id = id;
+    g.add(y);
+  }
+  // The edge over a hidden strip of light.
+  const hides = veg?.e && hasStrip(veg.e) ? hiddenStrip(veg.e, s, lowest(s.prims), fine) : null;
+  if (hides) {
+    const y = new THREE.Group();
+    y.add(...townMeshes(hides.mesh, 'marseille', hides.own));
+    if (hides.at) { y.position.set(hides.at.x, hides.at.y, hides.at.z); y.rotation.z = (hides.at.rot * Math.PI) / 180; }
     for (const m of y.children) m.userData.id = id;
     g.add(y);
   }

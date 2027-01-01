@@ -5,9 +5,10 @@
 import { mat } from '../materials/catalog';
 import type { FinishLike } from '../materials/finish';
 import { lib, prm } from '../site/library';
+import { hasStrip, lampStuff, NOSE, SEAT_CAP, stepsOf } from '../site/lights';
 import { woodColor } from '../site/look';
-import { elementOutline } from '../site/outline';
-import { insetPolygon, signedArea } from '../site/poly';
+import { elementOutline, elementPath } from '../site/outline';
+import { insetPolygon, offsetPath, segmentQuads, signedArea } from '../site/poly';
 import { seedOf } from '../render6/vegetation';
 import type { ElementSolids } from '../site/prims';
 import { linAt } from '../site/prims';
@@ -233,7 +234,7 @@ const MAKE: Partial<Record<string, Make>> = { ...GARDEN, ...PLAY, ...PARK };
 const LINES = new Set(['fence', 'fence-wood', 'fence-glass', 'railing']);
 const POINTS = new Set(['gate', 'bench', 'bench-backless', 'lamp', 'lamp-double', 'lamp-garden', 'bollard-light', 'bin', ...Object.keys(MAKE)]);
 /** Pieces that lie on the ground of the plan: stones of a path, lights on a cord, a bed between beams. */
-const PLACED = new Set(['path-stepping', 'string-lights', 'bed']);
+const PLACED = new Set(['path-stepping', 'string-lights', 'light-line', 'bed']);
 export const inYard = (kind: string) => LINES.has(kind) || POINTS.has(kind) || PLACED.has(kind);
 
 const kept = new Map<string, HouseMesh>();
@@ -268,6 +269,16 @@ function placed(k: Pieces, e: SiteElement, s: ElementSolids, base: number, detai
   } else if (e.kind === 'string-lights') {
     const line = s.prims.flatMap((p): V3[] => (p.t === 'cyl' ? [[p.c.x, p.c.y, p.z0]] : []));
     bulbs(k, line, prm(e, 'h'), linear(e.finish?.color ?? e.color), detail);
+  } else if (e.kind === 'light-line') {
+    // A flat bar of steel with a strip of light in its middle.
+    const c = linear(e.finish?.color ?? e.color), rim = Math.min(7, prm(e, 'width') * 0.15);
+    for (const p of s.prims) if (p.t === 'prism' && p.poly.length === 4) {
+      const [a, b, d, f] = signedArea(p.poly) > 0 ? p.poly : [p.poly[1], p.poly[0], p.poly[3], p.poly[2]], top = (q: { x: number; y: number }, z = 0): V3 => [q.x, q.y, linAt(p.z1, q) + z], low = (q: { x: number; y: number }): V3 => [q.x, q.y, linAt(p.z0, q) - 20], W = Math.hypot(f.x - a.x, f.y - a.y) || 1, t = rim / W;
+      const ab = (q: typeof a, r: typeof a, u: number) => ({ x: q.x + (r.x - q.x) * u, y: q.y + (r.y - q.y) * u });
+      k.quad([top(a), top(b), top(d), top(f)], c, 'metal');
+      k.quad([top(ab(a, f, t), 0.8), top(ab(b, d, t), 0.8), top(ab(b, d, 1 - t), 0.8), top(ab(a, f, 1 - t), 0.8)], [1, 1, 1], 'lamp');
+      if (detail) for (const [q, r] of [[a, b], [b, d], [d, f], [f, a]]) k.quad([low(q), low(r), top(r), top(q)], c, 'metal');
+    }
   } else {
     const pts = elementOutline(e), ring = signedArea(pts) < 0 ? pts.slice().reverse() : pts, wood = !e.finish || /^(fw-|wood-|deck-)/.test(e.finish.material), list = (q: { x: number; y: number }[]): [number, number][] => q.map((v) => [v.x, v.y]);
     raisedBed(k, list(ring), list(insetPolygon(ring, wood ? 70 : 140)), base, prm(e, 'h'), e.finish ? linear(e.finish.color ?? e.color) : WOOD, 'timber');
@@ -289,7 +300,8 @@ export function stonesOf(s: ElementSolids, look: number): { o: [number, number];
  */
 export function yardMesh(e: SiteElement, s: ElementSolids, base: number, detail: Detail): YardMesh | null {
   if (!inYard(e.kind) || !shows(e)) return null;
-  const c = linear(e.finish && !e.kind.startsWith('bench') && e.kind !== 'fence-wood' ? e.finish.color ?? e.color : e.color), k = new Pieces(), own = e.kind in MAKE || PLACED.has(e.kind) ? dress(k, e) : undefined;
+  const c = linear(e.finish && !e.kind.startsWith('bench') && e.kind !== 'fence-wood' ? e.finish.color ?? e.color : e.color), k = new Pieces(), own = e.kind in MAKE || PLACED.has(e.kind) ? dress(k, e) : undefined, lit = lampStuff(e);
+  if (lit !== 'lamp') k.as = { ...k.as, lamp: lit };
   if (PLACED.has(e.kind)) { placed(k, e, s, base, detail); return { mesh: k.out, ...(own ? { own } : {}) }; }
   if (LINES.has(e.kind)) {
     if (e.kind === 'fence-wood' && !detail) return null; // far away, a picture of boards does
@@ -301,10 +313,44 @@ export function yardMesh(e: SiteElement, s: ElementSolids, base: number, detail:
     return { mesh: k.out };
   }
   if (e.geom.type !== 'point') return null;
-  const at = { x: e.geom.p.x, y: e.geom.p.y, z: base, rot: e.geom.rot }, make = MAKE[e.kind], key = `${detail}|${e.kind}|${e.color}|${e.color2 ?? ''}|${e.finish?.color ?? ''}|${own ? 1 : 0}|${make ? seedOf(e.id) % 1000 : ''}|${JSON.stringify(e.params)}`, hit = kept.get(key);
+  const at = { x: e.geom.p.x, y: e.geom.p.y, z: base, rot: e.geom.rot }, make = MAKE[e.kind], key = `${detail}|${e.kind}|${lit}|${e.color}|${e.color2 ?? ''}|${e.finish?.color ?? ''}|${own ? 1 : 0}|${make ? seedOf(e.id) % 1000 : ''}|${JSON.stringify(e.params)}`, hit = kept.get(key);
   if (hit) return { mesh: hit, at, ...(own ? { own } : {}) };
   if (make) make(k, itemOf(e, detail)); else if (e.kind === 'gate') gate(k, e, c, detail); else if (e.kind === 'bench' || e.kind === 'bench-backless') bench(k, e, detail); else if (e.kind === 'bin') bin(k, e, c, detail); else lamp(k, e, c, detail);
   if (kept.size > 200) kept.clear();
   kept.set(key, k.out);
   return { mesh: k.out, at, ...(own ? { own } : {}) };
+}
+
+/** The edge that hides a strip of light, and the strip: over the sides of a seat, or over every step. It has the material of the piece. */
+export function hiddenStrip(e: SiteElement, s: ElementSolids, base: number, detail: Detail): YardMesh | null {
+  const first = s.prims[0];
+  if (!hasStrip(e) || !first) return null;
+  const k = new Pieces(), own = first.tex, c = linear(first.color), edge: Stuff = own ? 'own' : 'flat';
+  k.as = { lamp: lampStuff(e) };
+  if (e.kind === 'stairs') {
+    if (e.geom.type !== 'point') return null;
+    const w = prm(e, 'w'), { over, t, side } = NOSE;
+    for (const q of stepsOf(e)) {
+      k.block([-w / 2, q.y - over, q.z - t], [w, 0, 0], [0, over + 2, 0], [0, 0, t + 1], c, edge);
+      k.block([-w / 2 + side, q.y - 17, q.z - t - 2], [w - 2 * side, 0, 0], [0, 11, 0], [0, 0, 2], [1, 1, 1], 'lamp');
+    }
+    return { mesh: k.out, at: { x: e.geom.p.x, y: e.geom.p.y, z: base, rot: e.geom.rot }, ...(own ? { own } : {}) };
+  }
+  const path = elementPath(e), w = prm(e, 'width'), solid = s.prims.filter((p) => p.t === 'prism'), quads = segmentQuads(path, w + 2 * SEAT_CAP.over), on = (x: number, y: number, i: number) => linAt(solid[Math.min(i, solid.length - 1)].z1, { x, y });
+  quads.forEach((q, i) => {
+    const top = q.quad.map((v): V3 => [v.x, v.y, on(v.x, v.y, i) + 2]), low = top.map(([x, y, z]): V3 => [x, y, z - SEAT_CAP.t]), up = signedArea(q.quad) > 0 ? [0, 1, 2, 3] : [3, 2, 1, 0];
+    const T = up.map((j) => top[j]) as [V3, V3, V3, V3], L = up.map((j) => low[j]) as [V3, V3, V3, V3];
+    k.quad(T, c, edge); k.quad([L[3], L[2], L[1], L[0]], c, edge);
+    for (let j = 0; j < 4; j++) { const n = (j + 1) % 4; k.quad([L[j], L[n], T[n], T[j]], c, edge); }
+  });
+  for (const side of [1, -1]) {
+    const line = offsetPath(path, side * (w / 2 + SEAT_CAP.led));
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1], L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 30) continue;
+      const nx = -(b.y - a.y) / L, ny = (b.x - a.x) / L, n = Math.min(i, quads.length - 1), za = on(a.x, a.y, n) - SEAT_CAP.t, zb = on(b.x, b.y, n) - SEAT_CAP.t;
+      k.block([a.x - nx * 6, a.y - ny * 6, za - 2], [b.x - a.x, b.y - a.y, zb - za], [nx * 12, ny * 12, 0], [0, 0, 2], [1, 1, 1], 'lamp', detail ? '' : 'w');
+    }
+  }
+  return { mesh: k.out, ...(own ? { own } : {}) };
 }

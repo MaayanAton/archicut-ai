@@ -1,6 +1,7 @@
 // Creating empty site data and bringing older or incomplete site data up to the current schema.
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
+import { cleanLight } from '../building/light';
 import { v2 } from '../geometry/vec';
 import { DEFAULT_LAYERS, isKnownKind, lib } from './library';
 import { SITE_SCHEMA, type SheetInfo, type SiteData, type SiteElement, type SiteLayer, type TerrainData } from './types';
@@ -60,6 +61,8 @@ export function cleanElements(raw: unknown, layers: SiteLayer[] = DEFAULT_LAYERS
       color: typeof el.color === 'string' ? el.color : '#999999',
       material: (typeof el.material === 'string' ? el.material : L.material) as SiteElement['material'],
     });
+    // 6.1: the setting of its light.
+    if ('light' in e) { const last = elements[elements.length - 1]; if (isObj(e.light)) last.light = cleanLight(e.light); else delete last.light; }
   }
   return { elements, dropped };
 }

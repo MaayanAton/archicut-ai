@@ -860,8 +860,8 @@ export class VizEngine {
     this.inRooms?.relight();
     const list = this.shining, n = this.inRooms ? 0 : this.q.maxLamps;
     const cam = this.camera.position;
-    this.inRooms?.setLamps(list, cam, this.q.maxLamps * 2 + 4);
-    const near = list.sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
+    this.inRooms?.setLamps(list, cam);
+    const near = [...list].sort((a, b) => (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2));
     // 6.1: always the same number of each kind, wherever the camera is: another number means new programs for everything.
     const spots = near.filter((d) => d.type === 'spot'), others = near.filter((d) => d.type !== 'spot');
     const s = Math.min(spots.length, Math.max(n - others.length, Math.round((n * spots.length) / Math.max(1, near.length))));

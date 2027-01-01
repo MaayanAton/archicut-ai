@@ -28,6 +28,7 @@ import { UrbanGenerators } from './UrbanPanels';
 import { HousePanel } from './HousePanel';
 import { isStreetKind, StreetPanel } from './StreetPanel';
 import { FencePanel } from './FencePanel';
+import { LightPanel } from './LightPanel';
 import { houseStyle } from '../../town/house';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
@@ -183,6 +184,8 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
     setData((dd) => ({ ...dd, elements: dd.elements.map((x) => map.get(x.id) ?? x) }));
   };
   const plot = garden && els.length === 1 && els[0].kind === 'lot';
+  const onStart = () => useStore.getState().checkpoint(project.id);
+  const lights = (ids: Set<string>, fn: (e: SiteElement) => SiteElement, record?: boolean) => setData((dd) => ({ ...dd, elements: dd.elements.map((x) => (ids.has(x.id) ? fn(x) : x)) }), record);
   const actions = (
     <div className="row">
       {!plot && <><button className="btn sm" onClick={duplicate} title="שכפול (Ctrl+D)">{Icons.copy} שכפול</button>
@@ -199,6 +202,7 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
         <div className="row" style={{ justifyContent: 'space-between' }}><h3>{els.length} אלמנטים נבחרו</h3><button className="btn ghost sm" onClick={() => useSiteUi.getState().select([])}>{Icons.close}</button></div>
         {actions}
         {total > 0 && <span className="small">שטח כולל של האלמנטים: <span className="num">{fmtArea(total)}</span></span>}
+        <LightPanel els={els} all={d.elements} model={model} change={lights} onStart={onStart} />
         {!garden && <label className="field"><span>העברה לשכבה</span>
           <select className="input" value="" onChange={(e) => { const lid = e.target.value; if (lid) setData((dd) => ({ ...dd, elements: dd.elements.map((x) => (sel.includes(x.id) ? { ...x, layer: lid } : x)) })); }}>
             <option value="">בחרי שכבה…</option>
@@ -214,7 +218,6 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
   const g = e.geom;
   const ms = measures(e);
   const base = baseLevel(e, model.terrain);
-  const onStart = () => useStore.getState().checkpoint(project.id);
   return (
     <div className="panel-section" data-testid="site-props">
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -245,6 +248,7 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
       {houseStyle(e.kind) && <HousePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
       <StreetPanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
       <FencePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
+      <LightPanel els={els} all={d.elements} model={model} change={lights} onStart={onStart} />
       {canScatterIn(e) && !plot && <ScatterPanel d={d} area={e} setData={setData} />}
       {!plot && <UrbanGenerators d={d} e={e} setData={setData} />}
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}

@@ -41,6 +41,8 @@ export interface SiteElement {
   /** 4.0 (optional): second colour of multi-part items, and a texture finish from the shared catalogue. */
   color2?: string;
   finish?: import('../materials/finish').FinishLike;
+  /** 6.1 (optional): how its light is set (lamps, and pieces with a hidden strip). */
+  light?: import('../building/types').LightState;
 }
 
 export interface SiteLayer {
