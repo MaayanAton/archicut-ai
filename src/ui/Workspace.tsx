@@ -11,6 +11,7 @@ import { DrawingView } from './drawing/DrawingView';
 import { SiteView } from './site/SiteView';
 import { BuildingView } from './building/BuildingView';
 import { useBldUi } from './building/bldUi';
+import { typing } from './keys';
 
 const openBldTab = (tab: 'sheets') => useBldUi.setState({ tab, tool: { t: 'select' } });
 
@@ -23,8 +24,7 @@ export function Workspace({ id }: { id: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      if (typing(e)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) useStore.getState().redo(id);

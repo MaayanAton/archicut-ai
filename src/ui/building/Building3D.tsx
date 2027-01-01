@@ -57,6 +57,7 @@ import { whereAt } from '../../building/walk';
 import { houseWorld, onPlot } from '../../building/walkOut';
 import { sidewalkAt } from '../../site/streets';
 import { type Goal, goals, planTour, standAt } from '../../building/tour';
+import { typing } from '../keys';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -760,9 +761,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => {
     if (compact) return;
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLInputElement;
-      // (Esc has no meaning of its own on a slider, a tick or a list.)
-      if (t && (t.tagName === 'TEXTAREA' || ((t.tagName === 'INPUT' || t.tagName === 'SELECT') && (e.code !== 'Escape' || (t.tagName === 'INPUT' && !/checkbox|range|radio/.test(t.type))))) || document.querySelector('.overlay')) return;
+      if (typing(e) || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyM') { setPanel(panel === 'ruler' ? null : 'ruler'); return; }
       if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }

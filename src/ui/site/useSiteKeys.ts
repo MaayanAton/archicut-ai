@@ -6,6 +6,7 @@ import { v2 } from '../../geometry/vec';
 import { rotateEl, selectionCenter, translateEl } from '../../site/edit';
 import type { SiteData } from '../../site/types';
 import { useSiteUi } from './siteUi';
+import { typing } from '../keys';
 
 /** on: where the keys work now ('plan' also moves with the arrows); false: nowhere. */
 export function useSiteKeys(d: SiteData, setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void, on: () => 'plan' | '3d' | false, onHelp: () => void) {
@@ -13,8 +14,7 @@ export function useSiteKeys(d: SiteData, setData: (fn: (d: SiteData) => SiteData
   now.current = { d, setData, on, onHelp };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      if (typing(e)) return;
       if (document.querySelector('.overlay')) return;
       const { d, setData, on, onHelp } = now.current, where = on(), s = useSiteUi.getState();
       if (!where) return;

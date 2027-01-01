@@ -51,6 +51,7 @@ import { Studio, type PathDriver } from '../view3d/Studio';
 import { moveArrow, SiteMap, WalkCard, type WalkSettings, type WalkWords } from '../view3d/WalkCard';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
 import { fadeOver, StepMark, walkHow, walkKeys, WalkPad } from '../view3d/walkView';
+import { typing } from '../keys';
 
 type SProject = Extract<Project, { type: 'site' }>;
 
@@ -612,8 +613,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   useEffect(() => {
     if (compact) return;
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
+      if (typing(e) || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const w = st.current?.walk;
       if (e.code === 'KeyM') { if (w?.on) stopWalk(); setPanel(panel === 'ruler' ? null : 'ruler'); return; }

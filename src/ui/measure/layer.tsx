@@ -8,6 +8,7 @@ import { type DrawnMeasure, type KindInfo, measureHandles, measureKind, type Mea
 import { Icons } from '../icons';
 import { LengthEntry, typeInto } from './LengthEntry';
 import { dragMeasure, grabMeasure, type Grab, type MeasureSheet, useMeasuring } from './measuring';
+import { typing } from '../keys';
 
 const SEL = '#e8590c', TOL = 9;
 
@@ -56,7 +57,7 @@ export function useMeasureLayer(src: MeasureSource | null, { kind, kinds, choosi
   // Before the other handlers (capture), so that one Escape ends the measurement and not the tool as well.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    const t = e.target as HTMLElement, field = !!t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName);
+    const field = typing(e);
     if (document.querySelector('.overlay')) return;
     if (ms.drafting && (e.key === 'Escape' || !field) && ms.key(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (field) return;

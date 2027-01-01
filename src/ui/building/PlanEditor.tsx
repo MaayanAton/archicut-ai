@@ -37,6 +37,7 @@ import { planSheet } from './measureSheets';
 import { useBldUi } from './bldUi';
 import { useOutside } from './useOutside';
 import { MField } from '../site/fields';
+import { typing } from '../keys';
 
 type BProject = Extract<Project, { type: 'building' }>;
 export type SetB = (fn: (d: BuildingData) => BuildingData, record?: boolean) => void;
@@ -165,8 +166,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
 
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement;
-    const inField = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+    const inField = typing(e);
     // The section beside this plan is being measured: its keys are not for the plan.
     if (useBldUi.getState().measuring === 'section') return;
     if (e.key === 'Escape') { if (ms.key('Escape')) return; if (draft.length) setDraft([]); else if (tool.t !== 'select') ui.setTool({ t: 'select' }); else ui.select([]); return; }

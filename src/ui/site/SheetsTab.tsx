@@ -17,6 +17,7 @@ import { MField } from './fields';
 import { setMeasureView } from '../measure/host';
 import { ModeToggle, SitePanelAside } from './SitePanels';
 import { sectionTitle } from './SectionsTab';
+import { keepMiddle } from '../sheetPlace';
 
 type SProject = Extract<Project, { type: 'site' }>;
 type SetData = (fn: (d: SiteData) => SiteData, record?: boolean) => void;
@@ -230,7 +231,7 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
                 {item.type === 'plan' && <Check checked={item.contours} onChange={(v) => setItem(item.id, { contours: v })}>קווי גובה בתוכנית</Check>}
                 {item.type === 'plan' && d.around?.on && (
                   <label className="field"><span>השכונה מסביב</span>
-                    <select className="input" value={item.reach ?? 0} onChange={(e) => setItem(item.id, { reach: Number(e.target.value) || undefined })} aria-label="כמה מהשכונה מראים">
+                    <select className="input" value={item.reach ?? 0} onChange={(e) => { const reach = Number(e.target.value) || undefined; setItem(item.id, { reach, ...keepMiddle(item, itemSize(d, model, item), itemSize(d, model, { ...item, reach }), sheetArea(sheet!)) }); }} aria-label="כמה מהשכונה מראים">
                       <option value={0}>בלי השכונה</option>
                       {[5, 10, 20, 40, 80].map((m) => <option key={m} value={m * 1000}>עד {m} מ׳ מסביב לשטח</option>)}
                     </select>

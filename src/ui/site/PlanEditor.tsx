@@ -27,6 +27,7 @@ import { type MeasureSource, useMeasureLayer } from '../measure/layer';
 import { useSame } from '../still';
 import { useSiteUi, type SiteTool } from './siteUi';
 import { MField } from './fields';
+import { typing } from '../keys';
 
 type SProject = Extract<Project, { type: 'site' }>;
 
@@ -533,8 +534,7 @@ function KeyHandler({ onEnter, onEsc, onBackspace, draftActive }: { onEnter: () 
   ref.current = { onEnter, onEsc, onBackspace, draftActive };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      if (typing(e)) return;
       if (document.querySelector('.overlay')) return;
       // Finishing a drawing also stops Enter from pressing the toolbar button that still has the focus.
       if (e.key === 'Enter') { if (ref.current.onEnter()) e.preventDefault(); }

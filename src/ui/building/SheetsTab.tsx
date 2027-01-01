@@ -15,7 +15,7 @@ import { Icons } from '../icons';
 import { MField } from '../site/fields';
 import { PLAN_KIND_LABELS, type BSheet, type BSheetItem, type BuildingData, type PlanKind, type PlanOutside, type SheetPaper } from '../../building/types';
 import { buildModel, sortedLevels } from '../../building/model';
-import { aroundBSheet, autoBSheet, behindUsual, bFitItem, bItemLabel, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES, PLAN_REACH, REACH_ALL } from '../../building/render/sheet';
+import { aroundBSheet, autoBSheet, behindUsual, bFitItem, bItemLabel, bItemSizeFor, bSheetArea, bSheetPaper, buildBSheet, B_SHEET_SCALES, PLAN_REACH, REACH_ALL } from '../../building/render/sheet';
 import { groundFloor } from '../../building/render/outside';
 import { outsideOf } from '../../building/outside';
 import { hasOutside } from '../../building/around61';
@@ -27,6 +27,7 @@ import { BModeToggle, BPanelAside } from './Panels';
 import { bSectionTitle } from './SectionsTab';
 import { setMeasureView } from '../measure/host';
 import type { SetB } from './PlanEditor';
+import { keepMiddle } from '../sheetPlace';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -287,7 +288,7 @@ export function SheetsTab({ project, setData }: { project: BProject; setData: Se
                     <Check checked={item.dims} onChange={(v) => setItem(item.id, { dims: v })}>מידות כלליות של המבנה</Check>
                       </>
                     )}
-                    {(hasOutside(d) || item.outside) && <PlanAround d={d} item={item} set={(p) => setItem(item.id, p)} />}
+                    {(hasOutside(d) || item.outside) && <PlanAround d={d} item={item} set={(p) => setItem(item.id, { ...p, ...keepMiddle(item, bItemSizeFor(d, item), bItemSizeFor(d, { ...item, ...p }), bSheetArea(sheet!)) })} />}
                   </>
                 )}
                 {item.type === 'section' && (hasOutside(d) || item.behind) && (

@@ -31,6 +31,7 @@ import { BldMeasurePanel } from './measureHost';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { useProjectUnits } from '../units';
 import { useBldUi, type BTab, type BTool } from './bldUi';
+import { typing } from '../keys';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -70,8 +71,7 @@ export function BuildingView({ project }: { project: BProject }) {
   // Keyboard shortcuts on the computer.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      if (typing(e)) return;
       if (document.querySelector('.overlay')) return;
       const s = useBldUi.getState();
       if (s.tab !== 'plan' && s.tab !== '3d') return;
