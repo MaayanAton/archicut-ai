@@ -561,8 +561,25 @@ export function groundMesh(d: BuildingData, box: THREE.Box3): THREE.Mesh {
   return m;
 }
 
+/** The camera of a picture for a sheet: it looks at the middle from a direction, as near as the whole (a ball of radius R) allows. */
+export function snapshotCamera(c: THREE.Vector3, R: number, aspect: number, ortho: boolean, dir: THREE.Vector3): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+  if (!ortho) {
+    const pc = new THREE.PerspectiveCamera(40, aspect, R / 100, R * 20);
+    pc.up.set(0, 0, 1);
+    pc.position.copy(c).addScaledVector(dir, (R * 0.9) / Math.sin(THREE.MathUtils.degToRad(20)));
+    pc.lookAt(c);
+    return pc;
+  }
+  const h = R * 0.78 * Math.max(1, 1.5 / aspect), w = h * aspect;
+  const oc = new THREE.OrthographicCamera(-w, w, h, -h, -R * 10, R * 10);
+  oc.up.set(0, 0, 1);
+  oc.position.copy(c).addScaledVector(dir, R * 3);
+  oc.lookAt(c);
+  return oc;
+}
+
 /** Renders a still image of the building (for submission sheets). Returns a PNG data URL, or null without WebGL. */
-export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number]; /** 6.1: another drawing of some solids (null: the usual one). */ solid?: (s: BSolid) => THREE.Object3D | null } = {}): string | null {
+export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number]; /** 6.1: another drawing of some solids (null: the usual one). */ solid?: (s: BSolid) => THREE.Object3D | null; /** 6.1: what stands around the house, with its own ground (missing: plain ground). */ around?: THREE.Object3D[]; sun?: { az: number; alt: number } } = {}): string | null {
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -593,25 +610,12 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
       c = new THREE.Vector3((fo.minX + fo.maxX) / 2, (fo.minY + fo.maxY) / 2, (fo.z0 + fo.z1) / 2);
       R = Math.max(2000, Math.hypot(fo.maxX - fo.minX, fo.maxY - fo.minY, fo.z1 - fo.z0) / 2);
     }
-    scene.add(groundMesh(d, box));
-    setupLights(scene, c, R, { az: 210, alt: 50 }, true);
-    const aspect = pxW / pxH;
-    const dir = extra.dir ? new THREE.Vector3(...extra.dir).normalize() : presetDir(view);
-    let camera: THREE.Camera;
-    if (!ortho) {
-      const pc = new THREE.PerspectiveCamera(40, aspect, R / 100, R * 20);
-      pc.up.set(0, 0, 1);
-      pc.position.copy(c).addScaledVector(dir, (R * 0.9) / Math.sin(THREE.MathUtils.degToRad(20)));
-      pc.lookAt(c);
-      camera = pc;
-    } else {
-      const h = R * 0.78 * Math.max(1, 1.5 / aspect), w = h * aspect;
-      const oc = new THREE.OrthographicCamera(-w, w, h, -h, -R * 10, R * 10);
-      oc.up.set(0, 0, 1);
-      oc.position.copy(c).addScaledVector(dir, R * 3);
-      oc.lookAt(c);
-      camera = oc;
-    }
+    // 6.1: grass and trees are dark things; a picture full of them is exposed like a photograph.
+    if (extra.around) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.9; }
+    const ground = groundMesh(d, box);
+    scene.add(...(extra.around ?? [ground]));
+    setupLights(scene, c, R, extra.sun ?? { az: 210, alt: 50 }, true);
+    const camera = snapshotCamera(c, R, pxW / pxH, ortho, extra.dir ? new THREE.Vector3(...extra.dir).normalize() : presetDir(view));
     renderer.render(scene, camera);
     return extra.jpeg ? renderer.domElement.toDataURL('image/jpeg', extra.jpeg) : renderer.domElement.toDataURL('image/png');
   } finally {

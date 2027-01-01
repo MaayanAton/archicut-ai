@@ -17,7 +17,7 @@ export function bSectionBox(r: BSectionResult): Box {
   return { minX: r.sMin - pad * 1.6, minY: Math.min(r.zMin, r.ground) - 2600, maxX: r.sMax + pad * 2.6, maxY: r.zMax + 1400 };
 }
 
-export interface BSecOpts { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string>; units?: Units }
+export interface BSecOpts { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string>; units?: Units; /** 6.1: what stands behind the house (its neighbours and its garden), already drawn, and how far the ground reaches with it. */ behind?: { node: ReactNode; s0: number; s1: number } | null }
 
 const tone = (hex: string, k: number) => {
   const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16);
@@ -34,7 +34,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   const d = (pts: SPt[], closed = true) => `M${pts.map((q) => { const s = T(P(q)); return `${s.x.toFixed(2)} ${s.y.toFixed(2)}`; }).join('L')}${closed ? 'Z' : ''}`;
   const hl = o.highlight ?? new Set<string>();
   const id = `bsc${++clipSeq}`;
-  const s0 = r.sMin - Math.max(1500, (r.sMax - r.sMin) * 0.05), s1 = r.sMax + Math.max(1500, (r.sMax - r.sMin) * 0.05);
+  const own = Math.max(1500, (r.sMax - r.sMin) * 0.05), s0 = Math.min(r.sMin - own, o.behind?.s0 ?? Infinity), s1 = Math.max(r.sMax + own, o.behind?.s1 ?? -Infinity);
   const zDatum = Math.min(r.zMin, r.ground) - 1200;
   // The outline of the earth goes down and up again around each sunken pool or tub the plane cuts (6.1).
   const top = r.pits.slice().sort((a, b) => a.s0 - b.s0).flatMap((p): SPt[] => [{ s: p.s0, z: r.ground }, { s: p.s0, z: p.z }, { s: p.s1, z: p.z }, { s: p.s1, z: r.ground }]);
@@ -72,9 +72,15 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   const hatch: ReactNode[] = [];
   const sp = 2.2 * wpu;
   const hgt = r.ground - zDatum;
-  for (let s = s0 - hgt, i = 0; s < s1 && i < 3000; s += sp, i++) {
+  const from = r.sMin - own - hgt, stroke = (s: number, i: number) => {
     const a = T(v2(s, zDatum)), b = T(v2(s + hgt, r.ground));
     hatch.push(<line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={bw ? '#777' : '#a58a68'} strokeWidth={lw(0.1)} />);
+  };
+  for (let s = from, i = 0; s < r.sMax + own && i < 3000; s += sp, i++) stroke(s, i);
+  // (Beside the house it goes on in the same step; seen from so near that there would be thousands, only around the house.)
+  if (o.behind && (s1 - s0) / sp < 2500) {
+    for (let s = from - sp, i = -1; s > s0 - hgt; s -= sp, i--) stroke(s, i);
+    for (let n = Math.ceil((r.sMax + own - from) / sp), s = from + n * sp; s < s1; s += sp, n++) stroke(s, n);
   }
 
   // Cut solids: structure as poché; glass, frames, door leaves and furniture lighter. Pieces of one element get a wide
@@ -160,6 +166,7 @@ export function renderBSection(r: BSectionResult, ctx: ViewCtx, o: BSecOpts): Re
   return (
     <g>
       <defs><clipPath id={id}><path d={d(earth)} /></clipPath></defs>
+      {o.behind?.node}
       {beyond}
       <path d={d(earth)} fill={bw ? '#ffffff' : '#f3eee4'} stroke="none" />
       <g clipPath={`url(#${id})`}>{hatch}</g>

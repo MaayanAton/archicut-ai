@@ -128,6 +128,8 @@ function openings(h: Hole, put: (line: [number, number][], off: number, ink: [st
 export interface PlanShape { d: string; fill: string | null; /** Colour of the line (null: none) and its width in mm of paper. */ line: string | null; w: number }
 
 const shade = (hex: string, k: number) => { const n = parseInt(hex.replace('#', ''), 16), f = (v: number) => Math.max(0, Math.min(255, Math.round(k <= 1 ? v * k : v + (255 - v) * (k - 1)))); return `#${((1 << 24) | (f((n >> 16) & 255) << 16) | (f((n >> 8) & 255) << 8) | f(n & 255)).toString(16).slice(1)}`; };
+/** The colour of a sloping roof in a plan (its height rises by cx, cy): light comes from the upper left corner of the sheet, as in every drawn plan. */
+export const sunlit = (hex: string, cx: number, cy: number) => { const toward = (cx * 0.6 - cy * 0.8) / (Math.hypot(cx, cy) || 1); return shade(hex, toward > 0 ? 1.42 - 0.2 * (1 - toward) : 1.22 + 0.16 * toward); };
 const pathOf = (p: Vec2[]) => `M${p.map((q) => `${Math.round(q.x)} ${Math.round(q.y)}`).join('L')}Z`;
 
 const plans = new WeakMap<Form, Map<string, PlanShape[]>>();
@@ -145,9 +147,8 @@ export function housePlan(f: Form, c: HouseColors): PlanShape[] {
     if (b.edge && Math.min(b.x1 - b.x0, b.y1 - b.y0) > 1500) list.push({ z: b.z1, d: pathOf(rect(b.x0 + 230, b.y0 + 230, b.x1 - 230, b.y1 - 230)), fill: null, line: '#8d877b', w: 0.1 });
   }
   for (const r of f.roofs) {
-    // Light comes from the upper left corner of the sheet, as in every drawn plan.
-    const s = r.slope, l = Math.hypot(s.cx, s.cy) || 1, toward = (s.cx * 0.6 - s.cy * 0.8) / l;
-    add(r.outer.reduce((m, q) => m + s.c + s.cx * q.x + s.cy * q.y, 0) / r.outer.length, r.outer, shade(c.roof, toward > 0 ? 1.42 - 0.2 * (1 - toward) : 1.22 + 0.16 * toward));
+    const s = r.slope;
+    add(r.outer.reduce((m, q) => m + s.c + s.cx * q.x + s.cy * q.y, 0) / r.outer.length, r.outer, sunlit(c.roof, s.cx, s.cy));
   }
   for (const b of f.bits) if (b.from < 2 && (b.x1 - b.x0) * (b.y1 - b.y0) > 120000) add(b.z1, rect(b.x0, b.y0, b.x1, b.y1), b.skin === 'cloth' ? shade(c.cloth, 1.5) : '#ffffff');
   for (const t of f.tilts) add(t.z1, rect(t.x0, t.y0, t.x1, t.y1), '#c5cedb');

@@ -9,13 +9,17 @@ import { addPt, boxH, boxValid, boxW, padBox, type Box, type ViewCtx } from '../
 import { fmt } from '../../geometry/vec';
 import { NorthArrow } from '../../site/render/plan';
 import { dimText, UNIT_LABEL } from '../../site/units';
-import type { BSheet, BSheetItem, BuildingData, PlanKind, ViewState } from '../types';
+import type { BldSection, BSheet, BSheetItem, BuildingData, PlanKind, PlanOutside, ViewState } from '../types';
 import { PLAN_KIND_LABELS } from '../types';
 import { buildModel, sortedLevels, type BuildingModel } from '../model';
 import { computeBSection } from '../section';
 import { quantities } from '../quantities';
 import { autoDimRoom, autoDims, levelMeasures, sectionMeasures, shownMeasurePts } from '../measures';
-import { levelBox, renderBuildingPlan } from './plan';
+import { type Outside, outsideOf } from '../outside';
+import { elevationFrom } from '../elevations';
+import { hasOutside } from '../around61';
+import { buildingBox, levelBox, renderBuildingPlan, renderPlot } from './plan';
+import { type Behind, groundFloor, once, outsideBehind, outsideBox, renderBehind, renderHouseAbove, renderOutsidePlan } from './outside';
 import { renderMeasures, renderPlanDims } from './measures';
 import { bSectionBox, renderBSection } from './section';
 import type { BSectionResult } from '../section';
@@ -49,6 +53,9 @@ class Models {
   private m = new Map<ViewState, BuildingModel>();
   private d: BuildingData;
   constructor(d: BuildingData) { this.d = d; }
+  private out: Outside | null | undefined;
+  /** 6.1: the garden and the neighbours, if there are any. */
+  outside() { return this.out === undefined ? (this.out = outsideOf(this.d, this.get('proposed'))) : this.out; }
   get(s: ViewState) { let x = this.m.get(s); if (!x) { x = buildModel(this.d, this.d.renovation ? s : 'proposed'); this.m.set(s, x); } return x; }
 }
 
@@ -57,8 +64,17 @@ type SecItem = Extract<BSheetItem, { type: 'section' }>;
 /** 6.1: are measurements and automatic dimensions drawn on this item? */
 const measured = (d: BuildingData, it: { measures?: boolean }) => it.measures !== false && !d.measureView?.hide;
 
+/** 6.1: how far around the plot a plan goes when nothing else was chosen, mm. */
+export const PLAN_REACH: Record<PlanOutside, number> = { garden: 0, around: 10_000, top: 25_000 };
+/** All of the neighbourhood. */
+export const REACH_ALL = 1_000_000;
+const reachOf = (it: { reach?: number }, usual: number) => (typeof it.reach === 'number' && it.reach >= 0 ? it.reach : usual);
+const join = (a: Box, b: Box): Box => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) });
+
 /** The same box for every plan kind of a level (so existing and proposed plans line up). */
-function planBox(d: BuildingData, ms: Models, it: Pick<PlanItem, 'levelId' | 'dims' | 'scale' | 'measures'>): Box {
+function planBox(d: BuildingData, ms: Models, it: Pick<PlanItem, 'levelId' | 'dims' | 'scale' | 'measures' | 'outside' | 'reach'>): Box {
+  const out = it.outside ? ms.outside() : null, around = out && padBox(outsideBox(out, it.outside === 'garden' ? 0 : reachOf(it, PLAN_REACH[it.outside!])), it.outside === 'garden' ? 400 : 0);
+  if (it.outside === 'top') { const h = padBox(buildingBox(d, ms.get('proposed')), 1500); return !boxValid(h) ? { minX: 0, minY: 0, maxX: 8000, maxY: 6000 } : around ? join(h, around) : h; }
   const m = ms.get(d.renovation ? 'compare' : 'proposed');
   let b = levelBox(d, m, it.levelId);
   if (!boxValid(b)) return { minX: 0, minY: 0, maxX: 8000, maxY: 6000 };
@@ -66,12 +82,29 @@ function planBox(d: BuildingData, ms: Models, it: Pick<PlanItem, 'levelId' | 'di
   // 6.1: the automatic dimension chains need room on paper; measurements may lie outside the walls.
   b = padBox(b, measured(d, it) ? Math.max(pad, autoDimRoom(autoDims(d, m, it.levelId)) * it.scale) : pad);
   if (measured(d, it)) for (const p of shownMeasurePts(levelMeasures(d, m, it.levelId))) b = addPt(b, p, 6 * it.scale);
-  return b;
+  return around ? join(b, around) : b;
 }
 
-function secBox(d: BuildingData, ms: Models, r: BSectionResult, it: Pick<SecItem, 'sectionId' | 'scale' | 'measures'>): Box {
-  const b = bSectionBox(r);
+function secBox(d: BuildingData, ms: Models, r: BSectionResult, it: Pick<SecItem, 'sectionId' | 'scale' | 'measures' | 'behind' | 'reach'>): Box {
+  let b = bSectionBox(r);
+  const beside = it.behind ? reachOf(it, 0) : 0, out = beside > 0 ? ms.outside() : null;
+  if (out) {
+    b = { ...b, minX: Math.min(b.minX, r.sMin - beside), maxX: Math.max(b.maxX, r.sMax + beside) };
+    // The neighbours beside the house are seen whole.
+    for (const c of behindOf(d, out, it.sectionId, b)?.shapes ?? []) if (c.depth < 45_000) {
+      const s = c.poly ? c.poly.map((q) => q.s) : [c.ell!.cs - c.ell!.rs, c.ell!.cs + c.ell!.rs];
+      if (Math.max(...s) > b.minX && Math.min(...s) < b.maxX) b.maxY = Math.max(b.maxY, (c.poly ? Math.max(...c.poly.map((q) => q.z)) : c.ell!.cz + c.ell!.rz) + 1000);
+    }
+  }
   return measured(d, it) ? shownMeasurePts(sectionMeasures(d, ms.get('proposed'), r, it.sectionId)).reduce((q, p) => addPt(q, p, 6 * it.scale), b) : b;
+}
+
+/** 6.1: what stands behind the house in a drawing of this width. */
+function behindOf(d: BuildingData, out: Outside, sectionId: string, b: Pick<Box, 'minX' | 'maxX'>): Behind | null {
+  const sec = d.sections.find((s) => s.id === sectionId);
+  if (!sec) return null;
+  const L = Math.hypot(sec.b.x - sec.a.x, sec.b.y - sec.a.y), far = Math.ceil(Math.max(0, -b.minX, b.maxX - L) / 5000) * 5000 + 5000;
+  return once(out, JSON.stringify(['behind', sec.a, sec.b, sec.side, sec.depth, far]), () => outsideBehind(out, sec, far));
 }
 
 const openingRows = (d: BuildingData, ms: Models) => quantities(d, ms.get('proposed')).openings;
@@ -88,7 +121,7 @@ function legendRows(d: BuildingData): { kind: 'wall' | 'wall-int' | 'existing' |
 export function bItemSize(d: BuildingData, ms: Models, it: BSheetItem): { w: number; h: number; empty?: string } {
   switch (it.type) {
     case 'plan': {
-      if (!d.levels.some((l) => l.id === it.levelId)) return { w: 60, h: 12, empty: 'הקומה נמחקה' };
+      if (it.outside !== 'top' && !d.levels.some((l) => l.id === it.levelId)) return { w: 60, h: 12, empty: 'הקומה נמחקה' };
       const b = planBox(d, ms, it);
       return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP + 6 };
     }
@@ -140,7 +173,7 @@ export function bSheetProblems(d: BuildingData, ms: Models, s: BSheet): SheetPro
 
 export const bItemLabel = (d: BuildingData, it: BSheetItem) => {
   switch (it.type) {
-    case 'plan': { const l = d.levels.find((x) => x.id === it.levelId); return it.title || `${PLAN_KIND_LABELS[it.plan]}${l ? ` – ${l.name}` : ''}`; }
+    case 'plan': { const l = d.levels.find((x) => x.id === it.levelId); if (it.outside === 'top') return it.title || 'תוכנית סביבה'; return it.title || `${PLAN_KIND_LABELS[it.plan]}${l ? ` – ${l.name}` : ''}`; }
     case 'section': { const s = d.sections.find((x) => x.id === it.sectionId); return it.title || (s ? (s.mode === 'section' ? `חתך ${s.label}-${s.label}` : s.label) : 'חתך'); }
     case 'view3d': return it.title || 'מבט תלת־ממדי';
     case 'legend': return it.title || 'מקרא';
@@ -290,11 +323,23 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
       const dh = boxH(b) * k;
       const state = PLAN_STATE[it.plan];
       const m = ms.get(state);
+      // (Under a narrow drawing the caption stands below the scale bar, not on it.)
+      const caption = `${bItemLabel(d, it)}  ${scaleLabel(it.scale)}${unitNote(d)}`;
+      // 6.1: what is around the house is drawn once for each scale and only moved with its drawing.
+      const out = it.outside ? ms.outside() : null, above = it.outside === 'top', wide = above || it.outside === 'around';
+      const ground = out && once(out, `plan|${k}|${bw}|${it.outside}`, () => renderOutsidePlan(out, { ...ctx, T: (q) => v2(q.x * k, -q.y * k) }, { garden: true, around: wide, ...(above ? { pale: { garden: 0, around: 0.2 } } : {}) }));
+      const plan = above ? <>{renderHouseAbove(d, m, ctx)}{d.lot.length > 2 && renderPlot(d.lot, ctx)}</> : (
+        <>
+          {renderBuildingPlan(d, m, it.levelId, ctx, { state: d.renovation ? state : 'proposed', kind: it.plan, furniture: it.plan !== 'plan' && it.plan !== 'demolition', dims: it.dims && !(show && d.measureView?.chain), sections: it.plan === 'plan' || it.plan === 'proposed' || it.plan === 'furniture' ? d.sections : undefined, labels: true })}
+          {show && renderPlanDims(d, m, it.levelId, ctx)}
+        </>
+      );
       nodes.push(
         <g key={key}>
           <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} /></clipPath></defs>
-          <g clipPath={`url(#${clipBase}-${idx})`}>{renderBuildingPlan(d, m, it.levelId, ctx, { state: d.renovation ? state : 'proposed', kind: it.plan, furniture: it.plan !== 'plan' && it.plan !== 'demolition', dims: it.dims && !(show && d.measureView?.chain), sections: it.plan === 'plan' || it.plan === 'proposed' || it.plan === 'furniture' ? d.sections : undefined, labels: true })}{show && renderPlanDims(d, m, it.levelId, ctx)}</g>
-          <HText x={it.x + boxW(b) * k} y={it.y + dh + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}${unitNote(d)}`}</HText>
+          <g clipPath={`url(#${clipBase}-${idx})`}>{ground && <g transform={`translate(${it.x - b.minX * k} ${it.y + b.maxY * k})`}>{ground}</g>}{plan}</g>
+          {ground && wide && <rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} fill="none" stroke="#111" strokeWidth={0.2} />}
+          <HText x={it.x + boxW(b) * k} y={it.y + dh + (caption.length * 2 + 60 > boxW(b) * k ? 12.6 : 5.5)} size={3.6} bold>{caption}</HText>
           <ScaleBar x={it.x} y={it.y + dh + 3} scale={it.scale} />
         </g>,
       );
@@ -306,9 +351,18 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
         const k = 1 / it.scale;
         const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
         const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
+        // 6.1: the neighbours and the garden behind the house, cut at the edges of the drawing.
+        const out = it.behind ? ms.outside() : null, v = out && behindOf(d, out, sec.id, b);
+        const back = v && once(out!, JSON.stringify(['drawn', sec.a, sec.b, sec.side, sec.depth, v.s0, k, bw]), () => renderBehind(v, { ...ctx, T: (q) => v2(q.x * k, -q.y * k) }));
+        const behind = !back ? null : { s0: b.minX, s1: b.maxX, node: (
+          <>
+            <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={boxH(b) * k} /></clipPath></defs>
+            <g clipPath={`url(#${clipBase}-${idx})`}><g transform={`translate(${it.x - b.minX * k} ${it.y + b.maxY * k})`}>{back}</g></g>
+          </>
+        ) };
         nodes.push(
           <g key={key}>
-            {renderBSection(r, ctx, { mode: sec.mode, showDims: sec.showDims && !d.measureView?.hide, showLevels: sec.showLevels, units: d.units })}
+            {renderBSection(r, ctx, { mode: sec.mode, showDims: sec.showDims && !d.measureView?.hide, showLevels: sec.showLevels, units: d.units, behind })}
             {show && renderMeasures(sectionMeasures(d, ms.get('proposed'), r, sec.id), ctx)}
             <HText x={it.x + boxW(b) * k} y={it.y + boxH(b) * k + 5.5} size={3.6} bold>{`${bItemLabel(d, it)}  ${scaleLabel(it.scale)}${unitNote(d)}`}</HText>
           </g>,
@@ -360,6 +414,43 @@ export function bFitItem(d: BuildingData, it: PlanItem | SecItem, availW: number
   return null;
 }
 
+/** 6.1: a drawing of an elevation shows what is behind the house as the tab of the elevations does. */
+export const behindUsual = (d: BuildingData) => hasOutside(d) && d.around?.views !== false;
+
+/**
+ * 6.1: a sheet of the surroundings: the plan of the house amid them from above, under it the elevation from the street in
+ * the same scale, and beside them a 3D view, the ground floor in its garden, the north arrow and the details. Gives the elevation as well when the project
+ * had none from that side.
+ */
+export function aroundBSheet(d: BuildingData, base: Omit<BSheet, 'items'>, ids: () => string, view3d: string | null): { sheet: BSheet; section: BldSection | null } {
+  const from = elevationFrom(d, new Models(d).get('proposed'), d.around?.side ?? -90), section: BldSection | null = from.own || !from.made ? null : { ...from.made, id: ids() };
+  const dd = section ? { ...d, sections: [...d.sections, section] } : d, ms = new Models(dd), s: BSheet = { ...base, items: [] }, area = bSheetArea(s), sec = from.own ?? section;
+  const plan = (scale: number, reach: number): PlanItem => ({ id: '', type: 'plan', x: 0, y: 0, scale, levelId: groundFloor(d)?.id ?? d.levels[0].id, plan: 'furniture', dims: false, title: '', outside: 'top', reach });
+  const face = (scale: number, reach: number): SecItem | null => sec && { id: '', type: 'section', x: 0, y: 0, scale, sectionId: sec.id, title: '', behind: true, reach };
+  const size = (it: BSheetItem | null) => (it ? bItemSize(dd, ms, it) : { w: 0, h: 0 });
+  // As much of the surroundings as fits in a scale in which the house can still be read; the column beside them takes at least 104 mm.
+  const ways = (d.around?.on ? [25_000, 10_000] : [5_000]).flatMap((r) => (r > 10_000 ? [100, 200, 250] : [100, 200, 250, 500]).map((sc) => [sc, r] as const));
+  const [scale, reach] = ways.find(([sc, r]) => { const a = size(plan(sc, r)), b = size(face(sc, r)); return Math.max(a.w, b.w) <= area.w - 112 && a.h + b.h + 6 <= area.h - 4; }) ?? ways[ways.length - 1];
+  const a = size(plan(scale, reach)), b = size(face(scale, reach)), wide = Math.max(a.w, b.w), right = area.x + area.w - 2, y0 = area.y + 3 + Math.max(0, (area.h - 6 - a.h - b.h - 6) / 2);
+  s.items.push({ ...plan(scale, reach), id: ids(), x: right - wide + (wide - a.w) / 2, y: y0 });
+  const f = face(scale, reach);
+  if (f) s.items.push({ ...f, id: ids(), x: right - wide + (wide - b.w) / 2, y: y0 + a.h + 6 });
+  // The column: the 3D view, the floor on the ground in its garden as large as there is room for, and the details.
+  const side = Math.min(200, right - wide - area.x - 10), infoH = INFO_FIELDS.length * INFO_ROW + 2, infoY = area.y + area.h - infoH - 2;
+  let y = area.y + 9;
+  const floor = groundFloor(d), beside = side >= INFO_W + 30, bottom = infoY - 6 - (beside ? 0 : 32);
+  const low: PlanItem | null = floor ? { id: '', type: 'plan', x: area.x + 2, y, scale: 100, levelId: floor.id, plan: 'furniture', dims: true, title: '', ...(d.around?.garden || d.yard?.length ? { outside: 'garden' } : {}) } : null;
+  // (A lower picture when that gives the plan a larger scale.)
+  const picture = (k: number) => (view3d === null ? 0 : Math.round(side * k) + TITLE_GAP + 6), largest = (k: number) => (low ? [50, 100, 200].find((sc) => { const z = size({ ...low, scale: sc }); return z.w <= side && y + picture(k) + z.h <= bottom; }) ?? Infinity : Infinity);
+  const k = [0.6, 0.52, 0.44].reduce((best, q) => (largest(q) < largest(best) ? q : best)), at = largest(k);
+  if (view3d !== null) s.items.push({ id: ids(), type: 'view3d', x: area.x + 2, y, w: side, h: Math.round(side * k), view: 'persp', image: view3d || null, imageKey: '', title: 'הבית וסביבתו', rich: true, around: true });
+  y += picture(k);
+  if (low && Number.isFinite(at)) { const z = size({ ...low, scale: at }); s.items.push({ ...low, id: ids(), scale: at, x: area.x + 2 + (side - z.w) / 2, y: y + (bottom - y - z.h) / 2 }); }
+  s.items.push({ id: ids(), type: 'north', x: beside ? area.x + INFO_W + 10 : area.x + 6, y: beside ? infoY + 8 : infoY - 32, size: 22 });
+  s.items.push({ id: ids(), type: 'info', x: area.x + 2, y: infoY });
+  return { sheet: s, section };
+}
+
 /**
  * A first layout: plans in a row at the top (all levels, or existing / demolition / proposed for a renovation),
  * sections and elevations under them at the same scale, and a side column with north arrow, legend, 3D view,
@@ -374,23 +465,23 @@ export function autoBSheet(d: BuildingData, base: Omit<BSheet, 'items'>, ids: ()
   const avail = { w: area.w - side - 6, h: area.h };
   const levels = sortedLevels(d).filter((l) => boxValid(levelBox(d, ms.get(d.renovation ? 'compare' : 'proposed'), l.id)));
   const main = levels.find((l) => l.elevation >= -1) ?? levels[0];
-  const plans: { levelId: string; plan: PlanKind }[] = d.renovation && main
+  let plans: { levelId: string; plan: PlanKind; outside?: PlanOutside }[] = d.renovation && main
     ? (['existing', 'demolition', 'proposed'] as PlanKind[]).map((p) => ({ levelId: main.id, plan: p }))
     : levels.map((l) => ({ levelId: l.id, plan: 'furniture' as PlanKind }));
   const secs = [...d.sections.filter((x) => x.mode === 'section').slice(0, 2), ...d.sections.filter((x) => x.mode === 'elevation').slice(0, 2)];
   const secRes = secs.map((x) => computeBSection(d, ms.get('proposed'), x));
   // 6.1: dimensions take the same room on paper at every scale, so the boxes depend on it.
-  const plansAt = (sc: number) => plans.map((p) => planBox(d, ms, { levelId: p.levelId, dims: true, scale: sc }));
+  const plansAt = (sc: number) => plans.map((p) => planBox(d, ms, { levelId: p.levelId, dims: true, scale: sc, outside: p.outside }));
   const secsAt = (sc: number) => secs.map((x, i) => (secRes[i] ? secBox(d, ms, secRes[i], { sectionId: x.id, scale: sc }) : null));
   const rowW = (bs: (Box | null)[], sc: number) => bs.reduce((a, b) => a + (b ? boxW(b) / sc + 8 : 0), 0) - 8;
   const rowH = (bs: (Box | null)[], sc: number, extra: number) => Math.max(0, ...bs.map((b) => (b ? boxH(b) / sc + extra : 0)));
   // Sections may wrap to a second row.
   const secRows = (sc: number) => { const rows: (Box | null)[][] = [[]]; let w = 0; for (const b of secsAt(sc)) { const bw2 = b ? boxW(b) / sc + 8 : 0; if (w + bw2 > avail.w + 8 && rows[rows.length - 1].length) { rows.push([]); w = 0; } rows[rows.length - 1].push(b); w += bw2; } return rows; };
-  let scale = 200;
-  for (const sc of [50, 100, 200]) {
-    const pb = plansAt(sc), h = rowH(pb, sc, TITLE_GAP + 10) + secRows(sc).reduce((a, r) => a + rowH(r, sc, TITLE_GAP + 6), 0);
-    if (rowW(pb, sc) <= avail.w && h <= avail.h) { scale = sc; break; }
-  }
+  const fits = (sc: number) => { const pb = plansAt(sc); return rowW(pb, sc) <= avail.w && rowH(pb, sc, TITLE_GAP + 10) + secRows(sc).reduce((a, r) => a + rowH(r, sc, TITLE_GAP + 6), 0) <= avail.h; };
+  const scale = [50, 100, 200].find(fits) ?? 200;
+  // 6.1: the floor on the ground stands in its garden, as long as that does not make the drawings smaller.
+  const floor = d.renovation || !(d.around?.garden || d.yard?.length) ? undefined : groundFloor(d)?.id;
+  if (floor) { const plain = plans; plans = plans.map((p) => (p.levelId === floor ? { ...p, outside: 'garden' as const } : p)); if (!fits(scale)) plans = plain; }
   // Rows centred in the space beside the side column, and the whole block centred vertically.
   const left = area.x + side + 6, right = area.x + area.w;
   const cx = (left + right) / 2;
@@ -401,7 +492,7 @@ export function autoBSheet(d: BuildingData, base: Omit<BSheet, 'items'>, ids: ()
   plans.forEach((p, i) => {
     const b = pBoxes[i];
     x -= boxW(b) / scale;
-    s.items.push({ id: ids(), type: 'plan', x, y, scale, levelId: p.levelId, plan: p.plan, dims: true, title: '' });
+    s.items.push({ id: ids(), type: 'plan', x, y, scale, levelId: p.levelId, plan: p.plan, dims: true, title: '', ...(p.outside ? { outside: p.outside } : {}) });
     x -= 8;
   });
   y += rowH(pBoxes, scale, TITLE_GAP + 10);
@@ -412,7 +503,7 @@ export function autoBSheet(d: BuildingData, base: Omit<BSheet, 'items'>, ids: ()
       const sec = secs[si++];
       if (!b) continue;
       x -= boxW(b) / scale;
-      s.items.push({ id: ids(), type: 'section', x, y, scale, sectionId: sec.id, title: '' });
+      s.items.push({ id: ids(), type: 'section', x, y, scale, sectionId: sec.id, title: '', ...(behindUsual(d) ? { behind: true } : {}) });
       x -= 8;
     }
     y += rowH(row, scale, TITLE_GAP + 6);

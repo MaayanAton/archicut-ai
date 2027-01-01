@@ -114,7 +114,7 @@ function rampLines(ramps: Ramp[], ctx: ViewCtx): ReactNode {
 }
 
 /** 6.1: a street of the network: sidewalks, carriageway, kerb stones, lines and lowered kerbs. */
-function streetSymbol(st: Street, e: SiteElement, ctx: ViewCtx): ReactNode {
+function streetSymbol(st: Street, e: SiteElement, ctx: ViewCtx, plain = false): ReactNode {
   const { bw } = ctx, lw = (mm: number) => mm * ctx.pu, paving = sidewalkPaving(prm(e, 'paving'));
   // The areas of streets that meet touch each other: a hair of their own colour closes the seam.
   const area = (list: Vec2[][], color: string, key: string) => <path key={key} d={list.map((q) => pathD(q, ctx, true)).join('')} fill={color} stroke={color} strokeWidth={lw(0.15)} />;
@@ -122,7 +122,7 @@ function streetSymbol(st: Street, e: SiteElement, ctx: ViewCtx): ReactNode {
   return (
     <g>
       {area(st.walks, tone(paving.color, bw, 0.45), 'w')}
-      {st.walks.map((q, i) => isRich(paving) && floorPattern(paving as FloorFinish, q, ctx, `sw${e.id}${i}`))}
+      {!plain && st.walks.map((q, i) => isRich(paving) && floorPattern(paving as FloorFinish, q, ctx, `sw${e.id}${i}`))}
       {area(st.carriage, bw ? '#c4c4c4' : tone(e.color, false, 0.35), 'c')}
       {st.island && <path d={pathD(st.island, ctx, true)} fill={tone(islandCover(prm(e, 'cover')).color, bw, 0.35)} />}
       {st.ramps.length > 0 && area(st.ramps.map((r) => r.outline), tone(paving.color, bw, 0.7), 'r')}
@@ -184,6 +184,8 @@ export interface PlanOpts {
   dimText?: (mm: number) => string;
   /** Topography view: elements that do not shape the ground are drawn faded, and contours stronger. */
   fade?: boolean;
+  /** 6.1: without the laying patterns of the paving (surroundings under another drawing). */
+  plain?: boolean;
 }
 
 const TOPO_KINDS = new Set(['lot', 'terrace', 'wall', 'stairs', 'ramp', 'dim', 'pond']);
@@ -250,7 +252,7 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       labels.push(<Txt key={`ml${key}`} p={centroid(pts)} ctx={ctx} size={2.4} color="#111" bold bg>{`${e.name ? `${e.name} · ` : ''}${floors} קומות`}</Txt>);
       if (opts.areaLabels !== false) labels.push(<Txt key={`ma${key}`} p={v2(centroid(pts).x, centroid(pts).y - 4 * ctx.pu / ctx.k)} ctx={ctx} size={2} color="#333" bg>{`${fmtArea(polyArea(pts) * floors)} בנוי`}</Txt>);
     } else if (model.terrain.streets?.streets.has(e.id)) {
-      node = streetSymbol(model.terrain.streets.streets.get(e.id)!, e, ctx);
+      node = streetSymbol(model.terrain.streets.streets.get(e.id)!, e, ctx, opts.plain);
     } else if (model.terrain.streets?.lanes.has(e.id)) {
       // 6.1: a paved lane ends at the kerb of the street it meets.
       const lane = model.terrain.streets.lanes.get(e.id)!;
@@ -265,7 +267,7 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       node = (
         <g>
           <path d={pathD(pts, ctx, true)} fill={water && e.kind !== 'pond' ? tone('#d8d2c4', bw, 0.2) : fill} stroke={stroke} strokeWidth={lw(water ? 0.4 : 0.2)} />
-          {L.surface && !bw && isRich(e.finish) && floorPattern(e.finish as FloorFinish, pts, ctx, `sp${e.id}`)}
+          {L.surface && !bw && !opts.plain && isRich(e.finish) && floorPattern(e.finish as FloorFinish, pts, ctx, `sp${e.id}`)}
           {water && <path d={pathD(insetPolygon(pts, e.kind === 'pond' ? 150 : 300), ctx, true)} fill={tone(e.color, bw, 0.1)} stroke={stroke} strokeWidth={lw(0.15)} />}
           {e.kind === 'bed' && <path d={pathD(insetPolygon(pts, 120), ctx, true)} fill="none" stroke={stroke} strokeWidth={lw(0.15)} />}
           {e.kind === 'sport' && polyArea(pts) > 4e6 && <path d={pathD(insetPolygon(pts, 1000), ctx, true)} fill="none" stroke="#fff" strokeWidth={lw(0.3)} />}

@@ -2,7 +2,7 @@
 // reaches, where the street passes) has a usual value and waits behind "more settings".
 
 import type { Project } from '../../document/types';
-import { AROUND_LABELS, AROUND_SIZES, AROUND_USUAL } from '../../building/around61';
+import { AROUND_LABELS, AROUND_NONE, AROUND_SIZES, withAround } from '../../building/around61';
 import type { BuildingModel } from '../../building/model';
 import { usualSide } from '../../building/outside';
 import type { AroundSettings } from '../../building/types';
@@ -19,8 +19,8 @@ const SIDES: { v: number; label: string }[] = [{ v: -90, label: 'למטה' }, { 
 const nearest = (side: number) => SIDES.reduce((a, b) => (Math.cos(((side - b.v) * Math.PI) / 180) > Math.cos(((side - a.v) * Math.PI) / 180) ? b : a)).v;
 
 export function AroundFields({ project, model, setData, onSee }: { project: BProject; model: BuildingModel; setData: SetB; /** Shows the house with its street (on this side of the plan). */ onSee?: (side: number) => void }) {
-  const d = project.data, none: AroundSettings = { ...AROUND_USUAL, on: false, garden: false }, a = d.around ?? none, drawn = !!d.yard?.length;
-  const set = (p: Partial<AroundSettings>, record = true) => setData((dd) => ({ ...dd, around: { ...none, ...dd.around, ...p } }), record);
+  const d = project.data, a = d.around ?? AROUND_NONE, drawn = !!d.yard?.length;
+  const set = (p: Partial<AroundSettings>, record = true) => setData((dd) => withAround(dd, p), record);
   // The first time, the street passes where the entrance is, and the plot gets a garden with a path to it.
   const show = (on: boolean) => {
     const first = on && !d.around, side = first ? usualSide(d, model) : a.side;

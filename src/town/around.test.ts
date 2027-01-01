@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { intersection } from '../geometry/polybool';
 import { type Vec2, v2 } from '../geometry/vec';
 import { elementOutline, elementPath } from '../site/outline';
-import { polyArea, ribbon } from '../site/poly';
+import { pointInPoly, polyArea, ribbon } from '../site/poly';
 import type { SiteElement } from '../site/types';
 import { AROUND_KINDS, type AroundPlace, type AroundSpec, neighbourhoodAround } from './around';
 
@@ -58,6 +58,16 @@ describe('the neighbourhood around a project', () => {
     expect(Math.max(...xs)).toBe(12000); // six metres of front garden towards the street on the right
     expect(Math.min(...xs)).toBeLessThanOrEqual(-13000);
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThanOrEqual(18000);
+  });
+
+  it('leaves no empty strip behind a short plot, and no neighbour on a deep one', () => {
+    const lot = (d: number) => [v2(-9000, -9000), v2(9000, -9000), v2(9000, d - 9000), v2(-9000, d - 9000)], of = (d: number) => neighbourhoodAround(place({ lot: lot(d) }), spec(), ids()).elements;
+    const lawnAt = (l: SiteElement[], p: Vec2) => l.some((e) => e.kind === 'lawn' && pointInPoly(p, elementOutline(e)));
+    // 16 m deep among plots of 27 m and more.
+    const short = of(16000); for (const y of [7500, 9000, 11000]) for (const x of [-8000, 0, 8000]) expect(lawnAt(short, v2(x, y))).toBe(true);
+    const deep = of(52000); for (const e of deep.filter(isHouse)) expect(overlap(elementOutline(e), lot(52000))).toBeLessThan(1);
+    // Beside the deep plot, behind the shorter plots of the neighbours.
+    for (const x of [-12000, 12000]) expect(lawnAt(deep, v2(x, 41500))).toBe(true);
   });
 
   it('parks cars on driveways and in bays, none of them in a house', () => {

@@ -26,6 +26,7 @@ import type { BuildingData, SavedCamera } from '../../building/types';
 import { EL_LABELS } from '../../building/edit';
 import { AroundFields } from './Around61';
 import { useBldUi } from './bldUi';
+import { useOutside } from './useOutside';
 import { hintBelow, type SetB } from './PlanEditor';
 import { findSurface, surfaceAt, toggleSurf, type SurfRef } from '../../building/surfaces';
 import { openingDef, wallLength } from '../../building/openings';
@@ -36,7 +37,7 @@ import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
 import { siteCuts } from '../../site/three';
-import { type Outside, outsideOf } from '../../building/outside';
+import type { Outside } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
@@ -607,14 +608,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   }, [model, optsKey, d.groundLevel, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.1: the neighbours and the garden around the house ----------
-  // They follow the house when editing pauses, and a choice of their own at once.
-  const [paused, setPaused] = useState({ id: project.id, d, model }), still = paused.id === project.id ? paused : { id: project.id, d, model };
-  useEffect(() => {
-    if (paused.d === d && paused.model === model) return;
-    const t = setTimeout(() => setPaused({ id: project.id, d, model }), paused.d.around !== d.around || paused.d.yard !== d.yard ? 0 : 400);
-    return () => clearTimeout(t);
-  }, [project.id, d, model, paused]);
-  const around = useMemo(() => outsideOf(still.d, still.model), [still.d, still.model]);
+  const around = useOutside(project.id, d, model);
   const aroundRef = useRef<Outside | null>(around);
   aroundRef.current = around;
   useEffect(() => {

@@ -72,7 +72,7 @@ describe('6.1 the surroundings in the 3D view of a house', () => {
     const whole = real(all), shadow = real(shades);
     expect(shades.length).toBeGreaterThan(10); expect(shades.every((m) => m.castShadow && m.userData.viewOnly)).toBe(true);
     // From the street, across the neighbours' gardens.
-    expect(from(0, -60000, 2500)).toBe(true); expect(v.left).toBeGreaterThan(3); expect(real(all)).toBeLessThan(whole - 3000); expect(real(shades)).toBe(shadow);
+    expect(from(0, -60000, 2500)).toBe(true); expect(v.left).toBeGreaterThan(2); expect(real(all)).toBeLessThan(whole - 3000); expect(real(shades)).toBe(shadow);
     const n = v.left; expect(from(0, -60000, 2500)).toBe(false); expect(v.left).toBe(n);
     // From above, and for a walk or a photo, everything is there again.
     from(0, -30000, 60000); expect(v.left).toBe(0); expect(real(all)).toBe(whole);

@@ -113,7 +113,7 @@ export function neighbourhoodAround(place: AroundPlace, spec: AroundSpec, newId:
   // the view behind the project stays open. t: which way that block lies from the street in front of the project.
   const ring = spec.size > 1, t = (ring ? closed.back : !closed.front) ? 1 : -1;
   const BL = -own.w / 2 - sum(wl) - (closed.left || t < 0 ? 0 : ROUND), BR = own.w / 2 + sum(wr) + (closed.right || t < 0 ? 0 : ROUND);
-  const near = t > 0 ? dOwn : depth(), far = ring ? depth() : 0, deep = near + far, outer = t > 0 ? depth() : dOwn;
+  const near = t > 0 ? Math.max(dOwn, own.d) : depth(), far = ring ? depth() : 0, deep = near + far, outer = t > 0 ? depth() : dOwn;
   /** A distance from the middle line of the street in front of the project, into the block. */
   const V = (y: number) => -h + t * y, up: Facing = t > 0 ? 'n' : 's', down: Facing = t > 0 ? 's' : 'n';
 
@@ -136,6 +136,14 @@ export function neighbourhoodAround(place: AroundPlace, spec: AroundSpec, newId:
   const inside = t > 0 ? ROUND : undefined;
   for (let i = 0, x = -own.w / 2; i < wl.length; x -= wl[i], i++) plot('s', x - wl[i], x, 0, dOwn, { from: i === wl.length - 1 ? inside : undefined, first: true, last: !i });
   for (let i = 0, x = own.w / 2; i < wr.length; x += wr[i], i++) plot('s', x, x + wr[i], 0, dOwn, { to: i === wr.length - 1 ? inside : undefined, first: !i, last: true });
+
+  // A plot of the project that is shorter or longer than those beside it: the rest up to the next row is a green for all.
+  const green = (u0: number, v0: number, u1: number, v1: number) => {
+    if (u1 - u0 < 1500 || v1 - v0 < 1500) return;
+    G.rect('lawn', [u0, v0, u1, v1]);
+    if (Math.min(u1 - u0, v1 - v0) > 4500) plant(G, ['tree-round', 'tree-ficus', 'tree-oak', 'tree-jacaranda'], [u0 + 1800, v0 + 1800, u1 - 1800, v1 - 1800], Math.max(1, Math.round(((u1 - u0) * (v1 - v0)) / 9e7)), [4200, 6000], 1200);
+  };
+  if (closed.back) { green(-own.w / 2, own.d, own.w / 2, t > 0 ? near : dOwn); if (t > 0) { green(BL, dOwn, -own.w / 2, near); green(own.w / 2, dOwn, BR, near); } }
 
   // ---- across the street ----
   const lanes: { u: number; from: number; end: number }[] = [];

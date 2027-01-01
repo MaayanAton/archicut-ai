@@ -10,11 +10,13 @@ import { Check, Seg, confirmDialog, toast } from '../common';
 import { Icons } from '../icons';
 import { fmtM } from '../../site/units';
 import { MField } from '../site/fields';
-import type { BldSection, BuildingData } from '../../building/types';
+import type { BldSection } from '../../building/types';
 import { sortedLevels, type BuildingModel } from '../../building/model';
-import { computeBSection, elevationLine } from '../../building/section';
-import { buildingBox } from '../../building/render/plan';
+import { computeBSection } from '../../building/section';
+import { elevationPresets } from '../../building/elevations';
+import { outsideBehind } from '../../building/render/outside';
 import { bSectionBox } from '../../building/render/section';
+import { hasOutside, withAround } from '../../building/around61';
 import { EL_LABELS, deleteUnlocked, findEl } from '../../building/edit';
 import { sectionPlace } from '../../building/measureEdit';
 import { buildingLook, sectionMeasures } from '../../building/measures';
@@ -23,23 +25,11 @@ import { SectionCanvas } from './SectionCanvas';
 import { PlanEditor, type SetB } from './PlanEditor';
 import { BModeToggle, BPanelAside } from './Panels';
 import { useBldUi } from './bldUi';
+import { useOutside } from './useOutside';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
 export const bSectionTitle = (s: BldSection) => (s.mode === 'section' ? `חתך ${s.label}-${s.label}` : s.label);
-
-export function bElevationPresets(d: BuildingData, model: BuildingModel): { name: string; sec: Omit<BldSection, 'id'> }[] {
-  const b = buildingBox(d, model);
-  if (!Number.isFinite(b.minX)) return [];
-  const compass = Math.abs(d.north) < 1e-9;
-  const W = b.maxX - b.minX, H = b.maxY - b.minY;
-  const mk = (dir: 'south' | 'north' | 'east' | 'west', name: string, alt: string): { name: string; sec: Omit<BldSection, 'id'> } => {
-    const l = elevationLine(b, dir);
-    const depth = (dir === 'south' || dir === 'north' ? H : W) + 6000;
-    return { name: compass ? name : alt, sec: { label: compass ? name : alt, mode: 'elevation', a: l.a, b: l.b, side: l.side, depth, showDims: true, showLevels: true, showFurniture: false } };
-  };
-  return [mk('south', 'חזית דרומית', 'חזית תחתונה'), mk('north', 'חזית צפונית', 'חזית עליונה'), mk('east', 'חזית מזרחית', 'חזית ימנית'), mk('west', 'חזית מערבית', 'חזית שמאלית')];
-}
 
 export function SectionsTab({ project, model, setData, levelId }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string }) {
   const d = project.data;
@@ -49,6 +39,9 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
   // 6.1: a change that does not touch the model (a dimension, a sheet) does not compute the section again.
   const res = useMemo(() => (cur ? computeBSection(d, model, cur) : null), [model, cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = useMemo(() => (res ? bSectionBox(res) : null), [res]);
+  // 6.1: the neighbours and the garden behind the house.
+  const around = useOutside(project.id, d, model), views = d.around?.views !== false;
+  const behind = useMemo(() => (cur && around && views ? outsideBehind(around, cur) : null), [cur, around, views]);
   const drawn = res && cur ? sectionMeasures(d, model, res, cur.id) : [], look = buildingLook(d, model, res);
   const measuring = ui.tool.t === 'measure', selM = ui.sel.length === 1 ? drawn.find((x) => x.m.id === ui.sel[0]) : undefined;
   const setSec = (patch: Partial<BldSection>) => cur && setData((dd) => ({ ...dd, sections: dd.sections.map((s) => (s.id === cur.id ? { ...s, ...patch } : s)) }));
@@ -71,7 +64,7 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
     setData((dd) => ({ ...dd, sections: [...dd.sections, s] }));
   };
   const sectionTool = ui.tool.t === 'section';
-  const presets = bElevationPresets(d, model);
+  const presets = elevationPresets(d, model);
   const cutNames = res ? [...new Set(res.cutIds.map((id) => findEl(d, id)?.type).filter((t): t is NonNullable<typeof t> => !!t).map((t) => EL_LABELS[t]))] : [];
 
   return (
@@ -119,6 +112,7 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
             <Check checked={cur.showLevels} onChange={(v) => setSec({ showLevels: v })}>סימוני מפלסים</Check>
             <Check checked={cur.showDims} onChange={(v) => setSec({ showDims: v })}>מידות: גובה פתחים, גובה קומות ורוחב</Check>
             <Check checked={cur.showFurniture} onChange={(v) => setSec({ showFurniture: v })}>ריהוט בחתך</Check>
+            {hasOutside(d) && <Check checked={views} onChange={(v) => setData((dd) => withAround(dd, { views: v ? undefined : false }))}>השכונה והגינה ברקע</Check>}
             {ui.advanced && (
               <div className="grid2">
                 <MField label="התחלה X" value={cur.a.x} allowNegative onChange={(v) => setSec({ a: v2(v, cur.a.y) })} />
@@ -162,7 +156,7 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
           </div>
           <div className={pane === 'section' ? '' : 'hidden-mobile'}>
             {res && box && boxValid(box) ? (
-              <SectionCanvas projectId={project.id} d={d} model={model} res={res} sec={cur!} title={bSectionTitle(cur!)} setData={setData} />
+              <SectionCanvas projectId={project.id} d={d} model={model} res={res} sec={cur!} title={bSectionTitle(cur!)} setData={setData} behind={behind} />
             ) : (
               <div className="empty-stage"><div className="notice info">{Icons.info}<span>{d.sections.length ? 'קו החתך קצר מדי.' : 'כדי לראות חתך, לחצי על "קו חתך חדש" וסמני קו בתוכנית, או הוסיפי חזית.'}</span></div></div>
             )}

@@ -53,6 +53,9 @@ export interface BPlanOpts {
   warn?: Set<string>;
 }
 
+/** The boundary of the plot. */
+export const renderPlot = (lot: Vec2[], ctx: ViewCtx): ReactNode => { const pw = (mm: number) => mm * ctx.pu; return <path key="lot" d={d(lot, ctx)} fill="none" stroke={ctx.bw ? '#555' : '#2f7a3b'} strokeWidth={pw(0.35)} strokeDasharray={`${pw(6)} ${pw(1.5)} ${pw(1)} ${pw(1.5)}`} />; };
+
 /** Style of an element by its phase in a renovation view. */
 function phaseStyle(phase: Phase, state: ViewState, ren: boolean): 'normal' | 'existing' | 'demolish' | 'new' {
   if (!ren) return 'normal';
@@ -202,7 +205,7 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
 
   // Lot boundary (on the lowest level).
   if (dd.lot.length >= 3 && levelId === [...dd.levels].sort((a, b) => a.elevation - b.elevation)[0]?.id)
-    nodes.push(<path key="lot" d={d(dd.lot, ctx)} fill="none" stroke={bw ? '#555' : '#2f7a3b'} strokeWidth={pw(0.35)} strokeDasharray={`${pw(6)} ${pw(1.5)} ${pw(1)} ${pw(1.5)}`} />);
+    nodes.push(renderPlot(dd.lot, ctx));
 
   // The level below, faintly.
   if (o.ghost) for (const wm of o.ghost.walls) nodes.push(<path key={`gh${wm.w.id}`} d={d(wm.outline, ctx)} fill="none" stroke="#9aa3ad" strokeWidth={pw(0.15)} strokeDasharray={`${pw(1)} ${pw(0.8)}`} />);

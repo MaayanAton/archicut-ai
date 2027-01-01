@@ -33,6 +33,7 @@ import type { Measure } from '../../measure/model';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
+import { hasOutside, withAround } from '../../building/around61';
 import { designOf } from '../../library/designs';
 import { DesignPicker, UpgradeOffer } from './Designs';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
@@ -437,6 +438,7 @@ export function SettingsPanel({ project, setData }: { project: BProject; setData
       </div>
       <Check checked={d.grid.show} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, show: v } }))}>הצגת רשת</Check>
       <Check checked={d.grid.snap} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, snap: v } }))}>הצמדה לרשת</Check>
+      {hasOutside(d) && <Check checked={d.around?.plan !== false} onChange={(v) => setData((dd) => withAround(dd, { plan: v ? undefined : false }))}>הגינה והשכונה מסביב לקומת הקרקע</Check>}
       <div className="row">
         <button className="btn sm" onClick={() => useBldUi.getState().setTool({ t: 'lot' })}>{Icons.polygon} {d.lot.length ? 'שרטוט מחדש של גבול המגרש' : 'גבול מגרש'}</button>
         {d.lot.length > 0 && <button className="btn sm ghost" onClick={() => setData((dd) => ({ ...dd, lot: [] }))}>הסרת גבול המגרש</button>}

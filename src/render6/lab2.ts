@@ -33,6 +33,7 @@ import * as sThree from '../site/three';
 import * as sPlan from '../site/render/plan';
 import * as sSecDraw from '../site/render/section';
 import type { BuildingData, VizData } from '../building/types';
+import * as bOut from '../building/render/outside';
 import { outsideOf } from '../building/outside';
 import { finalOutside, OutsideView } from './outside';
 import { siteLamps } from './siteLamps';
@@ -262,15 +263,23 @@ async function show(make: () => THREE.Object3D | Promise<THREE.Object3D>, s: Sho
 }
 
 /** A plan (kind 'plan'), section or elevation of a building as an image, drawn by the app's own renderers. */
-async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; dims?: boolean; level?: number }) {
+async function draw(d: BuildingData, o: { kind: 'plan' | 'south' | 'north' | 'east' | 'west' | 'section'; a?: [number, number]; b?: [number, number]; w?: number; h?: number; box?: [number, number, number, number]; depth?: number; outside?: 'garden' | 'around' | 'top'; reach?: number; dims?: boolean; level?: number }) {
   const W = o.w ?? 960, H = o.h ?? 640, m = bModel.buildModel(d), L = d.levels[o.level ?? 0].id;
   const world = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
   let body: (ctx: ViewCtx) => ReactNode;
-  if (o.kind === 'plan') { Object.assign(world, bPlan.levelBox(d, m, L)); body = (ctx) => bPlan.renderBuildingPlan(d, m, L, ctx, { furniture: true, dims: o.dims }); } else {
+  const out = o.outside && outsideOf(d, m);
+  if (o.kind === 'plan') {
+    Object.assign(world, out ? bOut.outsideBox(out, o.outside === 'garden' ? 0 : o.reach) : bPlan.levelBox(d, m, L));
+    body = (ctx) => [
+      out && bOut.renderOutsidePlan(out, ctx, { garden: true, around: o.outside !== 'garden', ...(o.outside === 'top' ? { pale: { garden: 0, around: 0.2 } } : {}) }),
+      o.outside === 'top' ? bOut.renderHouseAbove(d, m, ctx) : bPlan.renderBuildingPlan(d, m, L, ctx, { furniture: true, dims: o.dims }),
+    ];
+  } else {
     const box = bPlan.buildingBox(d, m), ln = o.kind === 'section' ? { a: { x: o.a![0], y: o.a![1] }, b: { x: o.b![0], y: o.b![1] }, side: 1 as const } : bSection.elevationLine(box, o.kind);
-    const r = bSection.computeBSection(d, m, { id: 'x', label: 'A', mode: o.kind === 'section' ? 'section' : 'elevation', ...ln, depth: o.depth ?? 60000, showDims: o.dims ?? true, showLevels: true, showFurniture: true })!;
+    const sec = { id: 'x', label: 'A', mode: o.kind === 'section' ? 'section' as const : 'elevation' as const, ...ln, depth: o.depth ?? 60000, showDims: o.dims ?? true, showLevels: true, showFurniture: true };
+    const r = bSection.computeBSection(d, m, sec)!, behind = out && bOut.outsideBehind(out, sec, o.reach);
     Object.assign(world, bSecDraw.bSectionBox(r));
-    body = (ctx) => bSecDraw.renderBSection(r, ctx, { mode: o.kind === 'section' ? 'section' : 'elevation', showDims: o.dims ?? true, showLevels: true });
+    body = (ctx) => bSecDraw.renderBSection(r, ctx, { mode: sec.mode, showDims: o.dims ?? true, showLevels: true, behind: bOut.behindIn(behind, ctx) });
   }
   if (o.box) Object.assign(world, { minX: o.box[0], minY: o.box[1], maxX: o.box[2], maxY: o.box[3] });
   return picture(body, world, W, H, 3.4);

@@ -575,11 +575,16 @@ export const PLAN_KIND_LABELS: Record<PlanKind, string> = {
   plan: 'תוכנית קומה', furniture: 'תוכנית ריהוט', existing: 'תוכנית מצב קיים', demolition: 'תוכנית הריסה', proposed: 'תוכנית מצב מוצע',
 };
 
+/** 6.1: what a plan on a sheet shows around the house. */
+export type PlanOutside = 'garden' | 'around' | 'top';
+
 export type BSheetItem =
-  | { id: string; type: 'plan'; x: number; y: number; scale: number; levelId: string; plan: PlanKind; dims: boolean; title: string; /** 6.1: false = without the project's measurements. */ measures?: boolean }
-  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string; measures?: boolean }
+  | { id: string; type: 'plan'; x: number; y: number; scale: number; levelId: string; plan: PlanKind; dims: boolean; title: string; /** 6.1: false = without the project's measurements. */ measures?: boolean;
+      /** 6.1: in its garden, also amid its neighbours, or the whole house from above amid them; reach = how far from the plot, mm. */ outside?: PlanOutside; reach?: number }
+  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string; measures?: boolean;
+      /** 6.1: with the neighbours and the garden behind the house; reach = how far beside it, mm (missing = as wide as the drawing is). */ behind?: boolean; reach?: number }
   /** 6.0: rich = the 6.0 materials and light; imageKey 'studio' = a studio image (kept as it is, not re-taken). */
-  | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string; rich?: boolean }
+  | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string; rich?: boolean; /** 6.1: amid its garden and its neighbours (with rich). */ around?: boolean }
   | { id: string; type: 'legend'; x: number; y: number; title: string }
   | { id: string; type: 'north'; x: number; y: number; size: number }
   | { id: string; type: 'text'; x: number; y: number; text: string; size: number; bold: boolean }

@@ -6,11 +6,12 @@ import { deleteUnlocked } from '../../building/edit';
 import { sectionMeasures, shownMeasurePts } from '../../building/measures';
 import type { BuildingModel } from '../../building/model';
 import { renderMeasures } from '../../building/render/measures';
+import { type Behind, renderBehind } from '../../building/render/outside';
 import { bSectionBox, renderBSection } from '../../building/render/section';
 import type { BSectionResult } from '../../building/section';
 import type { BldSection, BuildingData } from '../../building/types';
-import { addPt, boxValid, padBox } from '../../drawing/viewport';
-import type { Vec2 } from '../../geometry/vec';
+import { addPt, boxValid, padBox, type ViewCtx } from '../../drawing/viewport';
+import { type Vec2, v2 } from '../../geometry/vec';
 import { measureHandles, measureKind } from '../../measure/model';
 import { PanZoomCanvas, type PointerApi } from '../PanZoomCanvas';
 import { toast } from '../common';
@@ -24,7 +25,8 @@ import { sectionSheet } from './measureSheets';
 
 const SEL = '#e8590c', TOL = 9;
 
-export function SectionCanvas({ projectId, d, model, res, sec, title, setData }: { projectId: string; d: BuildingData; model: BuildingModel; res: BSectionResult; sec: BldSection; title: string; setData: SetB }) {
+/** behind: the neighbours and the garden, which stand behind the house in this drawing. */
+export function SectionCanvas({ projectId, d, model, res, sec, title, setData, behind = null }: { projectId: string; d: BuildingData; model: BuildingModel; res: BSectionResult; sec: BldSection; title: string; setData: SetB; behind?: Behind | null }) {
   const tool = useBldUi((s) => s.tool), sel = useBldUi((s) => s.sel);
   const kind = tool.t === 'measure' && measureKind(tool.kind).inSection ? tool.kind : null, U = d.units ?? 'm';
   const sheet = useMemo(() => sectionSheet(d, model, res, sec.id, setData), [d, model, res, sec.id, setData]);
@@ -83,7 +85,13 @@ export function SectionCanvas({ projectId, d, model, res, sec, title, setData }:
   const selM = hide ? undefined : list.find((x) => sel.length === 1 && x.m.id === sel[0] && x.geo && !x.m.hidden);
 
   // The drawing itself is made again only when it or the view changes.
-  const cache = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null);
+  const cache = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null), back = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null);
+  /** As in the plan: what is around the house is drawn once and moved with the view, and drawn again only when it was zoomed a lot. */
+  const surroundings = (v: Behind, ctx: ViewCtx) => {
+    const k2 = 2 ** Math.round(Math.log2(ctx.k)), key = [v, k2, ctx.bw], o = ctx.T(v2(0, 0));
+    if (!back.current || back.current.key.some((x, i) => x !== key[i])) back.current = { key, node: renderBehind(v, { ...ctx, k: k2, T: (p) => v2(p.x * k2, -p.y * k2) }) };
+    return { s0: v.s0, s1: v.s1, node: <g transform={`translate(${o.x} ${o.y}) scale(${ctx.k / k2})`}>{back.current.node}</g> };
+  };
   return (
     <div className="stage-col">
       {kind && (
@@ -95,10 +103,10 @@ export function SectionCanvas({ projectId, d, model, res, sec, title, setData }:
       <PanZoomCanvas testId="bld-section" box={boxValid(box) ? box : padBox(bSectionBox(res), 0)} fitKey={`${sec.id}-${sec.mode}-${sec.side}`} label={title} keepInView pointer={pointer} cursor={kind ? 'crosshair' : 'default'}
         render={(ctx) => {
           k.current = ctx.k;
-          const o = ctx.T({ x: 0, y: 0 }), key = [res, sec, ctx.k, o.x, o.y, hl, U, hide, list];
+          const o = ctx.T({ x: 0, y: 0 }), key = [res, sec, ctx.k, o.x, o.y, hl, U, hide, list, behind];
           if (!cache.current || cache.current.key.some((x, i) => x !== key[i])) cache.current = { key, node: (
             <>
-              {renderBSection(res, ctx, { mode: sec.mode, showDims: sec.showDims && !hide, showLevels: sec.showLevels, highlight: hl, units: U })}
+              {renderBSection(res, ctx, { mode: sec.mode, showDims: sec.showDims && !hide, showLevels: sec.showLevels, highlight: hl, units: U, behind: behind && surroundings(behind, ctx) })}
               {!hide && <g>{renderMeasures(list, ctx, hl)}</g>}
             </>
           ) };
