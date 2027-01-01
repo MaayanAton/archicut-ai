@@ -1,4 +1,4 @@
-// 6.1: how a fence, a railing or a gate looks, and the coping of a garden wall. The size of the element stays the same.
+// 6.1: how a fence, a railing, a gate or the stones of a stepping path look, and the coping of a garden wall. The size of the element stays the same.
 
 import type { SiteElement } from '../../site/types';
 import { Check, Seg } from '../common';
@@ -9,6 +9,7 @@ const LOOKS: Record<string, string[]> = {
   'fence-wood': ['לוחות לרוחב', 'לוחות לגובה', 'כלונסאות'],
   railing: ['סורג אנכי', 'כבלים אופקיים'],
   gate: ['סורג מתכת', 'לוחות עץ'],
+  'path-stepping': ['לוחות ישרים', 'אבן טבעית', 'עיגולים'],
 };
 
 export function FencePanel({ e, upd }: { e: SiteElement; upd: (fn: (e: SiteElement) => SiteElement, record?: boolean) => void }) {

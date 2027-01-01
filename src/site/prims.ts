@@ -140,6 +140,13 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
       }
       return out;
     }
+    if (e.kind === 'string-lights') {
+      // 6.1: a post at every point of the line and a cord between them.
+      const path = elementPath(e);
+      for (const c of path) out.prims.push({ t: 'cyl', id, role: 'solid', color: col, material: mat, c, r: 32, z0: groundAt(c), z1: groundAt(c) + h });
+      for (const q of segmentQuads(path, 12)) { const bottom = linAlong(q.a, q.b, groundAt(q.a), groundAt(q.b)); P(q.quad, shift(bottom, h * 0.94 - 30), shift(bottom, h * 0.94)); }
+      return out;
+    }
     // 6.1: a coping of stone on a garden wall, a little wider than it and within its height.
     const cap = (e.kind === 'wall' || e.kind === 'retaining-wall') && (e.params.cap ?? 0) > 0 ? Math.min(COPING.h, h / 3) : 0;
     for (const q of segmentQuads(elementPath(e), w)) {
@@ -334,7 +341,7 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
 
 // ---------------------------------------------------------------- 4.0 parts
 
-const SLOT: Record<Exclude<Slot, 1 | 2>, { color: string; material: MaterialId; role: Role }> = {
+const SLOT: Record<Exclude<Slot, 1 | 2 | `#${string}`>, { color: string; material: MaterialId; role: Role }> = {
   foliage: { color: '#5e9c4f', material: 'foliage', role: 'foliage' },
   trunk: { color: '#7a5a3c', material: 'bark', role: 'trunk' },
   water: { color: '#7fb6d9', material: 'water', role: 'water' },
@@ -366,7 +373,7 @@ function partsSolids(e: SiteElement, parts: SPart[], base: number, out: ElementS
   for (const q of parts) {
     const s = q.c === 1 ? { color: e.color, material: e.material, role: (green ? 'foliage' : 'solid') as Role }
       : q.c === 2 ? { color: e.color2 ?? L.color2 ?? e.color, material: e.material, role: (green ? 'foliage' : 'solid') as Role }
-        : SLOT[q.c];
+        : q.c[0] === '#' ? { color: q.c, material: e.material, role: 'solid' as Role } : SLOT[q.c as keyof typeof SLOT];
     const base0 = { id: e.id, role: s.role, color: s.color, material: s.material, ...(q.c === 1 && e.finish ? { tex: e.finish } : {}) };
     switch (q.t) {
       case 'box':

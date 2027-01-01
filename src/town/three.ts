@@ -1,8 +1,9 @@
 // 6.1: the houses of a neighbourhood in the 3D view and in the final render.
 
 import * as THREE from 'three';
-import { resolveFinish, richFinish } from '../materials/finish';
+import { type FinishLike, resolveFinish, richFinish } from '../materials/finish';
 import type { RoofKind } from '../materials/roofTile';
+import { finishMaterial, finishRepeat } from '../materials/three';
 import { type Car, carFar, carMesh } from './cars';
 import { houseForm } from './form';
 import type { House } from './house';
@@ -22,10 +23,11 @@ export function sheetGeometry(s: Sheet, w: number, h: number, colors: boolean): 
   return g;
 }
 
-/** Meshes of the kinds of surfaces, in the frame of the house. */
-export function townMeshes(m: HouseMesh, roof: RoofKind): THREE.Mesh[] {
+const sizeOf = (f: FinishLike) => { const { w, h } = finishRepeat(f); return { w, h }; };
+/** Meshes of the kinds of surfaces, in the frame of the house. own: the finish of the parts called 'own'. */
+export function townMeshes(m: HouseMesh, roof: RoofKind, own?: FinishLike): THREE.Mesh[] {
   return (Object.entries(m) as [Stuff, Sheet][]).filter(([, s]) => s.idx.length).map(([k, s]) => {
-    const t = townMaterial(k, roof), o = new THREE.Mesh(sheetGeometry(s, t.w, t.h, t.colors), t.mat);
+    const t = k === 'own' && own ? { mat: finishMaterial(own), ...sizeOf(own), colors: false, shadow: true } : townMaterial(k, roof), o = new THREE.Mesh(sheetGeometry(s, t.w, t.h, t.colors), t.mat);
     o.castShadow = t.shadow; o.receiveShadow = true; o.name = `town-${k}`;
     return o;
   });

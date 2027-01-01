@@ -13,7 +13,9 @@ import { lib, MATERIALS, prm } from '../site/library';
 import { primTop } from '../site/prims';
 import { convexHull, dist } from '../site/poly';
 import type { SiteModel } from '../site/section';
-import { elementGroup, landCuts, surfaceLayers } from '../site/three';
+import { designsIn } from '../site/homeItems';
+import { elementGroup, landCuts, piecesAt, surfaceLayers } from '../site/three';
+import { loadModels } from '../library/store';
 import type { SiteElement } from '../site/types';
 import { inFinalMaterials } from '../materials/three';
 import { linear } from '../surface/compose';
@@ -174,6 +176,7 @@ export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide
   const rest = async () => { if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); } };
   for (const [model, covered] of [[o.around?.model, undefined], [o.own, o.covered]] as const) {
     if (!model) continue;
+    await loadModels(designsIn(model), 'full');
     const layers = surfaceLayers(model, covered), rows = new Map<string, Row>(), past = new Map<string, Row>();
     for (const it of model.items) {
       const e = it.e, t = thingOf(it), c = t?.c ?? middle(e), d = away(c, t?.r ?? 0), plant = SITE_PLANTS[e.kind], fine = d < FINE.plant ? 2 : 1, off = hide && !!t && model !== o.own && t.top > ground + LOW && (holds(t, at) || (!!sight && covers(sight, t)));
@@ -252,16 +255,19 @@ export class OutsideView {
     if (m) {
       const layers = surfaceLayers(m, o!.covered), many = m.items.filter((it) => it.e.kind in SITE_PLANTS || it.e.kind === 'hedge').length, detail: PlantDetail = look.mode === 'performance' || many > 150 ? 0 : look.mode === 'pro' && many < 60 ? 2 : 1;
       for (const it of m.items) {
-        const g = elementGroup(it.e.id, it.s, m.terrain, STEP, { kind: it.e.kind, wind: look.wind, e: it.e, detail, houses: look.mode === 'performance' ? 0 : look.mode === 'pro' ? 2 : 1 }, layers.get(it.s));
+        const g = elementGroup(it.e.id, it.s, m.terrain, STEP, { kind: it.e.kind, wind: look.wind, e: it.e, detail, houses: piecesAt(look.mode, it) }, layers.get(it.s));
         keep.add(g);
         if (g.parent !== this.garden) this.garden.add(g);
       }
       const { hull, top } = areaOf(m), z = m.terrain.base;
       if (hull.length) this.yard = new THREE.Box3().setFromPoints(hull.flatMap((p) => [new THREE.Vector3(p.x, p.y, z), new THREE.Vector3(p.x, p.y, Math.max(z, top))]));
     }
-    for (const c of this.garden.children.slice()) if (!keep.has(c)) { this.garden.remove(c); c.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); }
+    for (const c of this.garden.children.slice()) if (!keep.has(c)) { this.garden.remove(c); c.traverse((x) => { if (!x.userData.shared) (x as THREE.Mesh).geometry?.dispose(); }); }
     this.batcher.sync();
   }
+
+  /** A detailed model of something in the garden has arrived. */
+  arrived(): boolean { const o = this.last; if (!o?.[0]?.own || !designsIn(o[0].own).size) return false; this.plant(...o); return true; }
 
   get pending() { return !!this.job || !!this.next || this.batcher.pending; }
   /** Neighbours are on their way. */

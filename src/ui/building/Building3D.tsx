@@ -36,6 +36,7 @@ import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
+import { designsIn } from '../../site/homeItems';
 import { landCuts } from '../../site/three';
 import type { Outside } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
@@ -602,7 +603,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();
-    const used = modelsIn(d, all), now = modelsLeft(modelsIn(d, solids));
+    const used = modelsIn(d, all), garden = designsIn(aroundRef.current?.own), now = modelsLeft([...modelsIn(d, solids), ...garden]);
+    for (const id of garden) used.add(id);
     tidyDesigns(used);
     setLeft((o) => (o.coming === now.coming && o.failed === now.failed ? o : now));
   }, [model, optsKey, d.groundLevel, arrived, dark]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -622,6 +624,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.render();
   }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { lampsNow(); st.current?.render(); }, [viz.lampsOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const s = st.current; if (s && arrived && s.outside.arrived()) { s.eng.changed(); s.render(); } }, [arrived]);
   /** What the professional render draws: the house as the view shows it, and what lies around it. */
   const finalScene: ProRequest['scene'] = async (camera, all) => {
     const s = st.current, roots = await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark);

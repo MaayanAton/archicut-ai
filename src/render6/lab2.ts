@@ -36,6 +36,7 @@ import type { BuildingData, VizData } from '../building/types';
 import * as bOut from '../building/render/outside';
 import { outsideOf } from '../building/outside';
 import { finalOutside, OutsideView } from './outside';
+import { designsIn } from '../site/homeItems';
 import { siteLamps } from './siteLamps';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
@@ -205,6 +206,8 @@ async function site(d: SiteData, s: Shot = {}) {
   setTextureQuality(s.look === 'v5' ? 'basic' : 'high'); setSurfaceDetail(QUALITY[s.q ?? 'balanced'].surfaces);
   const e = engine(W, H, s.q ?? 'high');
   clear(e);
+  setViewLook(s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
+  await loadModels(designsIn(m), s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
   const tg = sThree.terrainGroup(d, m, s.q !== 'performance');
   tg.group.userData.lab = true;
   e.scene.add(tg.group);
@@ -220,6 +223,7 @@ async function site(d: SiteData, s: Shot = {}) {
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
   holes = []; setGroundHoles(holes);
   e.setGroundCuts(sThree.landCuts(m));
+  e.setLamps(siteLamps(m));
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);
 }

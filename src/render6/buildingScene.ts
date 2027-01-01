@@ -60,8 +60,8 @@ export function modelsIn(d: BuildingData, solids: BSolid[]): Set<string> {
 }
 
 /** Before a picture is taken: brings the detailed models of the furniture, for a few seconds at most (what does not come is drawn from its blocks). */
-export async function modelsReady(d: BuildingData, ms = 10_000): Promise<void> {
-  const ids = new Set(d.furniture.flatMap((f) => designOf(f)?.id ?? []));
+export async function modelsReady(d: BuildingData, ms = 10_000, garden: Iterable<string> = []): Promise<void> {
+  const ids = new Set([...d.furniture.flatMap((f) => designOf(f)?.id ?? []), ...garden]);
   if (ids.size) await Promise.race([Promise.all([loadModels(ids, viewLook()), hasBed(d) ? linenReady() : null]), new Promise((r) => { setTimeout(r, ms); })]);
 }
 

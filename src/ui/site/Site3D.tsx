@@ -17,7 +17,7 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, landCuts, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, landCuts, piecesAt, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -34,6 +34,7 @@ import { setBuildingLook } from '../../building/three';
 import { onTextureLoaded, setTextureQuality } from '../../materials/three';
 import { setSurfaceDetail } from '../../surface/store';
 import { VizEngine } from '../../render6/engine';
+import { onModel, setViewLook } from '../../library/store';
 import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
@@ -316,9 +317,10 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   useEffect(() => {
     const s = st.current;
     if (!s) return;
-    setBuildingLook(q.mode !== 'performance', true);
-    setTextureQuality(q.mode === 'performance' ? 'basic' : 'high');
+    setBuildingLook(true, true, q.mode === 'performance');
+    setTextureQuality('high');
     setSurfaceDetail(QUALITY[q.mode].surfaces);
+    setViewLook(q.mode === 'performance' ? 'low' : q.mode === 'pro' ? 'full' : 'view');
     s.batcher.clear();
     s.eng.setQuality(q.mode);
     s.live.reset();
@@ -327,6 +329,13 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
 
   // 6.1: pictures of materials arrive by themselves: the resting view takes them in.
   useEffect(() => onTextureLoaded(() => st.current?.live.renew()), []);
+  // 6.1: so do the detailed models of garden furniture, a few at a time.
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    let t = 0;
+    const off = onModel(() => { if (!t) t = window.setTimeout(() => { t = 0; setArrived((k) => k + 1); }, 150); });
+    return () => { off(); clearTimeout(t); };
+  }, []);
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
@@ -339,12 +348,12 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     if (!s || !qKey) return;
     let tg: ReturnType<typeof terrainGroup> | null = null;
     // 6.0 look: leafy plants (the same sizes as in the plan and the sections), swaying when the quality has wind.
-    const q6 = QUALITY[q.mode], leafy = q.mode !== 'performance';
-    if (lastTerrain.current !== model.terrain || !s.terrain || s.terrain.userData.real !== leafy) {
+    const q6 = QUALITY[q.mode], low = q.mode === 'performance';
+    if (lastTerrain.current !== model.terrain || !s.terrain || !s.terrain.userData.real) {
       if (s.terrain) { s.eng.scene.remove(s.terrain); s.terrain.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
-      tg = terrainGroup(d, model, leafy);
+      tg = terrainGroup(d, model, true);
       s.terrain = tg.group;
-      s.terrain.userData.real = leafy;
+      s.terrain.userData.real = true;
       s.terrain.userData.step = tg.step;
       s.terrain.userData.zMin = tg.zMin;
       s.eng.scene.add(s.terrain);
@@ -355,15 +364,15 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     let windy = false;
     const layers = surfaceLayers(model);
     // Fewer leaves on each plant when there are very many of them.
-    const plants = model.items.filter((it) => it.e.kind in SITE_PLANTS || it.e.kind === 'hedge').length, detail = plants > 150 ? 0 : q.mode === 'pro' && plants < 40 ? 2 : 1;
+    const plants = model.items.filter((it) => it.e.kind in SITE_PLANTS || it.e.kind === 'hedge').length, detail = low || plants > 150 ? 0 : q.mode === 'pro' && plants < 40 ? 2 : 1;
     for (const it of model.items) {
-      const green = leafy && it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
+      const green = it.s.prims.some((p) => p.role === 'foliage' || p.role === 'water');
       if (green && q6.wind) windy = true;
-      const g = elementGroup(it.e.id, it.s, model.terrain, step, leafy ? { kind: it.e.kind, wind: green && q6.wind, e: it.e, detail: green ? detail : 1 } : undefined, layers.get(it.s));
+      const g = elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: green && q6.wind, e: it.e, detail: green ? detail : 1, houses: low ? piecesAt(q.mode, it) : 1 }, layers.get(it.s));
       keep.add(g);
       if (g.parent !== s.content) s.content.add(g);
     }
-    for (const c of s.content.children.slice()) if (!keep.has(c)) { s.content.remove(c); c.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); }
+    for (const c of s.content.children.slice()) if (!keep.has(c)) { s.content.remove(c); c.traverse((o) => { if (!o.userData.shared) (o as THREE.Mesh).geometry?.dispose(); }); }
     // The elements are drawn as one joined mesh per material. After a change they are drawn one by one until the
     // materials it touched are joined again, in the next pause (so dragging stays responsive).
     const fresh = joinedFor.current !== qKey;
@@ -392,7 +401,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.eng.windy = windy;
     if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); }
     s.render();
-  }, [model, d, qKey, viz.lampsOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, d, qKey, viz.lampsOut, arrived]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 6.0: environment ----------
   useEffect(() => {

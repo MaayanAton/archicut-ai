@@ -27,7 +27,11 @@ import type { Detail as HouseDetail } from '../town/mesh';
 import { SurfaceMaterial } from '../surface/material';
 import { carGroup, houseGroup, townMeshes } from '../town/three';
 import { markMesh, streetMeshes } from '../town/streetMesh';
-import { inYard, yardMesh } from '../town/yardMesh';
+import { inYard, stonesOf, yardMesh } from '../town/yardMesh';
+import { loadModels, modelNow, viewLook } from '../library/store';
+import type { QualityMode } from '../render6/quality';
+import { detailGroup } from '../render6/models';
+import { designsIn, homeOf, NO_SOLID } from './homeItems';
 
 const matCache = new Map<string, THREE.Material>();
 export function material(color: string, role: string): THREE.Material {
@@ -155,6 +159,14 @@ type Bx = [number, number, number, number];
 const boxOf = (p: Vec2[]): Bx => { const b: Bx = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of p) { b[0] = Math.min(b[0], q.x); b[1] = Math.min(b[1], q.y); b[2] = Math.max(b[2], q.x); b[3] = Math.max(b[3], q.y); } return b; };
 const meet = (a: Bx, b: Bx) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 
+/** Things that cover the ground they stand on: no grass grows under them. */
+const COVERS = new Set(['deck', 'bed', 'trampoline', 'fire-pit', 'sandbox', 'veg-bed', 'garden-shed', 'playhouse', 'carousel', 'bbq', 'fountain-wall', 'planter-box', 'planter-round', 'kiosk', 'toilets', 'fountain', 'fountain-tiered', 'gazebo', 'splash-pad', 'info-pillar']);
+/** Where the surfaces under an element are left out: under what covers the ground, and under the stones of a stepping path. */
+function coveredBy(e: SiteElement, s: ElementSolids): Vec2[][] {
+  if (e.kind === 'path-stepping') return stonesOf(s, Math.round(e.params.style ?? 0)).map(({ o, turn, pts }) => pts.map(([x, y]) => v2(o[0] + x * Math.cos(turn) - y * Math.sin(turn), o[1] + x * Math.sin(turn) + y * Math.cos(turn))));
+  return COVERS.has(e.kind) && e.elevMode !== 'absolute' && !e.elev ? [elementOutline(e)] : [];
+}
+
 /**
  * 6.1: the stacking of the surfaces that lie on the ground, in the plan's drawing order. Each surface gets the outlines
  * of the surfaces above it (and of the ponds and pools dug in the ground), which are cut out of it, so a lawn never
@@ -166,6 +178,7 @@ export function surfaceLayers(model: SiteModel, covered: Vec2[][] = []): Map<Ele
   for (const it of model.items) {
     const hole = dugOutline(it.e);
     if (hole && hole.length >= 3) dug.push({ poly: hole, box: boxOf(hole) });
+    for (const poly of coveredBy(it.e, it.s)) if (poly.length >= 3) dug.push({ poly, box: boxOf(poly) });
     for (const sf of it.s.surfaces) if (sf.poly.length >= 3) list.push({ s: it.s, order: orderOf(it.e), poly: sf.poly, box: boxOf(sf.poly) });
   }
   list.sort((a, b) => a.order - b.order); // stable: equal orders keep the elements' own order, as in the plan
@@ -216,6 +229,8 @@ const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>(
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
 export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean; /** 6.1: how detailed the neighbours' houses, the cars and the garden pieces are (-1: far away). */ houses?: HouseDetail | -1 }
+/** 6.1: how finely a house, a car or a piece of the garden is drawn: at the lowest level only the pieces of the garden keep their fine parts. */
+export const piecesAt = (mode: QualityMode, { e, s }: { e: SiteElement; s: ElementSolids }): HouseDetail => (mode === 'pro' ? 2 : mode === 'performance' && (s.house || s.car || e.kind.startsWith('fence') || e.kind === 'railing') ? 0 : 1);
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
 const CLIPPED = new Set(['shrub-boxwood', 'shrub-topiary', 'hedge', 'planter-box', 'planter-round']);
 const CONIFERS = new Set(['tree-conifer']);
@@ -255,9 +270,11 @@ function vegGeometry(pr: Prim, s: ElementSolids, i: number, id: string, kind: st
 
 /** Where a plant stands: the lowest point of its trunk and crown (not of an edging around it). */
 function heightsOf(s: ElementSolids): number {
-  const own = s.prims.filter((p) => p.role === 'trunk' || p.role === 'foliage'), low = (p: Prim) => (p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.t === 'sheet' ? Infinity : p.z0);
-  return Math.min(...(own.length ? own : s.prims).map(low));
+  const own = s.prims.filter((p) => p.role === 'trunk' || p.role === 'foliage');
+  return lowest(own.length ? own : s.prims);
 }
+/** The lowest point of solids: what a piece of the garden stands on. */
+const lowest = (prims: Prim[]) => Math.min(...prims.map((p) => (p.t === 'ell' ? p.zc - p.rz : p.t === 'prism' ? Math.min(...p.poly.map((q) => linAt(p.z0, q))) : p.t === 'sheet' ? Infinity : p.z0)));
 /** 6.1: a plant made of real leaves and branches, with the crown, height and trunk of the element; null for anything else. */
 function plantOf(id: string, s: ElementSolids, veg: VegDetail): THREE.Mesh[] | null {
   const e = veg.e, d = veg.detail ?? 1;
@@ -278,7 +295,8 @@ const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 
 
 /** One group per element (merged by material), cached per solids object. */
 export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step: number, veg?: VegDetail, layer?: SurfaceLayer): THREE.Group {
-  const vkey = veg ? `${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house || s.car || inYard(veg.kind) ? veg.houses ?? 1 : ''}` : '';
+  const item = veg?.e ? homeOf(veg.e) : null, look = item && modelNow(item.model!, veg?.fresh ? 'full' : viewLook())?.look;
+  const vkey = veg ? `${look ?? ''}|${veg.kind}|${veg.wind}|${veg.detail ?? 1}|${s.house || s.car || inYard(veg.kind) ? veg.houses ?? 1 : ''}` : '';
   const old = veg ? groupCache6.get(s) : undefined;
   const cached = veg?.fresh ? undefined : veg ? (old && old.key === vkey ? old.g : undefined) : groupCache.get(s);
   if (cached) {
@@ -308,11 +326,14 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
     for (const m of c.children) m.userData.id = id;
     g.add(c);
   }
+  // A design of the house library (drawn softly from its blocks until its model is here).
+  const home = item && detailGroup(item, NO_SOLID, lowest(s.prims), { wind: false, texKey: 'yard', fresh: veg?.fresh });
+  if (home) { home.userData = { id }; g.add(home); }
   // Fences, gates, lamps and seats are drawn with their bars, boards and shades; the drawings keep the plain solids.
-  const yard = veg?.e && inYard(veg.kind) ? yardMesh(veg.e, s, heightsOf(s), fine) : null;
+  const yard = veg?.e && inYard(veg.kind) ? yardMesh(veg.e, s, lowest(s.prims), fine) : null;
   if (yard) {
     const y = new THREE.Group();
-    y.add(...townMeshes(yard.mesh, 'marseille'));
+    y.add(...townMeshes(yard.mesh, 'marseille', yard.own));
     if (yard.at) { y.position.set(yard.at.x, yard.at.y, yard.at.z); y.rotation.z = (yard.at.rot * Math.PI) / 180; }
     for (const m of y.children) m.userData.id = id;
     g.add(y);
@@ -321,13 +342,14 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   if (s.street) for (const m of streetMeshes(s.street, groundGrid(t, step), ROAD_LIFT, offsetMaterial(finishMaterial(s.street.paving)))) { m.userData.id = id; g.add(m); }
   const paint = s.marks ? markMesh(s.marks, groundGrid(t, step), ROAD_LIFT + 4) : null;
   if (paint) { paint.userData.id = id; g.add(paint); }
-  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car || yard ? [] : s.prims).forEach((pr, i) => {
-    if (pr.role === 'void') return;
+  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car || home ? [] : s.prims).forEach((pr, i) => {
+    // (What grows in a piece of the garden grows in its detailed shape too.)
+    if (pr.role === 'void' || (yard && pr.role !== 'foliage')) return;
     if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
     if (veg && !pr.tex && (pr.role === 'foliage' || pr.role === 'trunk')) {
       if (pr.role === 'foliage' && pr.t === 'ell' && veg.e) {
         // Shrubs in planters and on other items.
-        for (const m of plantMeshes(CLIPPED.has(veg.kind) ? 'clipped' : 'shrub', { dia: pr.r * 2, h: pr.rz * 2, trunkH: 0, trunkD: 0 }, seedOf(id, i), veg.detail ?? 1, veg.wind, { x: pr.c.x, y: pr.c.y, z: pr.zc - pr.rz })) { m.userData.id = id; g.add(m); }
+        for (const m of plantMeshes(CLIPPED.has(veg.kind) ? 'clipped' : veg.kind === 'veg-bed' ? 'leafy' : 'shrub', { dia: pr.r * 2, h: pr.rz * 2, trunkH: 0, trunkD: 0, ...(veg.kind === 'veg-bed' ? { paint: { color: linear(pr.rz < 200 ? '#86ab4a' : '#4c7d35'), share: 1 } } : {}) }, seedOf(id, i), veg.detail ?? 1, veg.wind, { x: pr.c.x, y: pr.c.y, z: pr.zc - pr.rz })) { m.userData.id = id; g.add(m); }
         return;
       }
       const vg = vegGeometry(pr, s, i, id, veg.kind);
@@ -387,6 +409,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
  */
 export async function finalSiteObjects(model: SiteModel, step: number): Promise<THREE.Group[]> {
   const out: THREE.Group[] = [], layers = surfaceLayers(model);
+  await loadModels(designsIn(model), 'full');
   let mark = performance.now();
   for (const it of model.items) {
     out.push(inFinalMaterials(() => elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: false, fresh: true, e: it.e, detail: 2 }, layers.get(it.s))));

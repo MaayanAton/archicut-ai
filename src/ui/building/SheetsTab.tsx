@@ -20,6 +20,7 @@ import { groundFloor } from '../../building/render/outside';
 import { outsideOf } from '../../building/outside';
 import { hasOutside } from '../../building/around61';
 import { buildingPicture } from '../../building/three';
+import { designsIn } from '../../site/homeItems';
 import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { surroundedPicture } from '../../render6/sheetPicture';
 import { BModeToggle, BPanelAside } from './Panels';
@@ -46,9 +47,9 @@ function fingerprint(s: string) {
 
 /** The 3D picture of a sheet; waits for the detailed furniture of the project. */
 export async function bSnapshotFor(d: BuildingData, it: Extract<BSheetItem, { type: 'view3d' }>): Promise<string | null> {
-  await modelsReady(d);
   const px = (mm: number) => Math.round((mm / 25.4) * 200);
   const model = buildModel(d, 'proposed'), out = it.rich && it.around ? outsideOf(d, model) : null;
+  await modelsReady(d, undefined, designsIn(out?.own));
   if (out) return surroundedPicture(d, model, out, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000));
   return buildingPicture(d, model, it.view, Math.min(px(it.w), 3000), Math.min(px(it.h), 3000), { levels: null, roofs: true, ceilings: false, furniture: true }, it.view !== 'persp', { rich: !!it.rich, solid: pictureSolid(d) });
 }

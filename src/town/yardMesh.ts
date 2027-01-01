@@ -3,77 +3,22 @@
 // tables keep their plain solids, so no size changes. Numbers in, triangles out (mm).
 
 import { mat } from '../materials/catalog';
+import type { FinishLike } from '../materials/finish';
 import { lib, prm } from '../site/library';
+import { woodColor } from '../site/look';
+import { elementOutline } from '../site/outline';
+import { insetPolygon, signedArea } from '../site/poly';
+import { seedOf } from '../render6/vegetation';
 import type { ElementSolids } from '../site/prims';
 import { linAt } from '../site/prims';
 import type { SiteElement } from '../site/types';
 import { linear } from '../surface/compose';
 import { v2 } from '../geometry/vec';
-import { type Detail, type HouseMesh, Sheet, type Stuff } from './mesh';
-
-type V3 = [number, number, number];
-const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-const cross = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-const long = (a: V3) => Math.hypot(a[0], a[1], a[2]);
-const unit = (a: V3): V3 => { const l = long(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-
-/** Collects triangles by kind of surface. */
-export class Pieces {
-  readonly out: HouseMesh = {};
-  private sheet(s: Stuff): Sheet { return (this.out[s] ??= new Sheet()); }
-
-  /** A flat four-sided face; it is seen from the side its corners go around to the left. The grain of wood runs along its longer side. */
-  quad(p: [V3, V3, V3, V3], c: V3, s: Stuff, uv: [number, number] = [0, 0], soft?: V3[]) {
-    const k = this.sheet(s), at = k.pos.length / 3, e = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]] as V3, f = [p[3][0] - p[0][0], p[3][1] - p[0][1], p[3][2] - p[0][2]] as V3, n = unit(cross(e, f)), a = long(e), b = long(f);
-    const turn = s === 'timber' && b > a;
-    p.forEach((q, i) => {
-      const m = soft?.[i] ?? n, x = i === 1 || i === 2 ? a : 0, y = i > 1 ? b : 0;
-      k.pos.push(...q); k.nor.push(...m); k.col.push(...c); k.uv.push(uv[0] + (turn ? y : x), uv[1] + (turn ? x : y));
-    });
-    k.idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
-  }
-
-  /** A block from a corner along three edges (right-handed: u × v looks along w). leave: faces left out, from 'uvwUVW' (the far ones are capitals). */
-  block(o: V3, u: V3, v: V3, w: V3, c: V3, s: Stuff, leave = '') {
-    const shift: [number, number] = [Math.abs(o[0] * 0.37 + o[1] * 0.71 + o[2] * 1.3) % 900, Math.abs(o[2] * 0.9 + o[1] * 0.13) % 500], U = add(o, u), V = add(o, v), W = add(o, w), UV = add(U, v), UW = add(U, w), VW = add(V, w), UVW = add(UV, w);
-    if (!leave.includes('v')) this.quad([o, U, UW, W], c, s, shift);
-    if (!leave.includes('V')) this.quad([V, VW, UVW, UV], c, s, shift);
-    if (!leave.includes('w')) this.quad([o, V, UV, U], c, s, shift);
-    if (!leave.includes('W')) this.quad([W, UW, UVW, VW], c, s, shift);
-    if (!leave.includes('u')) this.quad([o, W, VW, V], c, s, shift);
-    if (!leave.includes('U')) this.quad([U, UV, UVW, UW], c, s, shift);
-  }
-
-  /** An upright post in the middle of (x, y), turned so that its width lies along t. */
-  post(p: V3, t: [number, number], w: number, d: number, h: number, c: V3, s: Stuff, leave = 'w') {
-    const u: V3 = [t[0] * w, t[1] * w, 0], v: V3 = [-t[1] * d, t[0] * d, 0];
-    this.block(add(add(p, u, -0.5), v, -0.5), u, v, [0, 0, h], c, s, leave);
-  }
-
-  /** A straight piece from a to b, w across and h high, its middle on the line. */
-  beam(a: V3, b: V3, w: number, h: number, c: V3, s: Stuff, leave = '') {
-    const u: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(u[0], u[1]);
-    if (l < 1) return;
-    const v: V3 = [(-u[1] / l) * w, (u[0] / l) * w, 0];
-    this.block([a[0] - v[0] / 2, a[1] - v[1] / 2, a[2] - h / 2], u, v, [0, 0, h], c, s, leave);
-  }
-
-  /** Rings around an axis, one over the other: [radius, height] from below; turns: how many sides. cap: closed at the top, the bottom. */
-  lathe(p: V3, line: [number, number][], sides: number, c: V3, s: Stuff, cap = '') {
-    const ring = (r: number, z: number, i: number): V3 => { const a = (i / sides) * Math.PI * 2; return [p[0] + r * Math.cos(a), p[1] + r * Math.sin(a), p[2] + z]; };
-    for (let k = 0; k + 1 < line.length; k++) {
-      const [r0, z0] = line[k], [r1, z1] = line[k + 1], up = Math.atan2(r0 - r1, z1 - z0);
-      for (let i = 0; i < sides; i++) {
-        const n = (j: number): V3 => { const a = (j / sides) * Math.PI * 2; return [Math.cos(a) * Math.cos(up), Math.sin(a) * Math.cos(up), Math.sin(up)]; };
-        this.quad([ring(r0, z0, i), ring(r0, z0, i + 1), ring(r1, z1, i + 1), ring(r1, z1, i)], c, s, [0, 0], [n(i), n(i + 1), n(i + 1), n(i)]);
-      }
-    }
-    for (const top of [true, false]) if (cap.includes(top ? 't' : 'b')) {
-      const [r, z] = line[top ? line.length - 1 : 0], m: V3 = [p[0], p[1], p[2] + z];
-      for (let i = 0; i < sides; i += 2) { const a = ring(r, z, i), b = ring(r, z, i + 1), q = ring(r, z, i + 2); if (top) this.quad([m, a, b, q], c, s); else this.quad([m, q, b, a], c, s); }
-    }
-  }
-}
+import type { Detail, HouseMesh, Stuff } from './mesh';
+import { bulbs, DARK, GARDEN, type Item, type Make, raisedBed, STEEL, stoneOutline, WOOD } from './garden';
+import { add, Pieces, type V3, vary } from './pieces';
+import { PARK } from './park';
+import { PLAY } from './play';
 
 // ------------------------------------------------------------------ along a line
 
@@ -122,10 +67,8 @@ function wayOf(s: ElementSolids): { way: Way; h: number } | null {
   return pts.length > 1 && h > 100 ? { way: new Way(pts), h } : null;
 }
 
-const STEEL = linear('#b4b8bb'), DARK = linear('#2c2e31');
 /** The colour of wooden parts; the picture of the wood only adds its grain. */
-const woodTone = (e: SiteElement): V3 => linear(e.finish?.color ?? e.color);
-const vary = (c: V3, i: number): V3 => { const k = 0.88 + 0.2 * ((((i * 7919) % 97) + 97) % 97) / 97; return [c[0] * k, c[1] * k, c[2] * k]; };
+const woodTone = (e: SiteElement): V3 => linear(woodColor(e.finish?.color ?? e.color));
 
 /** Bars that stand between two rails. */
 function bars(k: Pieces, way: Way, fields: [number, number][], z0: number, z1: number, c: V3, detail: Detail) {
@@ -278,25 +221,76 @@ function bin(k: Pieces, e: SiteElement, c: V3, detail: Detail) {
   k.lathe([0, 0, h - 200], [[r * 0.52, 200], [r * 0.52, 0]], n, [0.01, 0.01, 0.011], 'flat'); k.lathe([0, 0, h - 200], [[r * 0.52, 0]], n, [0.01, 0.01, 0.011], 'flat', 't');
 }
 
-export interface YardMesh { mesh: HouseMesh; /** Its place, when it is not given in the plan's own coordinates. */ at?: { x: number; y: number; z: number; rot: number } }
+export interface YardMesh {
+  mesh: HouseMesh;
+  /** Its place, when it is not given in the plan's own coordinates. */
+  at?: { x: number; y: number; z: number; rot: number };
+  /** The finish of its parts called 'own'. */
+  own?: FinishLike;
+}
 
+const MAKE: Partial<Record<string, Make>> = { ...GARDEN, ...PLAY, ...PARK };
 const LINES = new Set(['fence', 'fence-wood', 'fence-glass', 'railing']);
-const POINTS = new Set(['gate', 'bench', 'bench-backless', 'lamp', 'lamp-double', 'lamp-garden', 'bollard-light', 'bin']);
-export const inYard = (kind: string) => LINES.has(kind) || POINTS.has(kind);
+const POINTS = new Set(['gate', 'bench', 'bench-backless', 'lamp', 'lamp-double', 'lamp-garden', 'bollard-light', 'bin', ...Object.keys(MAKE)]);
+/** Pieces that lie on the ground of the plan: stones of a path, lights on a cord, a bed between beams. */
+const PLACED = new Set(['path-stepping', 'string-lights', 'bed']);
+export const inYard = (kind: string) => LINES.has(kind) || POINTS.has(kind) || PLACED.has(kind);
 
 const kept = new Map<string, HouseMesh>();
 /** Whether the detailed shape shows the chosen material: the usual one, or another wood where the boards are. */
 function shows(e: SiteElement): boolean {
   const f = e.finish?.material;
-  return !f || f === lib(e.kind).finish || ((e.kind === 'fence-wood' || e.kind.startsWith('bench')) && /^(fw-|wood-|deck-)/.test(f)) || (!e.kind.startsWith('bench') && mat(f).cat === 'metal');
+  return !f || e.kind in MAKE || PLACED.has(e.kind) || f === lib(e.kind).finish || ((e.kind === 'fence-wood' || e.kind.startsWith('bench')) && /^(fw-|wood-|deck-)/.test(f)) || (!e.kind.startsWith('bench') && mat(f).cat === 'metal');
 }
+
+/** Which parts take the finish that was chosen for the piece: the boards of a wooden one, the blocks of one of stone. A wood only changes the colour of the boards, a metal that of a frame. */
+function dress(k: Pieces, e: SiteElement): FinishLike | undefined {
+  const f = e.finish, L = lib(e.kind), cat = f && mat(f.material).cat;
+  if (!f || f.material === L.finish) return undefined;
+  if (L.material === 'wood' || e.kind === 'bed') { if (cat === 'furnwood' || /^(fw-|wood-|deck-)/.test(f.material)) return undefined; k.as = { timber: 'own' }; return f; }
+  if (L.material === 'metal') { if (cat === 'metal' || cat === 'paint') return undefined; k.as = { flat: 'own' }; return f; }
+  k.as = { stone: 'own', gravel: 'own' };
+  return f;
+}
+
+/** The colours of a piece, as its solids have them. */
+function itemOf(e: SiteElement, detail: Detail): Item {
+  const L = lib(e.kind), one = e.finish?.color ?? e.color, two = e.color2 ?? L.color2;
+  return { p: (key) => prm(e, key), c: linear(L.material === 'wood' ? woodColor(one) : one), c2: linear(two ?? one), n: detail, seed: seedOf(e.id) % 1000 };
+}
+
+/** The pieces that are drawn in the place of the plan. */
+function placed(k: Pieces, e: SiteElement, s: ElementSolids, base: number, detail: Detail) {
+  if (e.kind === 'path-stepping') {
+    const c = linear(e.finish?.color ?? e.color), look = Math.round(e.params.style ?? 0);
+    k.as = e.finish && e.finish.material !== lib(e.kind).finish ? { gravel: 'own' } : {};
+    stonesOf(s, look).forEach(({ o, turn, pts, z0, z1 }, i) => k.within({ o: [o[0], o[1], 0], x: [Math.cos(turn), Math.sin(turn), 0], y: [-Math.sin(turn), Math.cos(turn), 0], z: [0, 0, 1] }, () => k.plate(pts, z0, z1, vary(c, i * 5 + 1), 'gravel', { soft: look > 0, bevel: look === 1 ? 14 : 6 })));
+  } else if (e.kind === 'string-lights') {
+    const line = s.prims.flatMap((p): V3[] => (p.t === 'cyl' ? [[p.c.x, p.c.y, p.z0]] : []));
+    bulbs(k, line, prm(e, 'h'), linear(e.finish?.color ?? e.color), detail);
+  } else {
+    const pts = elementOutline(e), ring = signedArea(pts) < 0 ? pts.slice().reverse() : pts, wood = !e.finish || /^(fw-|wood-|deck-)/.test(e.finish.material), list = (q: { x: number; y: number }[]): [number, number][] => q.map((v) => [v.x, v.y]);
+    raisedBed(k, list(ring), list(insetPolygon(ring, wood ? 70 : 140)), base, prm(e, 'h'), e.finish ? linear(e.finish.color ?? e.color) : WOOD, 'timber');
+  }
+}
+
+/** The stones of a stepping path: where each lies, how it is turned, its outline in its own frame and its heights. */
+export function stonesOf(s: ElementSolids, look: number): { o: [number, number]; turn: number; pts: [number, number][]; z0: number; z1: number }[] {
+  return s.prims.flatMap((p, i) => {
+    if (p.t !== 'prism' || p.poly.length !== 4) return [];
+    const [a, b, c] = p.poly, w = Math.hypot(b.x - a.x, b.y - a.y), d = Math.hypot(c.x - b.x, c.y - b.y), o: [number, number] = [(a.x + c.x) / 2, (a.y + c.y) / 2];
+    return [{ o, turn: Math.atan2(b.y - a.y, b.x - a.x), pts: stoneOutline(w, d, look, i * 7 + Math.round(Math.abs(o[0] + o[1])) % 97), z0: linAt(p.z0, a), z1: linAt(p.z1, a) }];
+  });
+}
+
 /**
  * The detailed shape of an element, or null: it is something else, or its owner gave it a material which only its plain
  * solids can show. base: the level it stands on.
  */
 export function yardMesh(e: SiteElement, s: ElementSolids, base: number, detail: Detail): YardMesh | null {
   if (!inYard(e.kind) || !shows(e)) return null;
-  const c = linear(e.finish && !e.kind.startsWith('bench') && e.kind !== 'fence-wood' ? e.finish.color ?? e.color : e.color), k = new Pieces();
+  const c = linear(e.finish && !e.kind.startsWith('bench') && e.kind !== 'fence-wood' ? e.finish.color ?? e.color : e.color), k = new Pieces(), own = e.kind in MAKE || PLACED.has(e.kind) ? dress(k, e) : undefined;
+  if (PLACED.has(e.kind)) { placed(k, e, s, base, detail); return { mesh: k.out, ...(own ? { own } : {}) }; }
   if (LINES.has(e.kind)) {
     if (e.kind === 'fence-wood' && !detail) return null; // far away, a picture of boards does
     const l = wayOf(s);
@@ -307,10 +301,10 @@ export function yardMesh(e: SiteElement, s: ElementSolids, base: number, detail:
     return { mesh: k.out };
   }
   if (e.geom.type !== 'point') return null;
-  const at = { x: e.geom.p.x, y: e.geom.p.y, z: base, rot: e.geom.rot }, key = `${detail}|${e.kind}|${e.color}|${e.finish?.color ?? ''}|${JSON.stringify(e.params)}`, hit = kept.get(key);
-  if (hit) return { mesh: hit, at };
-  if (e.kind === 'gate') gate(k, e, c, detail); else if (e.kind === 'bench' || e.kind === 'bench-backless') bench(k, e, detail); else if (e.kind === 'bin') bin(k, e, c, detail); else lamp(k, e, c, detail);
+  const at = { x: e.geom.p.x, y: e.geom.p.y, z: base, rot: e.geom.rot }, make = MAKE[e.kind], key = `${detail}|${e.kind}|${e.color}|${e.color2 ?? ''}|${e.finish?.color ?? ''}|${own ? 1 : 0}|${make ? seedOf(e.id) % 1000 : ''}|${JSON.stringify(e.params)}`, hit = kept.get(key);
+  if (hit) return { mesh: hit, at, ...(own ? { own } : {}) };
+  if (make) make(k, itemOf(e, detail)); else if (e.kind === 'gate') gate(k, e, c, detail); else if (e.kind === 'bench' || e.kind === 'bench-backless') bench(k, e, detail); else if (e.kind === 'bin') bin(k, e, c, detail); else lamp(k, e, c, detail);
   if (kept.size > 200) kept.clear();
   kept.set(key, k.out);
-  return { mesh: k.out, at };
+  return { mesh: k.out, at, ...(own ? { own } : {}) };
 }

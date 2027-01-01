@@ -7,6 +7,7 @@ import { roofKind, type RoofKind } from '../materials/roofTile';
 import { tileMaterial, v6 } from '../materials/three';
 import { lampGlow } from '../render6/light/glow';
 import { thinGlass } from '../render6/pbr';
+import { waterMaterial } from '../render6/water';
 import { SurfaceMaterial } from '../surface/material';
 import { recipeOf, tintOf } from '../surface/recipes';
 import { surfaceOf } from '../surface/store';
@@ -34,12 +35,19 @@ function make(stuff: Stuff, roof: RoofKind): TownMat {
     case 'roof': return dyed(`roof-${roof}`);
     case 'tiles': { const t = tileMaterial(richFinish(`roof-${roof}`))!; return { mat: t.mat, w: t.w, h: t.h, colors: true, shadow: true }; }
     case 'flat': return plain({ roughness: 0.55 });
-    case 'metal': return plain({ roughness: 0.34, metalness: 0.8 });
+    case 'metal': return plain({ roughness: 0.46, metalness: 0.8 });
     case 'gloss': return plain({ roughness: 0.07, ior: 1.7 });
     case 'glow': return { ...plain({ vertexColors: false, color: '#ffdca8', emissive: new THREE.Color('#ffdca8'), emissiveIntensity: 2.6, roughness: 0.4 }), colors: false };
     case 'lamp': { const m = new THREE.MeshPhysicalMaterial({ color: '#fbf6ea', emissive: new THREE.Color('#ffd7a1'), emissiveIntensity: 2.2, roughness: 0.45 }); lampGlow(m); return { mat: m, w: 1000, h: 1000, colors: false, shadow: false }; }
     case 'glass': { const g = thinGlass('clear'); return { mat: g, w: 1000, h: 1000, colors: false, shadow: false }; }
     case 'haze': { const m = new THREE.MeshPhysicalMaterial({ color: '#2b2d30', roughness: 0.6, transparent: true, opacity: 0.24, depthWrite: false }); return { mat: m, w: 1000, h: 1000, colors: false, shadow: false }; }
+    case 'cloth': return dyed('linen');
+    case 'earth': return dyed('soil');
+    case 'sand': return dyed('sand');
+    case 'fire': return { mat: new THREE.MeshPhysicalMaterial({ color: '#ff7a1f', emissive: new THREE.Color('#ff7a1f'), emissiveIntensity: 1.9, roughness: 0.5 }), w: 1000, h: 1000, colors: false, shadow: false };
+    case 'water': return { mat: waterMaterial('#6d9dab', 0.5, true), w: 1000, h: 1000, colors: false, shadow: false };
+    case 'spray': return { mat: new THREE.MeshPhysicalMaterial({ color: '#eef6f9', roughness: 0.22, transparent: true, opacity: 0.5, depthWrite: false }), w: 1000, h: 1000, colors: false, shadow: false };
+    case 'own': return plain({ roughness: 0.6 }); // (only when the piece has no finish of its own)
     case 'window': {
       // Double glazing: four faces that mirror the sky, over the picture of the room behind it.
       const p = windowPictures(v6.texPx > 256 ? 1024 : 512), m = new THREE.MeshPhysicalMaterial({ map: p?.day ?? null, color: p ? '#ffffff' : '#30363c', emissiveMap: p?.night ?? null, emissive: new THREE.Color(p ? '#ffffff' : '#000000'), emissiveIntensity: 1.1, roughness: 0.05, ior: 2.2 });
