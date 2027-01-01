@@ -28,8 +28,9 @@ import { furn } from '../../building/furniture';
 import { designById, designPatch } from '../../library/designs';
 import { type DrawnMeasure, measureHandles, measureKind } from '../../measure/model';
 import { autoDimRoom, autoDims, bakeMeasures, levelMeasures, shownMeasurePts } from '../../building/measures';
-import { renderPlanDims } from '../../building/render/measures';
+import { renderPlanDims, renderYardDims } from '../../building/render/measures';
 import { groundFloor, renderOutsidePlan } from '../../building/render/outside';
+import { yardPlan } from '../../building/yardMeasures';
 import { dragMeasure, grabMeasure, useMeasuring, type Grab } from '../measure/measuring';
 import { LengthEntry, typeInto } from '../measure/LengthEntry';
 import { planSheet } from './measureSheets';
@@ -390,11 +391,12 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
     if (outside) nodes.push(still('outside', [outside], ctx, (c) => renderOutsidePlan(outside, c, { garden: true, around: true })));
     if (d.grid.show && d.grid.size * ctx.k >= 6) nodes.push(<g key="grid">{renderGrid(d.grid.size, ctx, vb)}</g>);
     // 6.1: the plan is drawn again only when it or the view changed, not at every move of the pointer.
-    const mv = d.measureView, key = [d, model, levelId, ctx.k, o0.x, o0.y, selSet, ghost, warnSet, noM];
+    const mv = d.measureView, key = [d, model, levelId, ctx.k, o0.x, o0.y, selSet, ghost, warnSet, noM, outside];
     if (!planCache.current || planCache.current.key.some((x, i) => x !== key[i])) planCache.current = { key, node: (
       <>
         <g>{renderBuildingPlan(d, model, levelId, ctx, { selected: selSet, furniture: true, ghost, sections: d.sections, dims: !!mv?.outer && !mv.chain && !mv.hide, warn: warnSet })}</g>
         {!noM && renderPlanDims(d, model, levelId, ctx, selSet)}
+        {!noM && outside && renderYardDims(yardPlan(d, model, outside.garden), ctx)}
       </>
     ) };
     nodes.push(<g key="plan">{planCache.current.node}</g>);

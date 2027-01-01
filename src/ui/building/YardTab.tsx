@@ -10,8 +10,15 @@ import { withAround } from '../../building/around61';
 import { firstGarden } from '../../building/outside';
 import { hitTest } from '../../building/edit';
 import type { BuildingModel } from '../../building/model';
-import type { BuildingData } from '../../building/types';
+import { type BuildingData, YARD } from '../../building/types';
 import { editYard, footprint, PLOT_ID, seenAreas, yardSite } from '../../building/yard';
+import { changeAt } from '../../building/measureEdit';
+import { inWall } from '../../building/measures';
+import { renderPlotDims } from '../../building/render/measures';
+import { yardLines, yardLook, yardMeasures, type YardPlan, yardSnap } from '../../building/yardMeasures';
+import { SITE_KINDS } from '../../measure/model';
+import { siteChangeAt } from '../../site/measureEdit';
+import { siteLook } from '../../site/measures';
 import { addPt, emptyBox, padBox } from '../../drawing/viewport';
 import { elementOutline } from '../../site/outline';
 import { LIBRARY, makeElement } from '../../site/library';
@@ -19,13 +26,17 @@ import { pointInPoly, polyArea } from '../../site/poly';
 import { buildSiteModel } from '../../site/section';
 import type { SiteData } from '../../site/types';
 import { fmtArea } from '../../site/units';
-import { confirmDialog, toast } from '../common';
+import { Check, confirmDialog, toast } from '../common';
+import { endChange, setMeasureView } from '../measure/host';
+import type { MeasureSource } from '../measure/layer';
+import { MeasurePanel } from '../measure/MeasurePanel';
 import { Icons } from '../icons';
 import { useStill } from '../still';
 import { ActiveToolPanel, AreasPanel, LibraryPanel, PropertiesPanel } from '../site/SitePanels';
 import { PlanEditor, type Stage } from '../site/PlanEditor';
 import { PlanToolbar, type QuickKind, SiteShortcuts } from '../site/PlanToolbar';
 import { useSiteKeys } from '../site/useSiteKeys';
+import { ChosenMeasure, keepMeasures, pickInPlan, useSiteHost } from '../site/measureSite';
 import { useSiteUi } from '../site/siteUi';
 import { AroundFields } from './Around61';
 import { Building3D } from './Building3D';
@@ -33,6 +44,7 @@ import { BModeToggle, BPanelAside } from './Panels';
 import type { SetB } from './PlanEditor';
 import { PlotDialog } from './PlotDialog';
 import { useBldUi } from './bldUi';
+import { planSheet } from './measureSheets';
 import { useOutside } from './useOutside';
 
 type BProject = Extract<Project, { type: 'building' }>;
@@ -48,13 +60,14 @@ const QUICK: QuickKind[] = [
   { kind: 'tree-round', label: 'עץ', icon: 'tree' },
   { kind: 'shrub', label: 'שיח', icon: 'circle' },
   { kind: 'bench', label: 'ספסל', icon: 'rect' },
-  { kind: 'dim', label: 'מידה', icon: 'dim' },
   { kind: 'text', label: 'טקסט', icon: 'text' },
 ];
 /** What has a place in the garden of a house: everything but shaped ground and land uses. */
 const IN_GARDEN = LIBRARY.filter((l) => l.category !== 'site' && !l.kind.startsWith('zone-'));
+/** The ground around a house is level. */
+const KINDS = SITE_KINDS.filter((k) => k.id !== 'slope');
 /** What does not change how the house stands in its garden. */
-const BESIDE = new Set<keyof BuildingData>(['yard', 'around', 'lot', 'viz', 'cameras', 'sheets', 'sections', 'info', 'north', 'measures', 'measureView']);
+const BESIDE = new Set<keyof BuildingData>(['yard', 'around', 'lot', 'viz', 'cameras', 'sheets', 'sections', 'info', 'north', 'units', 'measures', 'measureView']);
 
 /** The house as it was, as long as nothing of it that the garden shows has changed. */
 function useHouse(d: BuildingData): BuildingData {
@@ -89,6 +102,30 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
   const sel = data.elements.filter((e) => ui.sel.includes(e.id));
   useEffect(() => { if (ui.sel.length || ui.tool.t !== 'select') setHouse(null); }, [ui.sel, ui.tool]);
 
+  // ---------- measuring: the things of the garden, the plot and the walls of the house ----------
+  const walls = useMemo(() => (model.levels.find((l) => l.level.id === groundFloor(d)?.id)?.gross ?? []).filter((w) => w.length > 2), [model, d.levels, d.groundLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const src = useMemo((): MeasureSource & { yard: YardPlan } => {
+    const yard: YardPlan = { d, m: model, site: sm, ground: groundFloor(d)?.id ?? null, walls }, k = keepMeasures(project.id, d, setData, { levelId: YARD });
+    const beside = (o.around?.model.items ?? []).filter((x) => x.s.house || x.e.kind === 'road').map((x) => elementOutline(x.e)).filter((p) => p.length > 2);
+    const own = pickInPlan(sm, siteLook(sm, d.units ?? 'm')), house = yard.ground ? planSheet(d, model, yard.ground, setData).pick : null;
+    let snap: ReturnType<typeof yardSnap> | null = null, lines: ReturnType<typeof yardLines> | null = null;
+    return {
+      yard, list: yardMeasures(yard), hide: !!d.measureView?.hide, put: k.put, remove: k.remove,
+      sheet: {
+        key: 'yard', vertical: false, units: d.units ?? 'm', grid: d.grid.snap && d.grid.size > 0 ? d.grid.size : null,
+        snap: () => (snap ??= yardSnap(yard, beside)), lines: () => (lines ??= yardLines(yard)), solid: inWall(model, yard.ground ?? ''), look: yardLook(yard),
+        pick: (kind, p, tol) => { const inside = house && o.covered.some((q) => pointInPoly(p, q)) ? house(kind, p, tol) : null; return inside && !('error' in inside) ? inside : own(kind, p, tol); }, onAdd: k.add,
+      },
+    };
+  }, [project.id, d, model, sm, walls, o.around, o.covered, setData]);
+  const host = useSiteHost(project.id, d, setData, src), chosen = src.list.find((x) => x.m.id === host.sel[0]);
+  /** What a typed number moves: something of the garden, or a part of the house. */
+  const end = (k: 0 | 1) => {
+    if (!chosen) return null;
+    const own = siteChangeAt(data, sm, chosen.m, k);
+    return own ? endChange(own, (next) => set(() => next)) : endChange(changeAt(d, model, { ...chosen.m, levelId: src.yard.ground ?? '' }, k), (next) => setData(() => next));
+  };
+
   // ---------- what stands around the elements ----------
   const ground = groundFloor(d), seen = useHouse(d), bare = useMemo(() => ({ ...seen, lot: [] }), [seen]);
   const snapTo = useMemo(() => [o.lot, ...o.covered].filter((p) => p.length > 2).map((pts, i) => makeElement('plaza', { type: 'area', pts, curved: false }, `~s${i}`)), [o.lot, o.covered]);
@@ -105,6 +142,7 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
             {renderBuildingPlan(bare, model, ground.id, c, { furniture: true, sections: [] })}
           </g>
         ))}
+        <g pointerEvents="none" data-testid="plot-dims">{renderPlotDims(src.yard, ctx)}</g>
       </>
     ),
     taken: (w) => o.covered.some((p) => pointInPoly(w, p)),
@@ -122,7 +160,7 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
   const withHouse = useMemo(() => ({ ...site, data: { ...data, elements: [...data.elements, ...o.covered.map((pts, i) => makeElement('building', { type: 'area', pts, curved: false }, `~h${i}`))] } }), [site, data, o.covered]);
   const empty = !data.elements.some((e) => e.id !== PLOT_ID), choosing = !sel.length;
   const areas = useMemo(() => (choosing ? seenAreas(data, o.covered) : undefined), [data, o.covered, choosing]);
-  const walls = useMemo(() => (model.levels.find((l) => l.level.id === ground?.id)?.gross ?? []).filter((w) => w.length > 2), [model, ground?.id]), built = useMemo(() => footprint(walls), [walls]);
+  const built = useMemo(() => footprint(walls), [walls]);
 
   const panel = (
     <BPanelAside label="חלונית">
@@ -137,6 +175,16 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
         </div>
       )}
       <ActiveToolPanel />
+      {host.kind ? (
+        <MeasurePanel host={host} kinds={KINDS} list={src.list}>
+          {d.lot.length > 2 && walls.length > 0 && (
+            <fieldset className="measure-auto" disabled={host.hide}>
+              <legend className="small">מידות אוטומטיות</legend>
+              <Check checked={!!d.measureView?.plot} onChange={(on) => setData((dd) => setMeasureView(dd, { plot: on }))}>מרחקי הבית מגבולות המגרש</Check>
+            </fieldset>
+          )}
+        </MeasurePanel>
+      ) : chosen && <ChosenMeasure host={host} drawn={chosen} ends={[end(0), end(1)]} />}
       {sel.length ? <PropertiesPanel project={withHouse} model={sm} setData={set} garden /> : (
         <>
           {empty && ui.tool.t === 'select' && (
@@ -162,7 +210,7 @@ export function YardTab({ project, model, setData, levelId }: { project: BProjec
     </BPanelAside>
   );
 
-  const plan = <PlanEditor project={site} model={sm} contours={null} mode="plan" setData={set} stage={stage} />;
+  const plan = <PlanEditor project={site} model={sm} contours={null} mode="plan" setData={set} stage={stage} measuring={src} />;
   return (
     <div className="workspace">
       {panel}

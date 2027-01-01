@@ -6,7 +6,7 @@ import { repairSinks } from './place';
 import { cleanMeasures } from '../measure/model';
 
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
-import { BUILD_LABELS, BUILDING_SCHEMA, RAIL_LABELS, type BuildingData, type Level, type RailDesign, type RailKind, type SheetInfo, type StairRail, type WallZone } from './types';
+import { BUILD_LABELS, BUILDING_SCHEMA, RAIL_LABELS, YARD, type BuildingData, type Level, type RailDesign, type RailKind, type SheetInfo, type StairRail, type WallZone } from './types';
 import { isOpeningKind } from './openings';
 import { COVE_LIMITS, NEW_COVE } from './cove61';
 import { cleanAround } from './around61';
@@ -281,11 +281,11 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
   if ('units' in raw && raw.units !== 'cm' && raw.units !== 'm') delete data.units;
   if ('measures' in raw) {
     const secs = new Set(data.sections.map((x) => x.id));
-    const ms = cleanMeasures(raw.measures, (x) => (x.sectionId !== undefined ? secs.has(x.sectionId) : lids.has(x.levelId)));
+    const ms = cleanMeasures(raw.measures, (x) => (x.sectionId !== undefined ? secs.has(x.sectionId) : x.levelId === YARD || lids.has(x.levelId)));
     if (ms?.length) data.measures = ms; else delete data.measures;
   }
   if ('measureView' in raw) {
-    const v = raw.measureView, on = isObj(v) ? (['hide', 'outer', 'chain', 'rooms'] as const).filter((k) => v[k] === true) : [];
+    const v = raw.measureView, on = isObj(v) ? (['hide', 'outer', 'chain', 'rooms', 'plot'] as const).filter((k) => v[k] === true) : [];
     if (on.length) data.measureView = Object.fromEntries(on.map((k) => [k, true])); else delete data.measureView;
   }
   // 6.1: the neighbourhood around the house, and what was drawn outside it.

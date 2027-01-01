@@ -16,12 +16,13 @@ import { computeBSection } from '../section';
 import { quantities } from '../quantities';
 import { autoDimRoom, autoDims, levelMeasures, sectionMeasures, shownMeasurePts } from '../measures';
 import { type Outside, outsideOf } from '../outside';
+import { yardPlan, yardPts } from '../yardMeasures';
 import { elevationFrom } from '../elevations';
 import { hasOutside } from '../around61';
 import { buildingBox, levelBox, renderBuildingPlan, renderPlot } from './plan';
 import { type Behind, groundFloor, once, outsideBehind, outsideBox, renderBehind, renderHouseAbove, renderOutsidePlan } from './outside';
 import { renderMeasures } from '../../measure/render';
-import { renderPlanDims } from './measures';
+import { renderPlanDims, renderYardDims } from './measures';
 import { bSectionBox, renderBSection } from './section';
 import type { BSectionResult } from '../section';
 
@@ -83,6 +84,7 @@ function planBox(d: BuildingData, ms: Models, it: Pick<PlanItem, 'levelId' | 'di
   // 6.1: the automatic dimension chains need room on paper; measurements may lie outside the walls.
   b = padBox(b, measured(d, it) ? Math.max(pad, autoDimRoom(autoDims(d, m, it.levelId)) * it.scale) : pad);
   if (measured(d, it)) for (const p of shownMeasurePts(levelMeasures(d, m, it.levelId))) b = addPt(b, p, 6 * it.scale);
+  if (out && it.outside === 'garden' && measured(d, it)) for (const p of yardPts(yardPlan(d, ms.get('proposed'), out.garden))) b = addPt(b, p, 6 * it.scale);
   return around ? join(b, around) : b;
 }
 
@@ -338,7 +340,7 @@ export function buildBSheet(d: BuildingData, s: BSheet, opts: { screen?: boolean
       nodes.push(
         <g key={key}>
           <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} /></clipPath></defs>
-          <g clipPath={`url(#${clipBase}-${idx})`}>{ground && <g transform={`translate(${it.x - b.minX * k} ${it.y + b.maxY * k})`}>{ground}</g>}{plan}</g>
+          <g clipPath={`url(#${clipBase}-${idx})`}>{ground && <g transform={`translate(${it.x - b.minX * k} ${it.y + b.maxY * k})`}>{ground}</g>}{plan}{show && out && renderYardDims(yardPlan(d, ms.get('proposed'), out.garden), ctx)}</g>
           {ground && wide && <rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} fill="none" stroke="#111" strokeWidth={0.2} />}
           <HText x={it.x + boxW(b) * k} y={it.y + dh + (caption.length * 2 + 60 > boxW(b) * k ? 12.6 : 5.5)} size={3.6} bold>{caption}</HText>
           <ScaleBar x={it.x} y={it.y + dh + 3} scale={it.scale} />

@@ -698,7 +698,11 @@ export interface MeasureView {
   chain?: boolean;
   /** Inside of every room. */
   rooms?: boolean;
+  /** From every side of the plot to the house. */
+  plot?: boolean;
 }
+/** The drawing of the garden: the `levelId` of the measurements that were put in it. */
+export const YARD = '~yard';
 
 /** 6.0: visualisation settings saved with the project. All fields optional; missing = defaults. */
 export interface VizData {
