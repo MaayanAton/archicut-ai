@@ -18,13 +18,14 @@ import type { SiteElement } from '../site/types';
 import { linear } from '../surface/compose';
 import type { LampDef } from './engine';
 import { Batcher, joined, kindOf } from './batch';
+import { covers, sightOf, type Tall } from './inTheWay';
 import type { Lawn } from './land/lawn';
 import { leafMaterial, woodMaterial } from './plants/leaves';
 import { paintOf, type PlantDetail, type PlantKind, plantShapes, SITE_PLANTS } from './plants/plants';
-import type { QualityMode } from './quality';
+import { QUALITY, type QualityMode } from './quality';
 import { siteLamps } from './siteLamps';
 import { seedOf } from './vegetation';
-import { AROUND, type WideArea } from './wideShadow';
+import { AROUND, SHADE, type WideArea } from './wideShadow';
 
 /** Up to which distance from the house (mm) things are drawn finely, by level: houses, plants, cars, all other things; and beyond which one a car is only its outline. */
 const NEAR: Record<QualityMode, { house: number; plant: number; car: number; thing: number; plain: number }> = {
@@ -40,20 +41,37 @@ const SPLIT = 5000;
 
 export interface OutsideLook { mode: QualityMode; wind: boolean; /** Changes with everything else that the materials depend on. */ key: string }
 
-/** What the finished neighbourhood is, for the engine. */
-export interface Town { area: WideArea; cuts: Vec2[][]; lamps: LampDef[] }
+/** What the finished neighbourhood is, for the engine: where the ground is cut out for its streets, and its lamps. */
+export interface Town { cuts: Vec2[][]; lamps: LampDef[] }
 
-interface Row { kind: PlantKind; detail: PlantDetail; variant: number; paint: ReturnType<typeof paintOf>; second?: [number, number, number]; list: { at: THREE.Vector3; dia: number; h: number; trunkH: number; trunkD: number; turn: number; seed: number }[] }
+/** Some of the triangles of a joined mesh, one plant of a row, or a whole mesh (full: null). full: the numbers with nothing left out. */
+interface Part { mesh: THREE.Mesh; from: number; count: number; full: Uint32Array | Float32Array | null }
+/** A house, a tree, a lamp post…: it can stand in the way of a view (inTheWay.ts). */
+interface Thing extends Tall { parts: Part[]; off: boolean }
+/** Lower things never do, mm above the ground. */
+const LOW = 1000;
+interface Made { meshes: THREE.Object3D[]; things: Thing[] }
+
+interface Row { kind: PlantKind; detail: PlantDetail; variant: number; paint: ReturnType<typeof paintOf>; second?: [number, number, number]; list: { at: THREE.Vector3; dia: number; h: number; trunkH: number; trunkD: number; turn: number; seed: number; thing: Thing | null }[] }
 
 const middle = (e: SiteElement): Vec2 => { const g = e.geom; if (g.type === 'point') return g.p; if (g.type === 'dim') return g.a; const n = g.pts.length || 1; return g.pts.reduce((s, p) => ({ x: s.x + p.x / n, y: s.y + p.y / n }), { x: 0, y: 0 }); };
 
+/** Things of an element that are high enough to stand in the way. */
+function thingOf(it: SiteModel['items'][number]): Thing | null {
+  const hull = convexHull(elementOutline(it.e)), top = Math.max(-Infinity, ...it.s.prims.map((p) => primTop(p)).filter(Number.isFinite));
+  if (hull.length < 3 || !Number.isFinite(top)) return null;
+  const c = { x: hull.reduce((a, p) => a + p.x, 0) / hull.length, y: hull.reduce((a, p) => a + p.y, 0) / hull.length };
+  return { hull, c, r: Math.max(...hull.map((p) => dist(p, c))), top, parts: [], off: false };
+}
+
 /** Makes the neighbours; it stops after every small step, so that the page keeps answering. */
-function* build(model: SiteModel, house: Outside['house'], look: OutsideLook): Generator<void, THREE.Object3D[], void> {
-  const near = NEAR[look.mode], layers = surfaceLayers(model), rows = new Map<string, Row>(), parts = new Map<string, THREE.Mesh[][]>(), out: THREE.Object3D[] = [];
+function* build(model: SiteModel, house: Outside['house'], look: OutsideLook): Generator<void, Made, void> {
+  const near = NEAR[look.mode], layers = surfaceLayers(model), rows = new Map<string, Row>(), sides = new Map<string, { m: THREE.Mesh; thing: Thing | null }[][]>(), out: THREE.Object3D[] = [], things: Thing[] = [], shadows = QUALITY[look.mode].shadows;
   yield;
   for (const it of model.items) {
-    const e = it.e, p = middle(e), far = Math.max(0, dist(p, house.c) - house.r), plant = SITE_PLANTS[e.kind];
-    if (plant && e.geom.type === 'point') { addPlant(rows, e, plant, far < near.plant ? 1 : 0, model.terrain.z(p)); continue; }
+    const e = it.e, p = middle(e), far = Math.max(0, dist(p, house.c) - house.r), plant = SITE_PLANTS[e.kind], t = thingOf(it), thing = t && t.top > model.terrain.z(p) + LOW ? t : null;
+    if (thing) things.push(thing);
+    if (plant && e.geom.type === 'point') { addPlant(rows, e, plant, far < near.plant ? 1 : 0, model.terrain.z(p), thing); continue; }
     const g = elementGroup(e.id, it.s, model.terrain, STEP, {
       kind: e.kind, wind: look.wind, fresh: true, e, detail: far < near.plant ? 1 : 0,
       houses: it.s.house ? (far < near.house ? 1 : 0) : it.s.car ? (far < near.car ? 1 : far < near.plain ? 0 : -1) : far < near.thing ? 1 : 0,
@@ -64,38 +82,57 @@ function* build(model: SiteModel, house: Outside['house'], look: OutsideLook): G
       const m = o as THREE.Mesh, mat = m.material as THREE.Material;
       if (!m.isMesh) return;
       // What one sees through is sorted from far to near, so it stays by itself.
-      if (Array.isArray(m.material) || mat.transparent || !m.geometry.getAttribute('normal')) { const own = m.clone(); own.matrixAutoUpdate = false; own.matrix.copy(m.matrixWorld); out.push(own); return; }
+      if (Array.isArray(m.material) || mat.transparent || !m.geometry.getAttribute('normal')) {
+        const own = m.clone(); own.matrixAutoUpdate = false; own.matrix.copy(m.matrixWorld); own.layers.set(AROUND);
+        thing?.parts.push({ mesh: own, from: 0, count: 0, full: null });
+        out.push(own);
+        return;
+      }
       const lawn = m.userData.lawn as Lawn | undefined, key = `${mat.uuid}|${kindOf(m)}|${lawn ? `${lawn.color.join()}/${lawn.length}/${lawn.bloom ?? 0}` : ''}`;
-      let l = parts.get(key);
-      if (!l) parts.set(key, l = [[], [], [], [], []]);
-      l[side].push(m);
+      let l = sides.get(key);
+      if (!l) sides.set(key, l = [[], [], [], [], []]);
+      l[side].push({ m, thing });
     });
     yield;
   }
-  for (const sides of parts.values()) {
-    const size = sides.flat().reduce((s, m) => s + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
-    for (const list of size < SPLIT ? [sides.flat()] : sides) if (list.length) {
-      const f = list[0], m = new THREE.Mesh(joined(list).g, f.material);
-      m.castShadow = f.castShadow; m.receiveShadow = f.receiveShadow; m.renderOrder = f.renderOrder; m.matrixAutoUpdate = false;
+  for (const l of sides.values()) {
+    const size = l.flat().reduce((s, { m }) => s + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
+    for (const list of size < SPLIT ? [l.flat()] : l) if (list.length) {
+      const f = list[0].m, { g, index, from } = joined(list.map((x) => x.m)), m = new THREE.Mesh(g, f.material);
+      m.receiveShadow = f.receiveShadow; m.renderOrder = f.renderOrder;
       if (f.userData.lawn) m.userData.lawn = f.userData.lawn;
       m.name = `around-${f.name || 'part'}`;
+      const tall = list.some((x) => x.thing), full = tall ? index.slice() : index;
+      if (tall) list.forEach(({ thing }, i) => thing?.parts.push({ mesh: m, from: from[i], count: from[i + 1] - from[i], full }));
+      if (f.castShadow && shadows) {
+        if (!tall) m.castShadow = true;
+        else { const twin = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) twin.setAttribute(k, a); twin.setIndex(new THREE.BufferAttribute(full, 1)); twin.boundingSphere = g.boundingSphere; out.push(shade(new THREE.Mesh(twin, f.material))); }
+      }
       out.push(m);
       yield;
     }
   }
-  for (const r of rows.values()) { out.push(...plants(r, look.wind)); yield; }
-  return out;
+  for (const r of rows.values()) { out.push(...plants(r, look.wind, shadows)); yield; }
+  for (const o of out as THREE.Mesh[]) {
+    if (o.layers.mask !== 1 << SHADE) { o.layers.set(AROUND); if (o.castShadow) o.layers.enable(SHADE); }
+    // Their shadows are the sun's; the lamps of the project do not ask about them.
+    o.matrixAutoUpdate = false; o.userData.sunOnly = true;
+  }
+  return { meshes: out, things };
 }
 
+/** What only gives a shadow: the same shape, with everything that a view may leave out. */
+function shade<T extends THREE.Mesh>(m: T): T { m.castShadow = true; m.layers.set(SHADE); m.name = 'around-shade'; m.userData.viewOnly = true; return m; }
+
 /** Plants of one kind, paint and fineness stand in one row: they are the same few shapes, each in its own size. */
-function addPlant(rows: Map<string, Row>, e: SiteElement, kind: PlantKind, detail: PlantDetail, z: number) {
+function addPlant(rows: Map<string, Row>, e: SiteElement, kind: PlantKind, detail: PlantDetail, z: number, thing: Thing | null) {
   const L = lib(e.kind), q = (k: string) => (k in L.params ? prm(e, k) : 0), seed = seedOf(e.id), tree = q('trunkH') > 0, variant = tree ? seed % 3 : 0, tell = `${kind}|${detail}|${variant}|${e.color}|${e.color2 ?? ''}`;
   if (e.geom.type !== 'point') return;
   let r = rows.get(tell);
   if (!r) rows.set(tell, r = { kind, detail, variant, paint: paintOf(e.color, L.color ?? MATERIALS[L.material].color), ...(e.color2 && e.color2 !== L.color2 ? { second: linear(e.color2) as [number, number, number] } : {}), list: [] });
-  r.list.push({ at: new THREE.Vector3(e.geom.p.x, e.geom.p.y, z), dia: q('dia') || 1000, h: q('h') || 1000, trunkH: q('trunkH'), trunkD: q('trunkD'), turn: ((seed >> 3) % 360) * (Math.PI / 180), seed });
+  r.list.push({ at: new THREE.Vector3(e.geom.p.x, e.geom.p.y, z), dia: q('dia') || 1000, h: q('h') || 1000, trunkH: q('trunkH'), trunkD: q('trunkD'), turn: ((seed >> 3) % 360) * (Math.PI / 180), seed, thing });
 }
-function plants(r: Row, wind: boolean): THREE.Mesh[] {
+function plants(r: Row, wind: boolean, shadows: boolean): THREE.Mesh[] {
   const n = r.list.length, mean = (k: 'dia' | 'h' | 'trunkH' | 'trunkD') => r.list.reduce((s, x) => s + x[k], 0) / n, size = { dia: mean('dia'), h: mean('h'), trunkH: mean('trunkH'), trunkD: mean('trunkD'), paint: r.paint, ...(r.second ? { second: r.second } : {}) };
   const shape = plantShapes(r.kind, size, r.variant, r.detail), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 0, 1), k = new THREE.Vector3(), tint = new THREE.Color();
   return ([[shape.leaves, leafMaterial(wind)], [shape.wood, woodMaterial(wind)]] as const).flatMap(([g, mat]) => {
@@ -107,17 +144,29 @@ function plants(r: Row, wind: boolean): THREE.Mesh[] {
       const a = (p.seed % 97) / 97 - 0.5, b = ((p.seed >> 5) % 89) / 89 - 0.5;
       x.setColorAt(i, tint.setRGB(1 + 0.24 * a + 0.1 * b, 1 + 0.24 * a, 1 + 0.24 * a - 0.12 * b));
     });
-    x.castShadow = x.receiveShadow = true; x.name = 'around-plants';
-    return [x];
+    x.receiveShadow = true; x.name = 'around-plants';
+    x.computeBoundingSphere();
+    const tall = r.list.some((p) => p.thing), full = x.instanceMatrix.array.slice() as Float32Array;
+    r.list.forEach((p, i) => p.thing?.parts.push({ mesh: x, from: i * 16, count: 16, full }));
+    if (!shadows) return [x];
+    if (!tall) { x.castShadow = true; return [x]; }
+    const twin = shade(new THREE.InstancedMesh(g, mat, n));
+    twin.instanceMatrix = new THREE.InstancedBufferAttribute(full, 16); twin.instanceColor = x.instanceColor; twin.boundingSphere = x.boundingSphere;
+    return [x, twin];
   });
 }
 
+const areas = new WeakMap<SiteModel, WideArea>();
 /** Ends of the outlines of everything, and the highest point. */
 function areaOf(model: SiteModel): WideArea {
+  const hit = areas.get(model);
+  if (hit) return hit;
   const pts: Vec2[] = [];
   let top = -Infinity;
   for (const it of model.items) { pts.push(...elementOutline(it.e)); for (const p of it.s.prims) { const t = primTop(p); if (Number.isFinite(t)) top = Math.max(top, t); } }
-  return { hull: convexHull(pts), top };
+  const a = { hull: convexHull(pts), top };
+  areas.set(model, a);
+  return a;
 }
 
 export class OutsideView {
@@ -127,28 +176,42 @@ export class OutsideView {
   private garden = new THREE.Group();
   private batcher = new Batcher(this.garden);
   private town = new THREE.Group();
+  private things: Thing[] = [];
   private shown = '';
   private model: SiteModel | null = null;
-  private job: Generator<void, THREE.Object3D[], void> | null = null;
-  /** What the neighbourhood means for the engine: its ground, its shadows, its lamps. Null: there is none (yet). */
+  private last: [Outside | null, OutsideLook] | null = null;
+  private job: Generator<void, Made, void> | null = null;
+  /** The new neighbours, until the graphics card is ready for them. */
+  private next: { town: THREE.Group; things: Thing[] } | null = null;
+  /** The ground of the neighbourhood, known before its houses are made; null: there is none. */
+  area: WideArea | null = null;
+  /** The garden with everything in it; null: there is none. */
+  yard: THREE.Box3 | null = null;
+  /** The neighbours that are to be seen now; null: there are none (yet). */
   now: Town | null = null;
   /** Called when the neighbours are there, or gone. */
   onTown: (() => void) | null = null;
+  /** Prepares the graphics card for things that will be shown; true when it is ready (missing: it need not be asked). */
+  ahead: ((o: THREE.Object3D) => boolean) | null = null;
 
-  constructor() { this.group.add(this.town, this.garden, this.batcher.group); this.town.matrixAutoUpdate = false; }
+  constructor() { this.group.add(this.town, this.garden, this.batcher.group); }
 
   /** What is to be seen now. The same surroundings as before cost nothing. */
   set(o: Outside | null, look: OutsideLook) {
     const model = o?.around?.model ?? null, key = model ? `${look.mode}|${look.wind}|${look.key}` : '';
+    this.last = [o, look];
     if (model !== this.model || key !== this.shown) {
-      this.model = model; this.shown = key;
-      if (model) this.job = build(model, o!.house, look); else { this.job = null; if (this.now) { this.now = null; this.empty(); this.onTown?.(); } }
+      this.model = model; this.shown = key; this.next = null;
+      this.area = model && areaOf(model);
+      this.job = model ? build(model, o!.house, look) : null;
+      if (!model && this.now) this.put(null);
     }
     this.plant(o, look);
   }
 
   private plant(o: Outside | null, look: OutsideLook) {
     const m = o?.own, keep = new Set<THREE.Object3D>();
+    this.yard = null;
     if (m) {
       const layers = surfaceLayers(m, o!.covered), many = m.items.filter((it) => it.e.kind in SITE_PLANTS || it.e.kind === 'hedge').length, detail: PlantDetail = look.mode === 'performance' || many > 150 ? 0 : look.mode === 'pro' && many < 60 ? 2 : 1;
       for (const it of m.items) {
@@ -156,44 +219,74 @@ export class OutsideView {
         keep.add(g);
         if (g.parent !== this.garden) this.garden.add(g);
       }
+      const { hull, top } = areaOf(m), z = m.terrain.base;
+      if (hull.length) this.yard = new THREE.Box3().setFromPoints(hull.flatMap((p) => [new THREE.Vector3(p.x, p.y, z), new THREE.Vector3(p.x, p.y, Math.max(z, top))]));
     }
     for (const c of this.garden.children.slice()) if (!keep.has(c)) { this.garden.remove(c); c.traverse((x) => (x as THREE.Mesh).geometry?.dispose()); }
     this.batcher.sync();
   }
 
-  get pending() { return !!this.job || this.batcher.pending; }
+  get pending() { return !!this.job || !!this.next || this.batcher.pending; }
 
-  /** Goes on for about `ms` milliseconds. True: something new is to be seen. */
-  work(ms: number): boolean {
-    if (this.batcher.pending) return this.batcher.work(ms);
+  /** Goes on for about `ms` milliseconds. */
+  work(ms: number) {
+    if (this.batcher.pending) { this.batcher.work(ms); return; }
     const t0 = performance.now();
     while (this.job) {
       const s = this.job.next();
-      if (s.done) {
-        this.job = null; this.empty();
-        for (const x of s.value) { x.layers.set(AROUND); this.town.add(x); }
-        this.now = { area: areaOf(this.model!), cuts: siteCuts(this.model!), lamps: siteLamps(this.model!) };
-        this.onTown?.();
-        return true;
-      }
-      if (performance.now() - t0 > ms) return false;
+      if (s.done) { const town = new THREE.Group(); if (s.value.meshes.length) town.add(...s.value.meshes); this.job = null; this.next = { town, things: s.value.things }; }
+      if (performance.now() - t0 > ms) return;
     }
-    return false;
+    if (this.next && (!this.ahead || this.ahead(this.next.town))) { const n = this.next; this.next = null; this.put(n); }
+  }
+
+  /** Shows other neighbours than before, or none. */
+  private put(n: { town: THREE.Group; things: Thing[] } | null) {
+    this.empty();
+    if (n) { this.town = n.town; this.group.add(n.town); this.things = n.things; this.now = { cuts: siteCuts(this.model!), lamps: siteLamps(this.model!) }; }
+    this.onTown?.();
   }
 
   /** Everything at once (for pictures that are made once). */
   finish() { while (this.pending) this.work(Infinity); }
 
-  private empty() {
-    for (const c of this.town.children.slice()) {
-      this.town.remove(c);
-      // (Shapes of plants are kept for others; their places are not.)
-      if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose(); else (c as THREE.Mesh).geometry.dispose();
+  /**
+   * Leaves out what stands between the camera and the house (its box, on the ground); without a camera everything is
+   * shown. Their shadows stay. True: the picture is another one now.
+   */
+  open(cam: THREE.Camera | null, house: THREE.Box3, ground: number): boolean {
+    const w = cam && this.things.length ? sightOf(cam, house, ground) : null;
+    let any = false;
+    for (const t of this.things) {
+      const off = !!w && covers(w, t);
+      if (off === t.off) continue;
+      t.off = off; any = true;
+      for (const { mesh, from, count, full } of t.parts) {
+        if (!full) { mesh.visible = !off; continue; }
+        const row = mesh as THREE.InstancedMesh, a = row.isInstancedMesh ? row.instanceMatrix : mesh.geometry.index!;
+        if (off) a.array.fill(0, from, from + count); else a.array.set(full.subarray(from, from + count), from);
+        a.addUpdateRange(from, count); a.needsUpdate = true;
+      }
     }
+    return any;
   }
 
-  /** The materials are made anew (another quality), or the graphics card was reset: everything is made again. */
-  clear() { this.shown = ''; this.model = null; this.job = null; this.batcher.clear(); }
+  /** How many things are left out now (for tests). */
+  get left() { return this.things.reduce((n, t) => n + (t.off ? 1 : 0), 0); }
 
-  dispose() { this.clear(); this.empty(); this.now = null; }
+  private empty() {
+    this.now = null; this.things = [];
+    this.group.remove(this.town);
+    // (Shapes of plants are kept for others; their places are not.)
+    for (const c of this.town.children) if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose(); else (c as THREE.Mesh).geometry.dispose();
+    this.town = new THREE.Group();
+  }
+
+  /** The materials are made anew (another quality): what is shown stays until it is set again. */
+  clear() { this.shown = ''; this.model = null; this.job = null; this.next = null; this.batcher.clear(); }
+
+  /** The graphics card was reset, and what only it had is gone: everything is made again. */
+  restored() { this.clear(); this.empty(); this.onTown?.(); if (this.last) this.set(...this.last); }
+
+  dispose() { this.onTown = null; this.last = null; this.clear(); this.empty(); }
 }

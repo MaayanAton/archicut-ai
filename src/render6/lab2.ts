@@ -175,7 +175,7 @@ async function building(d: BuildingData, s: Shot = {}) {
     v.set(out, { mode: s.q ?? 'high', wind: false, key: '' });
     v.finish(); outsideMs = performance.now() - t0;
     v.group.userData.lab = true; e.scene.add(v.group);
-    e.setAround(v.now?.area ?? null); e.setGroundCuts(v.now?.cuts ?? []); lamps.push(...(v.now?.lamps ?? []), ...(out.own ? siteLamps(out.own) : []));
+    e.setAround(v.area); e.setGroundCuts(v.now?.cuts ?? []); lamps.push(...(v.now?.lamps ?? []), ...(out.own ? siteLamps(out.own) : []));
   } else { e.setAround(null); e.setGroundCuts([]); }
   e.setBounds(b.c, b.R, d.groundLevel, b.box);
   e.setEnv(envFor(d.viz, d.north, s));

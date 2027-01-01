@@ -7,6 +7,8 @@ import * as THREE from 'three';
 
 /** Layer of what stands around the project. The cameras of the views see it; the pointer does not. */
 export const AROUND = 2;
+/** Layer of what gives them their shadow: also of what a view leaves out because it stands in the way. */
+export const SHADE = 3;
 /** A layer that nothing is on: with it a shadow camera uses its own layers and not those of the view. */
 const OWN = 31;
 
@@ -52,7 +54,7 @@ if (patched) C.lights_fragment_begin = before.replace(loop, () => `for ( int i =
 /** What the wide map shows: outlines (their hull) and the highest point, mm. */
 export interface WideArea { hull: { x: number; y: number }[]; top: number }
 
-/** The second light of the sun: it gives no light of its own, only the shadows of what is on the layer AROUND. */
+/** The second light of the sun: it gives no light of its own, only the shadows of what is on the layer SHADE. */
 export class WideShadow {
   readonly light = new THREE.DirectionalLight(0x000000, 0);
   private area: WideArea | null = null;
@@ -62,7 +64,7 @@ export class WideShadow {
     const s = this.light.shadow;
     this.light.visible = false; this.light.castShadow = true;
     s.autoUpdate = false;
-    s.camera.layers.set(AROUND);
+    s.camera.layers.set(SHADE);
     s.camera.up.set(0, 0, 1);
     // The turn of its soft edge (see above).
     s.intensity = 0;

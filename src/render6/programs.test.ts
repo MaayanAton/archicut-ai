@@ -34,6 +34,19 @@ describe('programs asked for ahead', () => {
     expect(log.length).toBe(2);
   });
 
+  it('asks for a material once more for rows of the same shape', () => {
+    const { p, log } = fake(), a = mat('a'), scene = new THREE.Scene(), row = new THREE.InstancedMesh(geo, a, 3), tinted = new THREE.InstancedMesh(geo, a, 3);
+    tinted.setColorAt(0, new THREE.Color());
+    scene.add(new THREE.Mesh(geo, a));
+    p.ask(scene, scene, cam, rt);
+    scene.add(row, new THREE.InstancedMesh(geo, a, 5));
+    p.ask(scene, scene, cam, rt);
+    expect(log).toEqual(['a', 'a']);
+    scene.add(tinted);
+    p.ask(scene, scene, cam, rt); p.ask(scene, scene, cam, rt);
+    expect(log).toEqual(['a', 'a', 'a']);
+  });
+
   it('asks again for a changed material, for all when the lights changed, and after a reset of the card', () => {
     const { p, log, done } = fake(), a = mat('a'), b = mat('b'), scene = new THREE.Scene();
     done.add('a').add('b');

@@ -913,6 +913,9 @@ export class VizEngine {
    */
   ready(kind: 'quick' | 'full' | 'fine'): boolean { return this.lit61(() => this.asks(kind)); }
 
+  /** 6.1: asks for the programs of things that are not in the scene yet. True: they can be shown without a pause. */
+  ahead(root: THREE.Object3D): boolean { return this.lit61(() => { this.programs.ask(root, this.scene, this.camera, this.sceneRT); return this.programs.ready; }); }
+
   /** Runs fn (asking for programs, or drawing) with materials that know the light of the rooms, or not. */
   private lit61<T>(fn: () => T): T {
     const old = roomSwitch.on;
