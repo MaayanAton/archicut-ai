@@ -2,30 +2,20 @@
 // where a new measurement is kept.
 
 import { uid } from '../../document/factory';
-import { type Vec2, v2 } from '../../geometry/vec';
+import { v2 } from '../../geometry/vec';
 import { hitTestAll, findEl, type ElType } from '../../building/edit';
-import { buildingLook, inWall, planLines, planSnap, sectionLines, sectionSnap } from '../../building/measures';
+import { buildingLook, inWall, planLines, planSnap } from '../../building/measures';
 import type { BuildingModel } from '../../building/model';
 import type { BSectionResult } from '../../building/section';
 import type { BuildingData } from '../../building/types';
-import { innerPoint, type Looked, type Measure } from '../../measure/model';
-import { add, dist, mul, norm, perpL, pointInPoly, sub } from '../../site/poly';
+import type { Looked, Measure } from '../../measure/model';
+import { labelSpot, sectionLines, sectionSnap } from '../../measure/shapes';
+import { pointInPoly } from '../../site/poly';
 import type { MeasureSheet } from '../measure/measuring';
 import type { SetB } from './PlanEditor';
 
 const once = <T,>(f: () => T) => { let v: { x: T } | null = null; return () => (v ??= { x: f() }).x; };
 const MEASURED = new Set<ElType>(['wall', 'opening', 'furniture', 'stair', 'column', 'beam', 'slab', 'roof', 'floorZone']);
-
-/** Where an item's label stands: in the middle of a wide item, beside a narrow one (away from its dimension lines). */
-export function labelSpot(l: Looked): Vec2 {
-  const o = l.outline, c = innerPoint(o), xs = o.map((p) => p.x), ys = o.map((p) => p.y);
-  if (o.length !== 4) return c;
-  const a = dist(o[0], o[1]), b = dist(o[1], o[2]), thin = Math.min(a, b);
-  if (thin >= 700 && Math.max(...xs) - Math.min(...xs) >= 900 && Math.max(...ys) - Math.min(...ys) >= 700) return c;
-  // The dimension lines run along sides 0-1 and 1-2; the label goes beyond the opposite long side.
-  const u = a >= b ? norm(sub(o[1], o[0])) : norm(sub(o[2], o[1]));
-  return add(c, mul(perpL(u), thin / 2 + 420));
-}
 
 const addTo = (setData: SetB, where: Pick<Measure, 'levelId' | 'sectionId'>) => (m: Pick<Measure, 'kind' | 'pts' | 'on' | 'ref' | 'off'>) => {
   setData((dd) => {

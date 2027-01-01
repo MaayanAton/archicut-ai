@@ -20,7 +20,7 @@ import { hasOutside, withAround } from '../../building/around61';
 import { EL_LABELS, deleteUnlocked, findEl } from '../../building/edit';
 import { sectionPlace } from '../../building/measureEdit';
 import { buildingLook, sectionMeasures } from '../../building/measures';
-import { MeasurePanel, MeasureProps } from '../measure/MeasurePanel';
+import { BldMeasurePanel, BldMeasureProps } from './measureHost';
 import { SectionCanvas } from './SectionCanvas';
 import { PlanEditor, type SetB } from './PlanEditor';
 import { BModeToggle, BPanelAside } from './Panels';
@@ -71,11 +71,11 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
     <div className="workspace">
       <BPanelAside label="חתכים וחזיתות">
         <BModeToggle />
-        {measuring && <MeasurePanel d={d} setData={setData} list={drawn} look={look} inSection />}
+        {measuring && <BldMeasurePanel d={d} setData={setData} projectId={project.id} list={drawn} look={look} inSection />}
         {selM && !measuring && (
           <div className="panel-section">
             <h3>{Icons.ruler} מדידה</h3>
-            <MeasureProps key={selM.m.id} d={d} model={model} setData={setData} drawn={selM} look={look} projectId={project.id} place={sectionPlace(res!, cur!)} />
+            <BldMeasureProps key={selM.m.id} d={d} model={model} setData={setData} drawn={selM} look={look} projectId={project.id} place={sectionPlace(res!, cur!)} />
             <div className="row">
               <button className="btn sm ghost danger" onClick={() => { const r = deleteUnlocked(d, [selM.m.id]); setData(() => r.data); ui.select(r.kept); if (r.note) toast(r.note); }}>{Icons.trash} מחיקה</button>
               <button className="btn sm ghost" onClick={() => ui.select([])}>סיום עריכה</button>

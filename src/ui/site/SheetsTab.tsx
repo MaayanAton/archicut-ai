@@ -14,6 +14,7 @@ import type { SiteModel } from '../../site/section';
 import { autoSheet, buildSiteSheet, itemLabel, itemSize, sheetArea, sheetPaper, SHEET_SCALES, fitScale } from '../../site/render/sheet';
 import { renderSnapshot } from '../../site/three';
 import { MField } from './fields';
+import { setMeasureView } from '../measure/host';
 import { ModeToggle, SitePanelAside } from './SitePanels';
 import { sectionTitle } from './SectionsTab';
 
@@ -223,6 +224,9 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
                 {(item.type === 'plan' || item.type === 'section' || item.type === 'view3d' || item.type === 'legend' || item.type === 'areas') && (
                   <label className="field"><span>כותרת</span><input className="input" value={item.title} placeholder={itemLabel(d, { ...item, title: '' } as SheetItem)} onChange={(e) => setItem(item.id, { title: e.target.value })} /></label>
                 )}
+                {(item.type === 'plan' || item.type === 'section') && (!!d.measures?.length || item.type === 'section') && (d.measureView?.hide
+                  ? <div className="notice info">{Icons.info}<span>המידות מוסתרות כרגע בכל הפרויקט. <button className="btn sm" onClick={() => setData((dd) => setMeasureView(dd, { hide: false }))}>הצגת המידות</button></span></div>
+                  : <Check checked={item.measures !== false} onChange={(v) => setItem(item.id, { measures: v ? undefined : false })}>מידות ומדידות</Check>)}
                 {item.type === 'plan' && <Check checked={item.contours} onChange={(v) => setItem(item.id, { contours: v })}>קווי גובה בתוכנית</Check>}
                 {item.type === 'view3d' && (
                   <>

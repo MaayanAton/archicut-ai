@@ -4,17 +4,19 @@
 import type { ReactNode } from 'react';
 import { type Vec2, v2 } from '../../geometry/vec';
 import { PAPER_MM, MARGIN, HText, CalibrationRuler, scaleLabel } from '../../drawing/page';
-import { boxH, boxValid, boxW, padBox, type Box, type ViewCtx, makeView } from '../../drawing/viewport';
+import { addPt, boxH, boxValid, boxW, padBox, type Box, type ViewCtx, makeView } from '../../drawing/viewport';
 import type { SiteData, SiteSheet, SheetItem, SiteElement } from '../types';
 import { lib, makeElement, LIBRARY } from '../library';
-import { computeSection, type SiteModel, buildSiteModel } from '../section';
+import { computeSection, type SectionResult, type SiteModel, buildSiteModel } from '../section';
 import { contours } from '../terrain';
 import { renderSitePlan, sitePlanBox, NorthArrow } from './plan';
 import { renderSiteSection, sectionBox } from './section';
 import { emptySite } from '../migrate';
 import { elementOutline } from '../outline';
 import { areaTable } from '../edit';
-import { fmtArea } from '../units';
+import { shownPts, siteMeasures, siteSectionMeasures } from '../measures';
+import { renderMeasures } from '../../measure/render';
+import { dimText, fmtArea } from '../units';
 
 export const SHEET_SCALES = [20, 25, 50, 100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000];
 
@@ -33,10 +35,17 @@ export interface ItemGeom { x: number; y: number; w: number; h: number }
 
 const TITLE_GAP = 8;
 
-function planBox(d: SiteData, model: SiteModel): Box {
+/** 6.1: the measurements that an item shows. */
+type Shows = { measures?: boolean };
+const planMeasures = (d: SiteData, model: SiteModel, it?: Shows) => (d.measureView?.hide || it?.measures === false ? [] : siteMeasures(d, model));
+const secMeasures = (d: SiteData, model: SiteModel, r: SectionResult, id: string, it?: Shows) => (d.measureView?.hide || it?.measures === false ? [] : siteSectionMeasures(d, model, r, id));
+const reach = (b: Box, pts: Vec2[]): Box => pts.reduce((q, p) => addPt(q, p, 300), b);
+
+function planBox(d: SiteData, model: SiteModel, it?: Shows): Box {
   const b = sitePlanBox(d, model, true);
-  return boxValid(b) ? padBox(b, 1500) : { minX: 0, minY: 0, maxX: 10000, maxY: 10000 };
+  return reach(boxValid(b) ? padBox(b, 1500) : { minX: 0, minY: 0, maxX: 10000, maxY: 10000 }, shownPts(planMeasures(d, model, it)));
 }
+const secBox = (d: SiteData, model: SiteModel, r: SectionResult, id: string, it?: Shows): Box => reach(sectionBox(r), shownPts(secMeasures(d, model, r, id, it)));
 
 function legendKinds(d: SiteData): string[] {
   const used = new Set(d.elements.map((e) => e.kind));
@@ -52,13 +61,13 @@ const INFO_FIELDS: { key: keyof SiteData['info']; label: string }[] = [
 /** Size of an item on paper (mm), including its caption. */
 export function itemSize(d: SiteData, model: SiteModel, it: SheetItem): { w: number; h: number; empty?: string } {
   switch (it.type) {
-    case 'plan': { const b = planBox(d, model); return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP + 6 }; }
+    case 'plan': { const b = planBox(d, model, it); return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP + 6 }; }
     case 'section': {
       const sec = d.sections.find((s) => s.id === it.sectionId);
       if (!sec) return { w: 60, h: 12, empty: 'החתך נמחק' };
       const r = computeSection(model, sec);
       if (!r) return { w: 60, h: 12, empty: 'קו החתך קצר מדי' };
-      const b = sectionBox(r);
+      const b = secBox(d, model, r, sec.id, it);
       return { w: boxW(b) / it.scale, h: boxH(b) / it.scale + TITLE_GAP };
     }
     case 'view3d': return { w: it.w, h: it.h + TITLE_GAP };
@@ -203,7 +212,7 @@ export function buildSiteSheet(d: SiteData, model: SiteModel, s: SiteSheet, opts
     boxes.set(it.id, { x: it.x, y: it.y, w: z.w, h: z.h });
     const key = it.id;
     if (it.type === 'plan') {
-      const b = planBox(d, model);
+      const b = planBox(d, model, it);
       const k = 1 / it.scale;
       const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
       const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
@@ -211,7 +220,7 @@ export function buildSiteSheet(d: SiteData, model: SiteModel, s: SiteSheet, opts
       nodes.push(
         <g key={key}>
           <defs><clipPath id={`${clipBase}-${idx}`}><rect x={it.x} y={it.y} width={boxW(b) * k} height={dh} /></clipPath></defs>
-          <g clipPath={`url(#${clipBase}-${idx})`}>{renderSitePlan(d, model, ctx, { contours: it.contours ? cont : null, showPoints: d.terrain.showPoints, showSections: true })}</g>
+          <g clipPath={`url(#${clipBase}-${idx})`}>{renderSitePlan(d, model, ctx, { contours: it.contours ? cont : null, showPoints: d.terrain.showPoints, showSections: true, dimText: (mm) => dimText(mm, d.units) })}{renderMeasures(planMeasures(d, model, it), ctx)}</g>
           <HText x={it.x + boxW(b) * k} y={it.y + dh + 5.5} size={3.6} bold>{`${it.title || 'תוכנית המתחם'}  ${scaleLabel(it.scale)}`}</HText>
           <ScaleBar x={it.x} y={it.y + dh + 3} scale={it.scale} />
         </g>,
@@ -220,13 +229,14 @@ export function buildSiteSheet(d: SiteData, model: SiteModel, s: SiteSheet, opts
       const sec = d.sections.find((x) => x.id === it.sectionId);
       const r = sec ? computeSection(model, sec) : null;
       if (sec && r) {
-        const b = sectionBox(r);
+        const b = secBox(d, model, r, sec.id, it), marked = secMeasures(d, model, r, sec.id, it);
         const k = 1 / it.scale;
         const T = (q: Vec2) => ({ x: it.x + (q.x - b.minX) * k, y: it.y + (b.maxY - q.y) * k });
         const ctx: ViewCtx = { T, k, pu: 1, bw, screen: false };
         nodes.push(
           <g key={key}>
-            {renderSiteSection(r, ctx, { mode: sec.mode, showDims: sec.showDims, showLevels: sec.showLevels })}
+            {renderSiteSection(r, ctx, { mode: sec.mode, showDims: sec.showDims && it.measures !== false && !d.measureView?.hide, showLevels: sec.showLevels, units: d.units })}
+            {marked.length > 0 && renderMeasures(marked, ctx)}
             <HText x={it.x + boxW(b) * k} y={it.y + boxH(b) * k + 5.5} size={3.6} bold>{`${itemLabel(d, it)}  ${scaleLabel(it.scale)}`}</HText>
           </g>,
         );
@@ -281,7 +291,7 @@ export function autoSheet(d: SiteData, model: SiteModel, base: Omit<SiteSheet, '
   const avail = { w: area.w - side - 6, h: area.h };
   const pb = planBox(d, model);
   const secs = d.sections.filter((x) => x.mode === 'section').slice(0, 2);
-  const secBoxes = secs.map((x) => { const r = computeSection(model, x); return r ? sectionBox(r) : null; });
+  const secBoxes = secs.map((x) => { const r = computeSection(model, x); return r ? secBox(d, model, r, x.id) : null; });
   // One scale for the plan and the sections, the largest that fits all of them stacked.
   let scale = SHEET_SCALES[SHEET_SCALES.length - 1];
   for (const sc of SHEET_SCALES) {

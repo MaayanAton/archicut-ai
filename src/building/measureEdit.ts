@@ -4,13 +4,14 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { lineIndex, type LineOf } from '../measure/anchor';
-import type { Measure } from '../measure/model';
+import type { Change as Edit, Measure } from '../measure/model';
+import { sectionLines } from '../measure/shapes';
 import { add, dist, dot, mul, norm, sub } from '../site/poly';
 import { pocketReach } from './doors61';
 import { EL_LABELS, findEl, isLocked, moveWallEnd, translateIds } from './edit';
 import { furn } from './furniture';
 import { MIN_CEILING, raiseCeiling } from './levels';
-import { planLines, sectionLines } from './measures';
+import { planLines } from './measures';
 import type { BuildingModel } from './model';
 import { checkWallOpenings, fitOpening, openingDef } from './openings';
 import type { BSectionResult } from './section';
@@ -21,16 +22,7 @@ export interface MeasurePlace { line: LineOf; along?: Vec2 }
 export const planPlace = (d: BuildingData, m: BuildingModel, levelId: string): MeasurePlace => ({ line: lineIndex(planLines(d, m, levelId)) });
 export const sectionPlace = (res: BSectionResult, sec: Pick<BldSection, 'a' | 'b' | 'side'>): MeasurePlace => ({ line: lineIndex(sectionLines(res)), along: mul(norm(sub(sec.b, sec.a)), sec.side) });
 
-/** What happens at an end of a distance when its number changes. */
-export interface Change {
-  id: string;
-  label: string;
-  /** In words, for the side panel. */
-  note: string;
-  /** The project with the distance set to mm, or why it cannot be. */
-  apply: (mm: number) => BuildingData | string;
-}
-
+type Change = Edit<BuildingData>;
 type End = 0 | 1;
 const NO_ROOM = 'אין לפתח מקום בקיר במידה הזו.';
 const label = (d: BuildingData, id: string) => { const f = findEl(d, id)!; return f.type === 'opening' ? openingDef((f.el as Opening).kind).label : f.type === 'furniture' ? (f.el as Furniture).name || furn((f.el as Furniture).kind).label : EL_LABELS[f.type]; };

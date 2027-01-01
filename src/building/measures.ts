@@ -3,7 +3,8 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { lineIndex, type NamedLine } from '../measure/anchor';
-import { type Looked, type Measure, type MeasureGeo, measureGeo, measurePts, resolveMeasure } from '../measure/model';
+import { type DrawnMeasure, type Looked, type Measure, measureGeo, measurePts, resolveMeasure } from '../measure/model';
+import { boxAlong, mainDir, reachIn, ring, sectionLines } from '../measure/shapes';
 import type { SnapGeo } from '../measure/snap';
 import { add, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, signedArea, sub } from '../site/poly';
 import { dimText, fmtArea, fmtLenU, fmtLevel } from '../site/units';
@@ -12,26 +13,9 @@ import { furn } from './furniture';
 import { columnOutline, furnitureOutline, inState, levelOf, shownEl, type BuildingModel, type LevelModel } from './model';
 import { openingDef } from './openings';
 import { roofFrame, roofGeom } from './roofs';
-import type { BSectionResult, SShape } from './section';
+import type { BSectionResult } from './section';
 import { goingOf, radiusOf, stairGeom } from './stairs';
 import type { Beam, BuildingData, Column, FloorZone, Furniture, Opening, Roof, Slab, Stair } from './types';
-
-const ring = (pts: Vec2[]): [Vec2, Vec2][] => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
-
-/** The rectangle around points along a direction: its corners (counter-clockwise) and its two sizes. */
-function boxAlong(pts: Vec2[], u: Vec2): Vec2[] {
-  const n = perpL(u), us = pts.map((p) => dot(p, u)), ns = pts.map((p) => dot(p, n));
-  const u0 = Math.min(...us), u1 = Math.max(...us), n0 = Math.min(...ns), n1 = Math.max(...ns);
-  const P = (a: number, b: number) => v2(u.x * a + n.x * b, u.y * a + n.y * b);
-  return [P(u0, n0), P(u1, n0), P(u1, n1), P(u0, n1)];
-}
-
-/** Direction of the longest edge of an outline. */
-function mainDir(pts: Vec2[]): Vec2 {
-  let best = v2(1, 0), L = 0;
-  for (const [a, b] of ring(pts)) { const l = dist(a, b); if (l > L + 1) { L = l; best = norm(sub(b, a)); } }
-  return best;
-}
 
 /** What an element is called in lists of measurements. */
 const elName = (f: NonNullable<ReturnType<typeof findEl>>) => (f.type === 'opening' ? openingDef((f.el as Opening).kind).label : f.type === 'furniture' ? (f.el as Furniture).name || furn((f.el as Furniture).kind).label : EL_LABELS[f.type]);
@@ -113,14 +97,9 @@ function lookPlan(d: BuildingData, m: BuildingModel, x: Measure): Looked | null 
 
 /** Sizes of an item as a section or an elevation shows it. */
 function lookSection(d: BuildingData, res: BSectionResult, x: Measure): Looked | null {
-  if (!x.ref) return null;
-  const f = findEl(d, x.ref);
-  let s0 = Infinity, s1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  // Cut parts give the exact size at the plane; without them, what is seen beyond it.
-  const mine = (l: SShape[]) => l.filter((c) => c.id === x.ref);
-  const cut = mine(res.cut), all = cut.length ? [...cut, ...mine(res.beyond)] : mine(res.beyond);
-  for (const c of all) for (const q of c.poly) { s0 = Math.min(s0, q.s); s1 = Math.max(s1, q.s); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
-  if (!(s1 > s0) || !(z1 > z0)) return null;
+  const r = x.ref ? reachIn(res, x.ref) : null;
+  if (!r) return null;
+  const f = findEl(d, x.ref!), { s0, s1, z0, z1 } = r;
   const b = [v2(s0, z0), v2(s1, z0), v2(s1, z1), v2(s0, z1)];
   return { outline: b, sides: [{ a: b[0], b: b[1], label: 'רוחב' }, { a: b[1], b: b[2], label: 'גובה' }], title: f ? elName(f) : 'רצפה / תקרה', facts: [{ label: 'מפלס עליון', text: fmtLevel(z1) }, { label: 'מפלס תחתון', text: fmtLevel(z0) }] };
 }
@@ -159,31 +138,6 @@ export function planSnap(d: BuildingData, m: BuildingModel, levelId: string): Sn
 /** Is a point of a plan inside a wall? */
 export const inWall = (m: BuildingModel, levelId: string) => { const lm = m.levels.find((l) => l.level.id === levelId); return (p: Vec2) => !!lm?.walls.some((w) => pointInPoly(p, w.outline)); };
 
-/** Corners and edges of a section or an elevation, without those that nearer parts hide. */
-export function sectionSnap(res: BSectionResult): SnapGeo {
-  const shapes = [...res.beyond, ...res.cut], corners: Vec2[] = [], edges: [Vec2, Vec2][] = [], ci: number[] = [], ei: number[] = [];
-  const boxes = shapes.map((c) => ({ s0: Math.min(...c.poly.map((q) => q.s)), s1: Math.max(...c.poly.map((q) => q.s)), z0: Math.min(...c.poly.map((q) => q.z)), z1: Math.max(...c.poly.map((q) => q.z)) }));
-  shapes.forEach((c, i) => {
-    if (c.smooth) return;
-    const pts = c.poly.map((q) => v2(q.s, q.z));
-    if (c.line) { edges.push([pts[0], pts[1]]); ei.push(i); corners.push(pts[0], pts[1]); ci.push(i, i); return; }
-    for (const p of c.corners ? c.corners.map((q) => v2(q.s, q.z)) : pts) { corners.push(p); ci.push(i); }
-    const es = c.lines ? c.lines.flatMap((l) => l.slice(1).map((q, j): [Vec2, Vec2] => [v2(l[j].s, l[j].z), v2(q.s, q.z)])) : ring(pts);
-    for (const e of es) { edges.push(e); ei.push(i); }
-  });
-  // The ground line.
-  edges.push([v2(res.sMin - 3000, res.ground), v2(res.sMax + 3000, res.ground)]); ei.push(shapes.length);
-  const polys = shapes.map((c) => c.poly.map((q) => v2(q.s, q.z)));
-  const covers = (c: SShape) => !c.line && c.role !== 'glass' && c.role !== 'railing' && c.role !== 'screen';
-  /** Covered all around by shapes that are drawn later (a seam between two of them hides too). */
-  const hidden = (p: Vec2, i: number) => [v2(3, 3), v2(-3, 3), v2(3, -3), v2(-3, -3)].every((o) => {
-    const q = add(p, o);
-    for (let j = i + 1; j < shapes.length; j++) { const b = boxes[j]; if (q.x > b.s0 && q.x < b.s1 && q.y > b.z0 && q.y < b.z1 && covers(shapes[j]) && pointInPoly(q, polys[j])) return true; }
-    return false;
-  });
-  return { corners, edges, hiddenCorner: (i) => hidden(corners[i], ci[i]), hiddenEdge: (i, p) => ei[i] < shapes.length && hidden(p, ei[i]) };
-}
-
 // ---------------------------------------------------------------- edges that measured points stay on
 
 /** The straight edges of a level's elements by name, the more important ones first (walls, openings, structure, items). */
@@ -211,26 +165,6 @@ export function planLines(d: BuildingData, m: BuildingModel, levelId: string): N
   if (d.lot.length >= 3) poly('lot', d.lot);
   return out;
 }
-
-/** The top, bottom and sides of every element a section shows, by name. */
-export function sectionLines(res: BSectionResult): NamedLine[] {
-  const box = new Map<string, { s0: number; s1: number; z0: number; z1: number }>();
-  for (const c of [...res.cut, ...res.beyond]) {
-    const b = box.get(c.id) ?? { s0: Infinity, s1: -Infinity, z0: Infinity, z1: -Infinity };
-    for (const q of c.poly) { b.s0 = Math.min(b.s0, q.s); b.s1 = Math.max(b.s1, q.s); b.z0 = Math.min(b.z0, q.z); b.z1 = Math.max(b.z1, q.z); }
-    box.set(c.id, b);
-  }
-  const out: NamedLine[] = [];
-  for (const [id, b] of box) out.push(
-    { id, k: 's0', a: v2(b.s0, b.z0), b: v2(b.s0, b.z1) }, { id, k: 's1', a: v2(b.s1, b.z0), b: v2(b.s1, b.z1) },
-    { id, k: 'z0', a: v2(b.s0, b.z0), b: v2(b.s1, b.z0) }, { id, k: 'z1', a: v2(b.s0, b.z1), b: v2(b.s1, b.z1) },
-  );
-  out.push({ id: 'ground', k: 'z', a: v2(res.sMin - 3000, res.ground), b: v2(res.sMax + 3000, res.ground) });
-  return out;
-}
-
-/** A measurement as it is now: its points on their edges, and what to draw. geo is null when its item was deleted. */
-export interface DrawnMeasure { m: Measure; geo: MeasureGeo | null }
 
 let drawn: { d: BuildingData; m: BuildingModel; levels: Map<string, DrawnMeasure[]> } | null = null;
 

@@ -102,8 +102,8 @@ export interface SiteSection {
 export type SheetPaper = 'A4' | 'A3' | 'A2' | 'A1';
 
 export type SheetItem =
-  | { id: string; type: 'plan'; x: number; y: number; scale: number; contours: boolean; title: string }
-  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string }
+  | { id: string; type: 'plan'; x: number; y: number; scale: number; contours: boolean; title: string; /** 6.1: false = without the project's measurements. */ measures?: boolean }
+  | { id: string; type: 'section'; x: number; y: number; scale: number; sectionId: string; title: string; measures?: boolean }
   | { id: string; type: 'view3d'; x: number; y: number; w: number; h: number; view: 'iso' | 'persp'; image: string | null; imageKey: string; title: string }
   | { id: string; type: 'legend'; x: number; y: number; title: string }
   | { id: string; type: 'north'; x: number; y: number; size: number }
@@ -154,4 +154,8 @@ export interface SiteData {
   viz?: import('../building/types').VizData;
   /** 6.0: saved cameras of the 3D view (optional). */
   cameras?: import('../building/types').SavedCamera[];
+  /** 6.1: the unit of lengths (metres when absent), the measurements in the plan and the sections, and whether they are drawn. */
+  units?: 'cm';
+  measures?: import('../measure/model').Measure[];
+  measureView?: { hide?: boolean };
 }

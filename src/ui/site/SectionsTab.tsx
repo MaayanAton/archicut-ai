@@ -2,19 +2,18 @@ import { useMemo, useState } from 'react';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import { v2 } from '../../geometry/vec';
-import { boxValid } from '../../drawing/viewport';
-import { PanZoomCanvas } from '../PanZoomCanvas';
 import { Check, Seg, confirmDialog } from '../common';
 import { Icons } from '../icons';
 import type { SiteData, SiteSection } from '../../site/types';
 import { computeSection, type SiteModel } from '../../site/section';
 import type { Contour } from '../../site/terrain';
 import { ZSOURCE_LABELS } from '../../site/terrain';
-import { renderSiteSection, sectionBox } from '../../site/render/section';
 import { lib } from '../../site/library';
-import { fmtM } from '../../site/units';
+import { fmtLenU } from '../../site/units';
 import { MField } from './fields';
 import { PlanEditor } from './PlanEditor';
+import { SiteSectionCanvas } from './SectionCanvas';
+import { SiteMeasurePanel, useSectionMeasures } from './measureSite';
 import { useSiteUi } from './siteUi';
 import { ModeToggle, SitePanelAside } from './SitePanels';
 
@@ -43,12 +42,12 @@ export function SectionsTab({ project, model, contours, setData }: { project: SP
   const [pane, setPane] = useState<'plan' | 'section'>('section');
   const cur = d.sections.find((s) => s.id === ui.selSection) ?? d.sections[0] ?? null;
   const res = useMemo(() => (cur ? computeSection(model, cur) : null), [model, cur]);
-  const box = useMemo(() => (res ? sectionBox(res) : null), [res]);
+  const src = useSectionMeasures(project.id, d, model, res, cur?.id ?? '', setData), measuring = ui.tool.t === 'measure';
   const setSec = (patch: Partial<SiteSection>) => cur && setData((dd) => ({ ...dd, sections: dd.sections.map((s) => (s.id === cur.id ? { ...s, ...patch } : s)) }));
   const remove = async () => {
     if (!cur) return;
     if (!(await confirmDialog('מחיקת חתך', `למחוק את ${sectionTitle(cur)}? חתכים שמופיעים בגיליון יוסרו ממנו.`, 'מחיקה', true))) return;
-    setData((dd) => ({ ...dd, sections: dd.sections.filter((s) => s.id !== cur.id), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'section' && it.sectionId === cur.id)) })) }));
+    setData((dd) => ({ ...dd, sections: dd.sections.filter((s) => s.id !== cur.id), ...(dd.measures ? { measures: dd.measures.filter((x) => x.sectionId !== cur.id) } : {}), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'section' && it.sectionId === cur.id)) })) }));
     useSiteUi.setState({ selSection: null });
   };
   const addElevation = (sec: Omit<SiteSection, 'id'>) => {
@@ -62,15 +61,16 @@ export function SectionsTab({ project, model, contours, setData }: { project: SP
     <div className="workspace">
       <SitePanelAside label="חתכים">
         <ModeToggle />
+        <SiteMeasurePanel projectId={project.id} d={d} model={model} setData={setData} src={src} section={res} />
         <div className="panel-section">
           <h3>חתכים וחזיתות</h3>
           <button className={`btn ${sectionTool ? 'active' : 'primary'}`} onClick={() => { useSiteUi.getState().setTool(sectionTool ? { t: 'select' } : { t: 'section' }); setPane('plan'); }}>{Icons.section} {sectionTool ? 'מסמנים קו חתך בתוכנית…' : 'קו חתך חדש'}</button>
           {d.sections.length === 0 ? <span className="small muted">אין עדיין חתכים. סמני קו בתוכנית, בכל זווית.</span> : (
             <div className="choice-list sec-list">
               {d.sections.map((s) => (
-                <button key={s.id} className={`choice ${cur?.id === s.id ? 'on' : ''}`} onClick={() => { useSiteUi.setState({ selSection: s.id }); setPane('section'); }} aria-pressed={cur?.id === s.id}>
+                <button key={s.id} className={`choice ${cur?.id === s.id ? 'on' : ''}`} onClick={() => { useSiteUi.setState({ selSection: s.id, selM: null }); setPane('section'); }} aria-pressed={cur?.id === s.id}>
                   <div className="ic">{Icons.section}</div>
-                  <div><strong>{sectionTitle(s)}</strong><span>{s.mode === 'section' ? 'חתך' : 'חזית'} · אורך {fmtM(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y))}</span></div>
+                  <div><strong>{sectionTitle(s)}</strong><span>{s.mode === 'section' ? 'חתך' : 'חזית'} · אורך {fmtLenU(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), d.units ?? 'm')}</span></div>
                 </button>
               ))}
             </div>
@@ -118,6 +118,11 @@ export function SectionsTab({ project, model, contours, setData }: { project: SP
         )}
       </SitePanelAside>
       <section className="stage">
+        <div className="toolbar" role="toolbar" aria-label="כלי חתך">
+          <button className={`tool ${ui.tool.t === 'select' ? 'on' : ''}`} aria-pressed={ui.tool.t === 'select'} onClick={() => ui.setTool({ t: 'select' })}>{Icons.select}בחירה</button>
+          <button className={`tool ${sectionTool ? 'on' : ''}`} aria-pressed={sectionTool} onClick={() => { ui.setTool({ t: 'section' }); setPane('plan'); }}>{Icons.section}קו חתך</button>
+          <button className={`tool ${measuring ? 'on' : ''}`} aria-pressed={measuring} disabled={!res} title="מרחקים, גבהים, שטחים וזוויות בחתך או בחזית" onClick={() => { ui.setTool({ t: 'measure', kind: 'dist' }); setPane('section'); }}>{Icons.ruler}מדידות</button>
+        </div>
         <div className="view-tabs">
           <Seg value={pane} options={[{ v: 'section', label: 'החתך' }, { v: 'plan', label: 'התוכנית' }]} onChange={setPane} />
         </div>
@@ -126,10 +131,7 @@ export function SectionsTab({ project, model, contours, setData }: { project: SP
             <PlanEditor project={project} model={model} contours={contours} mode="sections" setData={setData} />
           </div>
           <div className={pane === 'section' ? '' : 'hidden-mobile'}>
-            {res && box && boxValid(box) ? (
-              <PanZoomCanvas testId="site-section" box={box} fitKey={`${cur!.id}-${Math.round(res.L)}`} label={sectionTitle(cur!)} keepInView
-                render={(ctx) => renderSiteSection(res, ctx, { mode: cur!.mode, showDims: cur!.showDims, showLevels: cur!.showLevels, highlight: new Set(ui.sel) })} />
-            ) : (
+            {res && src ? <SiteSectionCanvas sec={cur!} res={res} title={sectionTitle(cur!)} src={src} /> : (
               <div className="empty-stage"><div className="notice info">{Icons.info}<span>{d.sections.length ? 'קו החתך קצר מדי.' : 'כדי לראות חתך, לחצי על "קו חתך חדש" וסמני קו בתוכנית.'}</span></div></div>
             )}
           </div>

@@ -14,7 +14,6 @@ export const SITE_QUICK: QuickKind[] = [
   { kind: 'bench', label: 'ספסל', icon: 'rect' },
   { kind: 'wall', label: 'קיר', icon: 'line' },
   { kind: 'zone', label: 'אזור', icon: 'polygon' },
-  { kind: 'dim', label: 'מידה', icon: 'dim' },
   { kind: 'text', label: 'טקסט', icon: 'text' },
 ];
 
@@ -29,7 +28,7 @@ export function PlanToolbar({ quick = SITE_QUICK, sections = true }: { quick?: Q
         <button key={q.kind} className={`tool ${tool.t === 'place' && tool.kind === q.kind ? 'on' : ''}`} aria-pressed={tool.t === 'place' && tool.kind === q.kind} onClick={() => set({ t: 'place', kind: q.kind })}>{Icons[q.icon]}{q.label}</button>
       ))}
       <span className="tool-sep" />
-      <button className={`tool ${tool.t === 'measure' ? 'on' : ''}`} aria-pressed={tool.t === 'measure'} onClick={() => set({ t: 'measure' })}>{Icons.ruler}מדידה</button>
+      <button className={`tool ${tool.t === 'measure' ? 'on' : ''}`} aria-pressed={tool.t === 'measure'} title="מרחקים, שטחים, זוויות, שיפועים ומידות של פריטים (M)" onClick={() => set({ t: 'measure', kind: tool.t === 'measure' && tool.kind ? tool.kind : 'dist' })}>{Icons.ruler}מדידות</button>
       {sections && <button className={`tool ${tool.t === 'section' ? 'on' : ''}`} aria-pressed={tool.t === 'section'} onClick={() => set({ t: 'section' })}>{Icons.section}קו חתך</button>}
     </div>
   );
@@ -38,7 +37,7 @@ export function PlanToolbar({ quick = SITE_QUICK, sections = true }: { quick?: Q
 /** walk: can the keys also move a walker in the 3D view here? */
 export function SiteShortcuts({ onClose, walk = true }: { onClose: () => void; walk?: boolean }) {
   const rows: [string, string][] = [
-    ['V', 'כלי בחירה'], ['M', 'מדידה'], ['Esc', 'ביטול השרטוט / סיום הכלי / ביטול הבחירה'], ['Enter', 'סיום שביל, קיר או שטח'],
+    ['V', 'כלי בחירה'], ['M', 'מדידות'], ['Esc', 'ביטול השרטוט / סיום הכלי / ביטול הבחירה'], ['Enter', 'סיום שביל, קיר או שטח'],
     ['Backspace', 'מחיקת הנקודה האחרונה בזמן שרטוט'], ['Delete', 'מחיקת הבחירה'], ['Ctrl+D', 'שכפול'], ['Ctrl+A', 'בחירת הכול'],
     ['R / Shift+R', 'סיבוב 15° / ‎-15°'], ['חיצים', 'הזזה במשבצת (עם Shift: פי 10)'], ['Shift+לחיצה', 'הוספה לבחירה'], ['Alt בזמן גרירה', 'בלי הצמדה'],
     ['Ctrl+Z / Ctrl+Y', 'ביטול / שחזור'], ...(walk ? [['W A S D, חיצים', 'הליכה במצב סיור'] as [string, string]] : []),

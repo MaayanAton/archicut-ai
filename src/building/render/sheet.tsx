@@ -20,7 +20,8 @@ import { elevationFrom } from '../elevations';
 import { hasOutside } from '../around61';
 import { buildingBox, levelBox, renderBuildingPlan, renderPlot } from './plan';
 import { type Behind, groundFloor, once, outsideBehind, outsideBox, renderBehind, renderHouseAbove, renderOutsidePlan } from './outside';
-import { renderMeasures, renderPlanDims } from './measures';
+import { renderMeasures } from '../../measure/render';
+import { renderPlanDims } from './measures';
 import { bSectionBox, renderBSection } from './section';
 import type { BSectionResult } from '../section';
 

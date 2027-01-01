@@ -19,6 +19,8 @@ import { SectionsTab } from './SectionsTab';
 import { SheetsTab } from './SheetsTab';
 import { useSiteUi, type SiteTab } from './siteUi';
 import { NewSiteDialog } from './NewSiteDialog';
+import { useProjectUnits } from '../units';
+import { SiteMeasurePanel, usePlanMeasures } from './measureSite';
 
 type SProject = Extract<Project, { type: 'site' }>;
 
@@ -40,14 +42,18 @@ export function SiteView({ project }: { project: SProject }) {
   const update = useStore((s) => s.update);
   const setData = useCallback((fn: (dd: SiteData) => SiteData, record = true) => update(project.id, (p) => (p.type === 'site' ? { ...p, data: fn(p.data) } : p), record), [update, project.id]);
 
-  const model = useMemo(() => buildSiteModel(d), [d]);
+  // (Measurements, sheets and views do not change what stands on the site.)
+  const model = useMemo(() => buildSiteModel(d), [d.elements, d.terrain, d.layers]); // eslint-disable-line react-hooks/exhaustive-deps
   const cont = useMemo(() => (d.terrain.showContours || ui.tab === 'topo' ? computeContours(model.terrain, d.terrain.contourStep) : null), [model.terrain, d.terrain.contourStep, d.terrain.showContours, ui.tab]);
 
   useSiteKeys(d, setData, () => { const t = useSiteUi.getState().tab; return t === 'plan' || t === '3d' ? t : false; }, () => setHelp(true));
 
+  useProjectUnits(d.units);
+  const measured = usePlanMeasures(project.id, d, model, setData);
+
   const hasLot = d.elements.some((e) => e.kind === 'lot');
   const tab = ui.tab;
-  const setTab = (v: SiteTab) => useSiteUi.setState({ tab: v, tool: { t: 'select' }, measure: null });
+  const setTab = (v: SiteTab) => useSiteUi.setState({ tab: v, tool: { t: 'select' }, measure: null, selM: null });
 
   const panel = (
     <SitePanelAside label="חלונית">
@@ -65,6 +71,7 @@ export function SiteView({ project }: { project: SProject }) {
             </div>
           )}
           <ActiveToolPanel />
+          <SiteMeasurePanel projectId={project.id} d={d} model={model} setData={setData} src={measured} />
           {ui.sel.length ? <PropertiesPanel project={project} model={model} setData={setData} /> : (
             <>
               <LibraryPanel />
@@ -106,10 +113,10 @@ export function SiteView({ project }: { project: SProject }) {
             {tab === '3d' ? <Site3D project={project} model={model} setData={setData} /> : (
               ui.split && tab === 'plan' ? (
                 <div className="split">
-                  <div><PlanEditor project={project} model={model} contours={cont} mode="plan" setData={setData} /></div>
+                  <div><PlanEditor project={project} model={model} contours={cont} mode="plan" setData={setData} measuring={measured} /></div>
                   <div className="hidden-mobile"><Site3D project={project} model={model} setData={setData} compact /></div>
                 </div>
-              ) : <PlanEditor project={project} model={model} contours={tab === 'topo' || d.terrain.showContours ? cont : null} mode={tab === 'topo' ? 'topo' : 'plan'} setData={setData} />
+              ) : <PlanEditor project={project} model={model} contours={tab === 'topo' || d.terrain.showContours ? cont : null} mode={tab === 'topo' ? 'topo' : 'plan'} setData={setData} measuring={measured} />
             )}
           </section>
         </div>

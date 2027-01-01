@@ -25,7 +25,7 @@ import { modelsReady, pictureSolid } from '../../render6/buildingScene';
 import { surroundedPicture } from '../../render6/sheetPicture';
 import { BModeToggle, BPanelAside } from './Panels';
 import { bSectionTitle } from './SectionsTab';
-import { setMeasureView } from '../measure/MeasurePanel';
+import { setMeasureView } from '../measure/host';
 import type { SetB } from './PlanEditor';
 
 type BProject = Extract<Project, { type: 'building' }>;

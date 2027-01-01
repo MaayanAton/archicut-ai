@@ -5,6 +5,7 @@ import { v2 } from '../geometry/vec';
 import { DEFAULT_LAYERS, isKnownKind, lib } from './library';
 import { SITE_SCHEMA, type SheetInfo, type SiteData, type SiteElement, type SiteLayer, type TerrainData } from './types';
 import { cleanCameras, cleanViz } from '../building/migrate';
+import { cleanMeasures } from '../measure/model';
 
 export const emptyInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
 
@@ -102,5 +103,12 @@ export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
   // 6.0: view settings and saved cameras of the 3D view (optional).
   if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
   if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
+  // 6.1: the unit of lengths, and measurements.
+  if ('units' in raw && raw.units !== 'cm') delete data.units;
+  if ('measures' in raw) {
+    const secs = new Set(data.sections.map((s) => s.id)), ms = cleanMeasures(raw.measures, (x) => x.sectionId === undefined || secs.has(x.sectionId));
+    if (ms?.length) data.measures = ms; else delete data.measures;
+  }
+  if ('measureView' in raw) { if (isObj(raw.measureView) && raw.measureView.hide === true) data.measureView = { hide: true }; else delete data.measureView; }
   return { data, dropped };
 }

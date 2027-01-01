@@ -17,3 +17,14 @@ export function useStill(): Still {
     return <g key={name} transform={`translate(${o.x} ${o.y}) scale(${ctx.k / k})`}>{hit.node}</g>;
   };
 }
+
+/** The same, for drawings with text and lines that keep their size on the screen: drawn again whenever the view changes, but not while only the pointer moves. */
+export function useSame(): Still {
+  const kept = useRef(new Map<string, { of: unknown[]; node: ReactNode }>());
+  return (name, of, ctx, draw) => {
+    const o = ctx.T(v2(0, 0)), now = [...of, ctx.k, ctx.bw, o.x, o.y];
+    let hit = kept.current.get(name);
+    if (!hit || hit.of.length !== now.length || hit.of.some((x, i) => x !== now[i])) kept.current.set(name, (hit = { of: now, node: draw(ctx) }));
+    return <g key={name}>{hit.node}</g>;
+  };
+}

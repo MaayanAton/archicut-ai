@@ -27,7 +27,7 @@ import { Building3D } from './Building3D';
 import { SectionsTab } from './SectionsTab';
 import { SheetsTab } from './SheetsTab';
 import { SmartDesignPanel } from './Design6';
-import { MeasurePanel } from '../measure/MeasurePanel';
+import { BldMeasurePanel } from './measureHost';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { useProjectUnits } from '../units';
 import { useBldUi, type BTab, type BTool } from './bldUi';
@@ -130,7 +130,7 @@ export function BuildingView({ project }: { project: BProject }) {
 
   const toolPanel = (): ReactNode => {
     const t = ui.tool;
-    if (t.t === 'measure') return <MeasurePanel d={d} setData={setData} list={levelMeasures(d, model, levelId)} look={buildingLook(d, model)} inSection={false} />;
+    if (t.t === 'measure') return <BldMeasurePanel d={d} setData={setData} projectId={project.id} list={levelMeasures(d, model, levelId)} look={buildingLook(d, model)} inSection={false} />;
     if (t.t === 'wall') return <WallToolPanel />;
     if (t.t === 'opening') return <><OpeningPresets /><OpeningPalette /></>;
     if (t.t === 'floorZone') return (

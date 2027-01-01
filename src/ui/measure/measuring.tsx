@@ -7,10 +7,9 @@ import type { Vec2 } from '../../geometry/vec';
 import { v2 } from '../../geometry/vec';
 import type { ViewCtx } from '../../drawing/viewport';
 import { anchorsFor, type NamedLine } from '../../measure/anchor';
-import { autoOffset, measureGeo, measureHandles, measureHit, measureKind, type Looked, type Measure, type MeasureKind } from '../../measure/model';
+import { autoOffset, type DrawnMeasure, measureGeo, measureHandles, measureHit, measureKind, type Looked, type Measure, type MeasureKind } from '../../measure/model';
 import { renderMeasure } from '../../measure/render';
 import { measureSnap, type SnapAt, type SnapGeo } from '../../measure/snap';
-import type { DrawnMeasure } from '../../building/measures';
 import { add, dist, dot, mul, norm, perpL, sub } from '../../site/poly';
 import type { Units } from '../../site/units';
 import { toast } from '../common';
@@ -31,13 +30,15 @@ export interface MeasureSheet {
   /** The room or item under a point, and where its label goes; or why there is none. */
   pick: (kind: 'room' | 'item', p: Vec2, tol: number) => { ref: string; at: Vec2; off?: number } | { error: string };
   look: (m: Measure) => Looked | null;
+  /** The height of the ground at a point of a site's plan. */
+  level?: (p: Vec2) => number;
   onAdd: (m: Pick<Measure, 'kind' | 'pts' | 'on' | 'ref' | 'off'>) => void;
 }
 
 /** What the side panel shows about the measurement being made. */
 export const useMeasureLive = create<{ n: number; kind: MeasureKind | null; values: { label: string; text: string }[] }>(() => ({ n: 0, kind: null, values: [] }));
 
-const NEED: Record<MeasureKind, number> = { dist: 2, path: 0, rect: 2, area: 0, angle: 3, room: 1, item: 1 };
+const NEED: Record<MeasureKind, number> = { dist: 2, path: 0, rect: 2, area: 0, angle: 3, room: 1, item: 1, slope: 2 };
 
 export function useMeasuring(kind: MeasureKind | null, sheet: MeasureSheet) {
   const [pts, setPts] = useState<Vec2[]>([]);
@@ -48,7 +49,7 @@ export function useMeasuring(kind: MeasureKind | null, sheet: MeasureSheet) {
 
   const snapAt = (w: Vec2, tol: number, free: boolean) => (free ? { p: w, at: null as SnapAt } : measureSnap(sheet.snap(), w, tol, { from: pts.length ? pts[pts.length - 1] : null, extra: pts, grid: sheet.grid }));
   const draft = (q: Vec2[]): Measure => ({ id: 'draft', levelId: '', kind: kind!, pts: q, ...(kind === 'rect' ? { off: 300 } : {}) });
-  const geoOf = (q: Vec2[]) => (!kind || q.length < 2 ? null : measureGeo(q.length === 2 && kind === 'area' ? { ...draft(q), kind: 'path' } : q.length === 2 && kind === 'angle' ? { ...draft(q), kind: 'dist' } : draft(q), { units: sheet.units, vertical: sheet.vertical }));
+  const geoOf = (q: Vec2[]) => (!kind || q.length < 2 ? null : measureGeo(q.length === 2 && kind === 'area' ? { ...draft(q), kind: 'path' } : q.length === 2 && kind === 'angle' ? { ...draft(q), kind: 'dist' } : draft(q), { units: sheet.units, vertical: sheet.vertical, level: sheet.level }));
 
   const shown = kind && hover && pts.length && !(pts.length && dist(hover.p, pts[pts.length - 1]) < 1) ? [...pts, hover.p] : pts;
   const live = geoOf(shown);

@@ -4,10 +4,10 @@
 
 import { fmt, type Vec2, v2 } from '../geometry/vec';
 import { add, centroid, closestOnSegment, dist, mul, norm, perpL, pointInPoly, polyArea, polylineLength, signedArea, sub } from '../site/poly';
-import { dimText, fmtArea, fmtLenU, type Units } from '../site/units';
+import { dimText, fmtArea, fmtLenU, fmtLevel, type Units } from '../site/units';
 import { type Anchor, type LineOf, resolvePoint } from './anchor';
 
-export type MeasureKind = 'dist' | 'path' | 'rect' | 'area' | 'angle' | 'room' | 'item';
+export type MeasureKind = 'dist' | 'path' | 'rect' | 'area' | 'angle' | 'room' | 'item' | 'slope';
 
 export interface Measure {
   id: string;
@@ -18,7 +18,7 @@ export interface Measure {
   kind: MeasureKind;
   /**
    * dist: both ends. path: its points. rect: two opposite corners. area: its corners. angle: the corner, then a point
-   * on each side. room, item: one point (where the label stands), and ref.
+   * on each side. slope (sites): two points on the ground. room, item: one point (where the label stands), and ref.
    */
   pts: Vec2[];
   /** The edges each point sits on: the point follows them when the plan changes. */
@@ -35,7 +35,8 @@ export interface Measure {
   locked?: boolean;
 }
 
-export const MEASURE_KINDS: { id: MeasureKind; label: string; steps: string[]; inSection: boolean }[] = [
+export interface KindInfo { id: MeasureKind; label: string; steps: string[]; inSection: boolean }
+export const MEASURE_KINDS: KindInfo[] = [
   { id: 'dist', label: 'מרחק', steps: ['לחצי על הנקודה הראשונה.', 'לחצי על הנקודה השנייה, או הקלידי מרחק ולחצי Enter.'], inSection: true },
   { id: 'path', label: 'רצף מידות', steps: ['לחצי על הנקודה הראשונה.', 'לחצי על הנקודות הבאות. לחיצה נוספת על הנקודה האחרונה (או Enter) מסיימת.'], inSection: true },
   { id: 'rect', label: 'אורך ורוחב', steps: ['לחצי על פינה אחת.', 'לחצי על הפינה הנגדית.'], inSection: true },
@@ -44,7 +45,16 @@ export const MEASURE_KINDS: { id: MeasureKind; label: string; steps: string[]; i
   { id: 'angle', label: 'זווית', steps: ['לחצי על פינת הזווית (הקודקוד).', 'לחצי על נקודה בצלע הראשונה.', 'לחצי על נקודה בצלע השנייה.'], inSection: true },
   { id: 'item', label: 'פריט', steps: ['לחצי על קיר, פתח, רהיט, מדרגות או גג: האורך, הרוחב והגובה שלו.'], inSection: true },
 ];
-export const measureKind = (k: MeasureKind) => MEASURE_KINDS.find((x) => x.id === k)!;
+const kindOf = (k: MeasureKind) => MEASURE_KINDS.find((x) => x.id === k)!;
+/** What is measured in a site: whole surfaces instead of rooms, and slopes of the ground. */
+export const SITE_KINDS: KindInfo[] = [
+  kindOf('dist'), kindOf('path'), kindOf('rect'), kindOf('area'),
+  { id: 'room', label: 'משטח שלם', steps: ['לחצי בתוך מגרש, מדשאה, רחבה, אזור או בריכה: השטח וההיקף מתעדכנים לבד כשהצורה משתנה.'], inSection: false },
+  kindOf('angle'),
+  { id: 'slope', label: 'שיפוע', steps: ['לחצי על הנקודה הראשונה.', 'לחצי על הנקודה השנייה: יוצגו המרחק, הפרש הגובה והשיפוע של הקרקע.'], inSection: false },
+  { id: 'item', label: 'פריט', steps: ['לחצי על גדר, קיר, מבנה, עץ, ספסל או כל פריט אחר: המידות והגובה שלו.'], inSection: true },
+];
+export const measureKind = (k: MeasureKind, kinds = MEASURE_KINDS): KindInfo => kinds.find((x) => x.id === k) ?? SITE_KINDS.find((x) => x.id === k)!;
 
 /** What is known about a measured room or item in the drawing. */
 export interface Looked {
@@ -65,9 +75,25 @@ export interface MeasureGeo {
   arc: { c: Vec2; a0: number; a1: number; reach: number } | null;
   rays: [Vec2, Vec2][];
   label: { p: Vec2; lines: string[]; head: number } | null;
+  /** A slope: the head of its arrow, which points downhill, and the levels at its ends. */
+  arrow?: { from: Vec2; to: Vec2 };
+  marks?: { p: Vec2; text: string }[];
   values: { label: string; text: string }[];
   /** The main value, for lists. */
   main: string;
+}
+
+/** A measurement as it is now: its points on their edges, and what to draw. geo is null when its item was deleted. */
+export interface DrawnMeasure { m: Measure; geo: MeasureGeo | null }
+
+/** What happens at an end of a distance when its number changes. D: the kind of project. */
+export interface Change<D> {
+  id: string;
+  label: string;
+  /** In words, for the side panel. */
+  note: string;
+  /** The project with the distance set to mm, or why it cannot be. */
+  apply: (mm: number) => D | string;
 }
 
 /** A point inside a polygon, as far as possible from its edges: a good place for a label. */
@@ -92,9 +118,16 @@ export function angleOf(pts: Vec2[]): number {
   return (d * 180) / Math.PI;
 }
 
-/** Works out what to draw. look: finds the measured room or item (null when it no longer exists). vertical: a section. */
-export function measureGeo(m: Measure, o: { units: Units; vertical?: boolean; look?: (m: Measure) => Looked | null }): MeasureGeo | null {
+/** How steep the ground is from a to b, for the panel. */
+const steep = (L: number, dz: number) => (L < 1 ? '–' : `\u200e${fmt((Math.abs(dz) / L) * 100, 1)}%${Math.abs(dz) > 1 ? ` (1:${fmt(L / Math.abs(dz), 1)})` : ''}`);
+
+/**
+ * Works out what to draw. look: finds the measured room or item (null when it no longer exists). vertical: a section.
+ * level: the height of the ground at a point of a site's plan.
+ */
+export function measureGeo(m: Measure, o: { units: Units; vertical?: boolean; look?: (m: Measure) => Looked | null; level?: (p: Vec2) => number }): MeasureGeo | null {
   const U = o.units, V = !!o.vertical;
+  const signed = (mm: number) => `\u200e${mm > 0.5 ? '+' : mm < -0.5 ? '−' : ''}${fmtLenU(Math.abs(mm), U)}`;
   const geo = (p: Partial<MeasureGeo>): MeasureGeo => ({ dims: [], outline: null, closed: false, arc: null, rays: [], label: null, values: [], main: '', ...p });
   const nm = m.name?.trim();
   const named = (t: string) => (nm ? `${nm} ${t}` : t);
@@ -106,11 +139,14 @@ export function measureGeo(m: Measure, o: { units: Units; vertical?: boolean; lo
       const slanted = dx > 0.5 && dy > 0.5;
       let ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
       ang = ang < 0 ? ang + 180 : ang;
+      // On the plan of a site: how much higher the ground is at the other end.
+      const rise = o.level && !V ? o.level(b) - o.level(a) : 0;
       return geo({
         dims: [{ a, b, off: m.off ?? 0, text: named(dimText(L, U)) }], main: fmtLenU(L, U),
         values: [
           { label: V && dx <= 0.5 ? 'גובה' : V && dy <= 0.5 ? 'רוחב' : 'מרחק', text: fmtLenU(L, U, 3) },
           ...(slanted ? [{ label: V ? 'מרחק אופקי' : 'בכיוון האופקי', text: fmtLenU(dx, U, 3) }, { label: V ? 'הפרש גובה' : 'בכיוון האנכי', text: fmtLenU(dy, U, 3) }, { label: 'זווית הקו', text: deg(ang) }] : []),
+          ...(Math.abs(rise) > 1 && L > 1 ? [{ label: 'הפרש גובה בקרקע', text: signed(rise) }, { label: 'שיפוע בקרקע', text: steep(L, rise) }] : []),
         ],
       });
     }
@@ -146,6 +182,16 @@ export function measureGeo(m: Measure, o: { units: Units; vertical?: boolean; lo
       if ((ccw > Math.PI) !== !!m.outer) [a0, a1] = [a1, a0];
       if (a1 < a0) a1 += 2 * Math.PI;
       return geo({ arc: { c, a0, a1, reach: Math.min(dist(c, a), dist(c, b)) }, rays: [[c, a], [c, b]], main: deg(v), values: [{ label: 'זווית', text: deg(v) }, { label: m.outer ? 'הזווית הפנימית' : 'הזווית החיצונית', text: deg(360 - v) }], label: { p: c, lines: [named(deg(v))], head: 1 } });
+    }
+    case 'slope': {
+      const [a, b] = m.pts;
+      if (!a || !b || !o.level) return null;
+      const L = dist(a, b), za = o.level(a), zb = o.level(b), dz = zb - za, text = L < 1 ? '–' : `\u200e${fmt((Math.abs(dz) / L) * 100, 1)}%`;
+      return geo({
+        rays: [[a, b]], ...(Math.abs(dz) > 1 && L > 1 ? { arrow: dz > 0 ? { from: b, to: a } : { from: a, to: b } } : {}), marks: [{ p: a, text: fmtLevel(za) }, { p: b, text: fmtLevel(zb) }],
+        label: { p: mul(add(a, b), 0.5), lines: [...(nm ? [nm] : []), Math.abs(dz) > 1 ? `שיפוע ${text}` : 'מישורי'], head: nm ? 1 : 0 }, main: text,
+        values: [{ label: 'שיפוע', text: steep(L, dz) }, { label: 'הפרש גובה', text: signed(dz) }, { label: 'מרחק אופקי', text: fmtLenU(L, U, 3) }, { label: 'גובה בנקודה הראשונה', text: fmtLevel(za) }, { label: 'גובה בנקודה השנייה', text: fmtLevel(zb) }],
+      });
     }
     case 'room': case 'item': {
       const l = o.look?.(m);
@@ -217,7 +263,7 @@ const isV = (p: unknown): p is Vec2 => !!p && typeof p === 'object' && Number.is
 /** Keeps the valid measurements of a stored project. ok: does the level or the section exist? */
 export function cleanMeasures(raw: unknown, ok: (m: Measure) => boolean): Measure[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const need: Record<MeasureKind, number> = { dist: 2, path: 2, rect: 2, area: 3, angle: 3, room: 1, item: 1 };
+  const need: Record<MeasureKind, number> = { dist: 2, path: 2, rect: 2, area: 3, angle: 3, room: 1, item: 1, slope: 2 };
   const out: Measure[] = [];
   for (const x of raw as Measure[]) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !(x.kind in need) || !Array.isArray(x.pts) || x.pts.length < need[x.kind] || !x.pts.every(isV)) continue;

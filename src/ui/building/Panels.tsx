@@ -28,7 +28,8 @@ import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
 import { DoorProps61, OpenState } from './Door61';
 import { SlabRail, StairPanel } from './Stairs61';
-import { MeasureProps, UnitsToggle } from '../measure/MeasurePanel';
+import { UnitsToggle } from '../measure/MeasurePanel';
+import { BldMeasureProps } from './measureHost';
 import type { Measure } from '../../measure/model';
 import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { isCurved, openingRise } from '../../building/wall4';
@@ -514,7 +515,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'furniture': return <FurnProps f={el as Furniture} project={project} setData={setData} adv={adv} />;
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
       case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
-      case 'measure': { const m = levelMeasures(d, model, (el as Measure).levelId).find((x) => x.m.id === el.id); return m ? <MeasureProps key={el.id} d={d} model={model} setData={setData} drawn={m} look={buildingLook(d, model)} projectId={project.id} /> : null; }
+      case 'measure': { const m = levelMeasures(d, model, (el as Measure).levelId).find((x) => x.m.id === el.id); return m ? <BldMeasureProps key={el.id} d={d} model={model} setData={setData} drawn={m} look={buildingLook(d, model)} projectId={project.id} /> : null; }
       default: return <OtherProps id={el.id} type={type} project={project} setData={setData} adv={adv} />;
     }
   })();

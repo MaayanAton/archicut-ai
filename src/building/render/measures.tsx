@@ -3,14 +3,12 @@
 import type { ReactNode } from 'react';
 import { Dimension } from '../../drawing/dimension';
 import type { ViewCtx } from '../../drawing/viewport';
-import { renderMeasure } from '../../measure/render';
+import { renderMeasures } from '../../measure/render';
 import { dist } from '../../site/poly';
 import { dimText } from '../../site/units';
 import type { BuildingModel } from '../model';
-import { autoDims, levelMeasures, type DrawnMeasure } from '../measures';
+import { autoDims, levelMeasures } from '../measures';
 import type { BuildingData } from '../types';
-
-export const renderMeasures = (list: DrawnMeasure[], ctx: ViewCtx, selected?: Set<string>): ReactNode[] => list.map((x) => (x.geo && !x.m.hidden ? renderMeasure(x.m, x.geo, ctx, { selected: selected?.has(x.m.id) }) : null));
 
 /** Automatic dimensions and measurements of a level (nothing when the project hides them). */
 export function renderPlanDims(d: BuildingData, m: BuildingModel, levelId: string, ctx: ViewCtx, selected?: Set<string>): ReactNode {

@@ -17,7 +17,11 @@ import { renderSitePlan, renderSectionMarks, SELECT_COLOR } from '../../site/ren
 import type { SiteModel } from '../../site/section';
 import { nextSectionLabel } from '../../site/section';
 import { slopeBetween, type Contour } from '../../site/terrain';
-import { fmtLevel, fmtM, fmtSlope, mToStr, parseMetersToMm } from '../../site/units';
+import { dimText, fmtLenU, fmtLevel, fmtM, fmtSlope, mToStr, parseMetersToMm, UNIT_LABEL } from '../../site/units';
+import { SITE_KINDS } from '../../measure/model';
+import { renderMeasures } from '../../measure/render';
+import { type MeasureSource, useMeasureLayer } from '../measure/layer';
+import { useSame } from '../still';
 import { useSiteUi, type SiteTool } from './siteUi';
 import { MField } from './fields';
 
@@ -69,6 +73,8 @@ interface Props {
   setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void;
   /** 6.1: the place where the garden of a house is drawn. */
   stage?: Stage;
+  /** 6.1: the measurements of this plan. */
+  measuring?: MeasureSource;
 }
 
 type Drag =
@@ -80,21 +86,24 @@ type Drag =
   | { t: 'secEnd'; id: string; which: 'a' | 'b' }
   | { t: 'marquee'; start: Vec2; cur: Vec2; add: boolean };
 
-export function PlanEditor({ project, model, contours, mode, setData, stage }: Props) {
+export function PlanEditor({ project, model, contours, mode, setData, stage, measuring }: Props) {
   const d = project.data;
   const ui = useSiteUi();
-  const { tool, sel, areaMode } = ui;
+  const { tool, sel, areaMode } = ui, units = measuring?.sheet.units ?? 'm';
+  const ms = useMeasureLayer(mode === 'plan' ? measuring ?? null : null, { kind: tool.t === 'measure' ? tool.kind ?? null : null, kinds: SITE_KINDS, choosing: tool.t === 'select', sel: ui.selM, select: ui.selectMeasure });
+  /** A tool for measurements that are kept; beside a section it measures there, not here. */
+  const keeps = tool.t === 'measure' && !!tool.kind;
   const [draft, setDraft] = useState<Vec2[]>([]);
   const [hover, setHover] = useState<{ p: Vec2; kind: SnapKind } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dialog, setDialog] = useState<null | { t: 'hpoint'; p: Vec2 } | { t: 'mound'; p: Vec2 } | { t: 'text'; p: Vec2 } | { t: 'calib'; a: Vec2; b: Vec2 }>(null);
-  const kRef = useRef(1);
+  const kRef = useRef(1), same = useSame();
   const downAt = useRef<Vec2 | null>(null);
 
   const layerOf = useMemo(() => new Map(d.layers.map((l) => [l.id, l])), [d.layers]);
   const editable = useMemo(() => d.elements.filter((e) => { const l = layerOf.get(e.layer); return l?.visible !== false && !l?.locked; }), [d.elements, layerOf]);
   const visibleEls = useMemo(() => d.elements.filter((e) => layerOf.get(e.layer)?.visible !== false), [d.elements, layerOf]);
-  const selSet = useMemo(() => new Set(sel), [sel]);
+  const selSet = useMemo(() => new Set(sel), [sel]), selMs = useMemo(() => new Set(ui.selM ? [ui.selM] : []), [ui.selM]);
   const selected = d.elements.filter((e) => selSet.has(e.id));
   const single = selected.length === 1 ? selected[0] : null;
   const tolW = () => SNAP_PX / kRef.current;
@@ -203,6 +212,8 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
     down: (e: React.PointerEvent, w: Vec2) => {
       if (e.button === 2) return false;
       const alt = e.altKey;
+      if (ms.down(e, w, kRef.current)) return true;
+      if (keeps) return false;
       if (tool.t === 'select') {
         // Handles first.
         for (const h of handles()) if (dist(h.p, w) < tolW()) {
@@ -256,6 +267,7 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
     },
     move: (e: React.PointerEvent, w: Vec2) => {
       const alt = e.altKey;
+      if (ms.move(e, w, kRef.current) || keeps) return;
       if (!drag) { setHover(snap(w, undefined, alt)); return; }
       if (drag.t === 'marquee') { setDrag({ ...drag, cur: w }); return; }
       if (drag.t === 'move') {
@@ -298,6 +310,7 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
       }
     },
     up: (_e: React.PointerEvent, w: Vec2) => {
+      if (ms.up() || keeps) return;
       if (drag?.t === 'marquee') {
         const b: Box = { minX: Math.min(drag.start.x, drag.cur.x), minY: Math.min(drag.start.y, drag.cur.y), maxX: Math.max(drag.start.x, drag.cur.x), maxY: Math.max(drag.start.y, drag.cur.y) };
         if ((b.maxX - b.minX) * kRef.current < 4 && (b.maxY - b.minY) * kRef.current < 4) { ui.select(drag.add ? sel : []); if (!drag.add) stage?.miss?.(w, tolW()); } else {
@@ -315,7 +328,7 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
         if (dist(s.p, start) * kRef.current > 12) place(s.p);
       }
     },
-    hover: (w: Vec2 | null) => setHover(w && tool.t !== 'select' ? snap(w) : null),
+    hover: (w: Vec2 | null) => { ms.hover(w, kRef.current); setHover(w && tool.t !== 'select' && !keeps ? snap(w) : null); },
   };
 
   // ---------- drawing the overlays ----------
@@ -338,7 +351,7 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
           const a = draft[0];
           out.push(poly([a, v2(h.x, a.y), h, v2(a.x, h.y)], true, 'rect'));
           const q = T(v2((a.x + h.x) / 2, Math.max(a.y, h.y)));
-          out.push(<text key="rl" x={q.x} y={q.y - 10} fontSize={13} fill={col} textAnchor="middle" fontFamily="Rubik" stroke="#fff" strokeWidth={3} paintOrder="stroke">{`${mToStr(Math.abs(h.x - a.x))} × ${mToStr(Math.abs(h.y - a.y))} מ׳`}</text>);
+          out.push(<text key="rl" x={q.x} y={q.y - 10} fontSize={13} fill={col} textAnchor="middle" fontFamily="Rubik" stroke="#fff" strokeWidth={3} paintOrder="stroke">{`${dimText(Math.abs(h.x - a.x), units)} × ${dimText(Math.abs(h.y - a.y), units)} ${UNIT_LABEL[units]}`}</text>);
         } else {
           out.push(poly([...draft, h], L.geom === 'area' && draft.length >= 2, 'dr'));
           if (L.geom === 'line' && prm(makeElement(tool.kind, { type: 'line', pts: [], curved: false }, 'x'), 'width') > 0) {
@@ -352,10 +365,10 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
     if (draft.length && h) {
       const a = draft[draft.length - 1];
       const A = T(a), H = T(h);
-      out.push(<text key="len" x={(A.x + H.x) / 2} y={(A.y + H.y) / 2 - 10} fontSize={13} fill={col} textAnchor="middle" fontFamily="Rubik" stroke="#fff" strokeWidth={3} paintOrder="stroke">{fmtM(dist(a, h))}</text>);
+      out.push(<text key="len" x={(A.x + H.x) / 2} y={(A.y + H.y) / 2 - 10} fontSize={13} fill={col} textAnchor="middle" fontFamily="Rubik" stroke="#fff" strokeWidth={3} paintOrder="stroke">{fmtLenU(dist(a, h), units)}</text>);
     }
     draft.forEach((p, i) => { const s = T(p); out.push(<circle key={`d${i}`} cx={s.x} cy={s.y} r={4} fill={col} />); });
-    if (h && tool.t !== 'select') {
+    if (h && tool.t !== 'select' && !keeps) {
       const s = T(h);
       out.push(hover?.kind === 'point'
         ? <rect key="snap" x={s.x - 6} y={s.y - 6} width={12} height={12} fill="none" stroke="#e8590c" strokeWidth={2} />
@@ -443,17 +456,19 @@ export function PlanEditor({ project, model, contours, mode, setData, stage }: P
               {stage?.under?.(ctx)}
               {d.grid.show && (!stage || d.grid.size * ctx.k >= 6) && renderGrid(d.grid.size, ctx, viewBox(toWorld, size))}
               {bgShown && renderBackground(bgShown, bgCtx(ctx))}
-              {renderSitePlan(d, model, ctx, { selected: selSet, contours, showPoints: mode === 'topo' || d.terrain.showPoints, showSections: mode !== 'sections', fade: mode === 'topo' })}
+              {same('plan', [d, model, selSet, contours, mode, units], ctx, (c) => renderSitePlan(d, model, c, { selected: selSet, contours, showPoints: mode === 'topo' || d.terrain.showPoints, showSections: mode !== 'sections', fade: mode === 'topo', dimText: (mm) => dimText(mm, units) }))}
               {stage?.over?.(ctx)}
+              {mode === 'plan' && measuring && !measuring.hide && <g data-testid="plan-dims">{renderMeasures(measuring.list, ctx, selMs)}</g>}
               {mode === 'sections' && renderSectionMarks(d.sections, ctx, ui.selSection)}
               {preview(ctx)}
+              {ms.over(ctx)}
             </>
           );
         }}
       />
       <div className="hint-bar" aria-live="polite">
-        {Icons.info}<span style={{ flex: 1 }}>{toolHint(tool, draft.length, areaMode)}</span>
-        {tool.t !== 'select' && ui.advanced && <CoordInput onEnter={typePoint} />}
+        {ms.hint ?? <>{Icons.info}<span>{toolHint(tool, draft.length, areaMode)}</span></>}<span style={{ flex: 1 }} />
+        {tool.t !== 'select' && !keeps && ui.advanced && <CoordInput onEnter={typePoint} />}
         {canFinish && <button className="btn sm primary" onClick={() => finishDraft()}>סיום</button>}
         {draft.length > 0 && <button className="btn sm" onClick={() => setDraft([])}>ביטול</button>}
         {tool.t !== 'select' && draft.length === 0 && <button className="btn sm" onClick={() => ui.setTool({ t: 'select' })}>סיום הכלי</button>}

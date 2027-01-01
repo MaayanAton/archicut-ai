@@ -18,7 +18,9 @@ import { areaTable, elementCenter, measures, rotateEl, selectionCenter, translat
 import { elementOutline } from '../../site/outline';
 import { localToWorld } from '../../site/poly';
 import { baseLevel } from '../../site/prims';
-import { fmtArea, fmtLevel, fmtM, mToStr } from '../../site/units';
+import { fmtArea, fmtLenU, fmtLevel, fmtM, mToStr } from '../../site/units';
+import { UnitsToggle } from '../measure/MeasurePanel';
+import { useUnits } from '../units';
 import { ZSOURCE_LABELS } from '../../site/terrain';
 import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
@@ -164,7 +166,7 @@ export function ActiveToolPanel() {
 /** garden: of a house, which has no layers and only one plot (6.1). */
 export function PropertiesPanel({ project, model, setData, garden = false }: { project: SProject; model: SiteModel; setData: SetData; garden?: boolean }) {
   const d = project.data;
-  const { sel, advanced } = useSiteUi();
+  const { sel, advanced } = useSiteUi(), units = useUnits((s) => s.units);
   const els = d.elements.filter((e) => sel.includes(e.id));
   if (!els.length) return null;
   const upd = (id: string, fn: (e: SiteElement) => SiteElement, record = true) => setData((dd) => ({ ...dd, elements: dd.elements.map((x) => (x.id === id ? fn(x) : x)) }), record);
@@ -227,9 +229,9 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
       )}
       {(ms.area !== undefined || ms.length !== undefined) && (
         <div className="measures">
-          {ms.length !== undefined && <div><span>אורך</span><b className="num">{fmtM(ms.length)}</b></div>}
+          {ms.length !== undefined && <div><span>אורך</span><b className="num">{fmtLenU(ms.length, units)}</b></div>}
           {ms.area !== undefined && <div><span>שטח</span><b className="num">{fmtArea(ms.area)}</b></div>}
-          {ms.perimeter !== undefined && <div><span>היקף</span><b className="num">{fmtM(ms.perimeter)}</b></div>}
+          {ms.perimeter !== undefined && <div><span>היקף</span><b className="num">{fmtLenU(ms.perimeter, units)}</b></div>}
         </div>
       )}
       {L.fields.length > 0 && (
@@ -410,7 +412,8 @@ export function SettingsPanel({ project, model, setData }: { project: SProject; 
   return (
     <>
       <div className="panel-section">
-        <h3>רשת והצמדה</h3>
+        <h3>רשת, הצמדה ויחידות</h3>
+        <div className="field"><span>יחידות מידה בפרויקט</span><UnitsToggle d={d} setData={setData} /></div>
         <div className="row">
           <Check checked={d.grid.show} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, show: v } }))}>רשת</Check>
           <Check checked={d.grid.snap} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, snap: v } }))}>הצמדה לרשת</Check>

@@ -2,13 +2,15 @@
 
 import { create } from 'zustand';
 import type { Vec2 } from '../../geometry/vec';
+import type { MeasureKind } from '../../measure/model';
 
 export type SiteTab = 'plan' | '3d' | 'topo' | 'sections' | 'sheets';
 
 export type SiteTool =
   | { t: 'select' }
   | { t: 'place'; kind: string }
-  | { t: 'measure' }
+  /** kind (6.1): a measurement that is kept with the drawing; without it, the slope between two points is only shown. */
+  | { t: 'measure'; kind?: MeasureKind }
   | { t: 'hpoint' }
   | { t: 'mound' }
   | { t: 'section' }
@@ -23,6 +25,8 @@ interface SiteUi {
   tab: SiteTab;
   tool: SiteTool;
   sel: string[];
+  /** 6.1: the measurement that is chosen. */
+  selM: string | null;
   selHp: string | null;
   selMound: string | null;
   selSection: string | null;
@@ -36,6 +40,7 @@ interface SiteUi {
   reset(projectId: string): void;
   setTool(t: SiteTool): void;
   select(ids: string[]): void;
+  selectMeasure(id: string | null): void;
 }
 
 const ADV_KEY = 'archicut-site-advanced';
@@ -46,6 +51,7 @@ export const useSiteUi = create<SiteUi>((set, get) => ({
   tab: 'plan',
   tool: { t: 'select' },
   sel: [],
+  selM: null,
   selHp: null,
   selMound: null,
   selSection: null,
@@ -59,10 +65,11 @@ export const useSiteUi = create<SiteUi>((set, get) => ({
   scatterPreview: null,
   reset(projectId) {
     if (get().projectId === projectId) return;
-    set({ projectId, tab: 'plan', tool: { t: 'select' }, sel: [], selHp: null, selMound: null, selSection: null, measure: null, scatterPreview: null });
+    set({ projectId, tab: 'plan', tool: { t: 'select' }, sel: [], selM: null, selHp: null, selMound: null, selSection: null, measure: null, scatterPreview: null });
   },
-  setTool(t) { set({ tool: t, measure: null, ...(t.t !== 'select' ? { sel: [], selHp: null, selMound: null } : {}) }); },
-  select(ids) { set({ sel: ids, selHp: null, selMound: null }); },
+  setTool(t) { set({ tool: t, measure: null, selM: null, ...(t.t !== 'select' ? { sel: [], selHp: null, selMound: null } : {}) }); },
+  select(ids) { set({ sel: ids, selM: null, selHp: null, selMound: null }); },
+  selectMeasure(id) { set({ selM: id, sel: [], selHp: null, selMound: null }); },
 }));
 
 export function setAdvanced(v: boolean) {
