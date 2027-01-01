@@ -92,6 +92,8 @@ vec2 landGrid(vec2 p) {
 vec2 toLand(vec2 d) { return vec2(d.x * landTurn.x + d.y * landTurn.y, d.y * landTurn.x - d.x * landTurn.y); }
 void main() {
   float far = length(vEye);
+  // A strip of water seen exactly from its side has no numbers to go by; one such dot would spoil the light of the whole scene.
+  if (!(far < 1e12)) discard;
   vec3 dir = vEye / far, sun = vec3(toLand(landDir.xy), landDir.z), V = -vec3(toLand(dir.xy), dir.z);
   vec4 g = texture2D(landCol, landGrid(vAt));
   float depth = g.a * 16.0;

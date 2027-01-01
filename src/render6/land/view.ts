@@ -79,7 +79,12 @@ vec4 landFine(vec2 p, vec4 w) {
   LAY(w.x, 0.0, 11.0, 83.0, 0.22, 0.8)
   LAY(w.y, 1.0, 47.0, 390.0, 0.95, 1.0)
   LAY(w.z, 2.0, 122.0, 870.0, 0.85, 0.8)
+#ifdef LAND_TOWN
+  // Bare ground in a town is asphalt and paving: it has a fine grain, without the ripples of sand.
+  LAY(w.w, 3.0, 2.3, 37.0, 0.05, 0.15)
+#else
   LAY(w.w, 3.0, 13.0, 170.0, 0.3, 0.3)
+#endif
   return f;
 }
 /** The second shade turns the colour a little (dry and fresh grass, trees of several kinds). */
@@ -165,7 +170,7 @@ export class FarLand {
   constructor(land: Land, shape: LandShape, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode, turf: NearLand) {
     const L = LEVEL[mode], { na, nr } = L;
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w', ...(mode === 'performance' ? { LAND_SIMPLE: '' } : {}) },
+      vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w', ...(mode === 'performance' ? { LAND_SIMPLE: '' } : {}), ...(shape.kind === 'urban' || shape.kind === 'neighborhood' ? { LAND_TOWN: '' } : {}) },
       uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[TURF[turf.kind].sheet].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landWild: { value: turf.wild }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
     });
     this.uniforms = this.mat.uniforms;

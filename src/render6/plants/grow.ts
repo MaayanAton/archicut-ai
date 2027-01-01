@@ -228,7 +228,7 @@ function pillar(s: PlantSize, seed: number, d: PlantDetail, habit: 'scale' | 'fi
   const outline: Outline = fir ? (t) => Math.pow(Math.max(0, 1 - t), 0.92) * (0.94 + 0.06 * Math.sin(t * 40)) + 0.015 : habit === 'broad' ? (t) => Math.pow(Math.sin(Math.PI * Math.min(1, 0.07 + t * 0.93) ** 0.7), 0.7) : (t) => Math.pow(Math.sin(Math.PI * Math.min(1, 0.10 + t * 0.9) ** 0.62), 0.8);
   const size = fir ? Math.max(420, Math.min(1250, rad * 0.5)) : Math.max(400, Math.min(1100, rad * (habit === 'broad' ? 0.8 : 1.25))), n = Math.min(fir ? [420, 1700, 3600][d] : [360, 1300, 3000][d], Math.max(40, Math.round(((2 * Math.PI * rad * H * 0.62) / (size * size)) * (fir ? [6.5, 15, 24] : habit === 'scale' ? [4.4, 5.2, 9] : [2.6, 5.2, 9])[d])));
   // Far away the sprays of a cypress are few: a dark body inside keeps its stem and the sky behind it out of sight.
-  if (habit === 'scale' && d < 2) ball(leaves, [0, 0, z0 + H * 0.45], rad * 0.66, d ? 10 : 7, [0.2, 0.2, 0.2], 0, (H * 0.45) / (rad * 0.66));
+  if (habit === 'scale' && d < 2) ball(leaves, [0, 0, z0 + H * 0.45], rad * 0.66, d ? 10 : 7, own(DARK), 0, (H * 0.45) / (rad * 0.66));
   for (let i = 0; i < n; i++) {
     const t = (i + R()) / n, o = outline(t), a = i * 2.39996 + R() * 0.5, out: V3 = [Math.cos(a), Math.sin(a), 0], z = size * (0.75 + 0.45 * R()) * (fir ? 0.55 + 0.6 * o : 0.8 + 0.25 * o), q = Math.max(0, o * rad - z * (fir ? 0.72 : 0.24)) * ((fir ? 0.45 : 0.72) + (fir ? 0.55 : 0.28) * R() ** 0.5), at: V3 = [out[0] * q, out[1] * q, z0 + t * H * (fir ? 0.93 : 0.875)], k = habit === 'broad' ? 0.55 : 0.24;
     // A fir: flat boughs, boughs seen from the side, and twigs that hang down in front of them; its tip stands up.

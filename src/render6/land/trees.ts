@@ -263,12 +263,13 @@ export interface Tree { u: number; v: number; h: number; size: number; kind: num
 const choose = <T>(l: [T, number][], x: number): T => { let s = l.reduce((a, b) => a + b[1], 0) * x; for (const [k, w] of l) { s -= w; if (s <= 0) return k; } return l[l.length - 1][0]; };
 
 /** Places for the trees of a landscape, the nearest first. free: whether a place on the flat ground may be used. */
-export function standing(land: Land, far: Pick<FarLand, 'heightAt'>, g: Growth, o: { r0: number; density: number; seed: number; kinds: PlantKind[]; free: (u: number, v: number) => boolean; edge: (a: number) => number }): Tree[] {
+export function standing(land: Land, far: Pick<FarLand, 'heightAt'>, g: Growth, o: { r0: number; density: number; seed: number; kinds: PlantKind[]; free: (u: number, v: number) => boolean; edge: (a: number) => number; /** Places where a house stands. */ built?: (u: number, v: number) => boolean }): Tree[] {
   const R = rng(o.seed * 31 + 3), out: Tree[] = [], taken = new Map<string, [number, number, number][]>(), C = 12;
   const clash = (u: number, v: number, gap: number) => { const i = Math.floor(u / C), j = Math.floor(v / C); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const [x, y, d] of taken.get(`${i + a},${j + b}`) ?? []) if (Math.hypot(x - u, y - v) < (gap + d) / 2) return true; return false; };
   const put = (kind: PlantKind | 'piece', u: number, v: number, tight: number, flat: boolean, inside = false) => {
     const wide = kind === 'piece' ? C * 1000 : GROWN[kind]!.dia, k = 0.72 + 0.5 * R(), gap = Math.min(C, ((wide * k) / 1000) * tight), r = Math.hypot(u, v);
     if (r < 700 && clash(u, v, gap)) return false;
+    if (!flat && o.built?.(u, v)) return false;
     const key = `${Math.floor(u / C)},${Math.floor(v / C)}`; if (r < 740) { const l = taken.get(key); if (l) l.push([u, v, gap]); else taken.set(key, [[u, v, gap]]); }
     const h = flat ? 0 : far.heightAt(u, v), e = 2.5;
     out.push({ u, v, h: h - 0.05, size: k, kind: kind === 'piece' ? o.kinds.length : o.kinds.indexOf(kind), turn: R() * Math.PI * 2, bright: 0.82 + 0.36 * R(), warm: (R() - 0.4) * 0.22, du: flat ? 0 : (far.heightAt(u + e, v) - h) / e, dv: flat ? 0 : (far.heightAt(u, v + e) - h) / e, r, flat, inside });

@@ -131,6 +131,15 @@ const NIGHT_FILL = 0.25;
 /** Land without a landscape: dry grass. */
 const GROUND = new THREE.Color(0.16, 0.15, 0.1);
 
+/** One broken dot (not a number) in the picture of the surroundings would turn the light of everything white: such dots are left out. */
+function soundLight(p: THREE.PMREMGenerator) {
+  p.compileCubemapShader();
+  const m = (p as unknown as { _cubemapMaterial: THREE.ShaderMaterial | null })._cubemapMaterial, was = m?.fragmentShader ?? '', last = was.lastIndexOf('}');
+  if (!m || last < 0) return;
+  m.fragmentShader = `${was.slice(0, last)}\tif (!(gl_FragColor.r + gl_FragColor.g + gl_FragColor.b < 2e5)) gl_FragColor.rgb = vec3(0.0);\n${was.slice(last)}`;
+  m.needsUpdate = true;
+}
+
 export interface LampDef { x: number; y: number; z: number; color: string; power: number; type: 'point' | 'spot' | 'strip'; /** Fades to nothing at this distance, mm (lamps inside a tub). */ range?: number; /** 6.1: the item that holds it, and half its length vector (light strips), mm. */ id?: string; half?: [number, number, number]; /** 6.1: a fire: it burns by day too. */ fire?: boolean; /** 6.1: how far its own body reaches below the light, mm. */ body?: number; /** 6.1: where a spot shines (default: down) or a strip (square to it; default: all round), length 1. */ dir?: [number, number, number]; /** 6.1: half the angle of a spot's light, degrees (default 60). */ cone?: number; /** 6.1: the element that holds the light, when it has several lights. */ item?: string; /** 6.1: that element shades the light (a strip under a cupboard); otherwise the light leaves through it (a bulb in its shade). */ shaded?: boolean; /** 6.1: a strip in a case: how far its light gets, mm. */ within?: number }
 
 /** 6.1: a lamp and the light it gives off (linear, its strength included, before LAMP_I). */
@@ -227,6 +236,7 @@ export class VizEngine {
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.programs = new Programs(this.renderer); this.extras = new Programs(this.renderer);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    soundLight(this.pmrem);
     this.camera = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
     this.farCam.up.set(0, 0, 1);
     this.far.add(this.dome, this.farSun, this.farSun.target, this.farHemi);
@@ -475,7 +485,6 @@ export class VizEngine {
     const { brightness, contrast, saturation, warmth, vignette } = e;
     Object.assign(this.finish.grade, { brightness, contrast, saturation, warmth, vignette });
     this.touchShadows();
-    this.landscape?.setLight(L.night);
     this.updateWindowLights();
     this.updateLamps();
   }
@@ -647,7 +656,6 @@ export class VizEngine {
     this.far.fog = new THREE.FogExp2(0xb9c6d2, 1.6 / fogFar);
     // Over a whole neighbourhood there is air enough to be seen.
     this.scene.fog = R > 90000 || this.around6 ? this.far.fog : null;
-    this.landscape.setLight(this.night);
     this.meadow?.touch();
     this.envDirty = true;
     this.placeSun();
