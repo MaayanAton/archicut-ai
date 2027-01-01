@@ -128,6 +128,30 @@ const P = 'site-plan', S = 'site-section';
   } else check(false, 'the height of the wall can be typed in the section');
   await page.keyboard.press('Escape');
 
+  // ---- the 3D view: the ground and a wall ----
+  await page.getByRole('tab', { name: /תלת/ }).click();
+  const canvas = page.locator('[data-testid="site-3d"] canvas'), card = page.getByTestId('ruler-card'), sizes = async () => (await page.getByTestId('ruler-values').innerText()).replace(/\s+/g, ' ').trim();
+  await canvas.waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="site-3d"] canvas')?.dataset.vp, null, { timeout: 20000 });
+  await page.waitForTimeout(800);
+  const px = async (x, y, h) => {
+    const [m, b] = await Promise.all([canvas.getAttribute('data-vp'), canvas.boundingBox()]);
+    const e = m.split(' ').map(Number), f = (r) => e[r] * x + e[4 + r] * y + e[8 + r] * h + e[12 + r], w = f(3);
+    return { x: b.x + ((f(0) / w + 1) / 2) * b.width, y: b.y + ((1 - f(1) / w) / 2) * b.height };
+  };
+  const click3 = async (x, y, h, dx = 0, dy = 0) => { const p = await px(x, y, h); await page.mouse.move(p.x + dx, p.y + dy); await page.waitForTimeout(140); await page.mouse.click(p.x + dx, p.y + dy); await page.waitForTimeout(160); };
+  await page.keyboard.press('m');
+  check(await card.isVisible(), 'M opens the ruler of the 3D view of a site');
+  await click3(5000, 5000, 250, 4, -3); await click3(15000, 5000, 750, -4, -3);
+  check(/^מרחק 1001\.2 ס״מ מרחק אופקי 1000 ס״מ הפרש גובה 50 ס״מ$/.test(await sizes()), `along the edge of a lawn on a slope (${await sizes()})`);
+  // (From a little farther: the card of the ruler covers that end of the wall.)
+  await page.mouse.move(700, 560); for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 240); await page.waitForTimeout(120); } await page.waitForTimeout(700);
+  await click3(5000, 19900, 1750, 0, 1); await click3(17000, 19900, 2350, 0, 1);
+  check(/^מרחק 1201\.5 ס״מ מרחק אופקי 1200 ס״מ הפרש גובה 60 ס״מ$/.test(await sizes()), `the top of a wall that follows the ground (${await sizes()})`);
+  await shot('measure-site-3d');
+  await page.keyboard.press('Escape');
+  check(await card.count() === 0, 'Escape leaves the ruler');
+
   // ---- hide and show, a sheet and PDF ----
   await page.getByRole('tab', { name: /תוכנית/ }).first().click();
   await page.keyboard.press('m');

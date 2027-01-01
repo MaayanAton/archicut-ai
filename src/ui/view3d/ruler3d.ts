@@ -14,11 +14,14 @@ export type At3 = 'corner' | 'edge' | 'face';
 export interface Snap3 { p: THREE.Vector3; at: At3 }
 export interface Span3 { a: THREE.Vector3; b: THREE.Vector3 }
 
+/** A piece with real corners (or a round one, which only fills space). */
+export type Solid3 = Pick<Extract<BPrim, { t: 'prism' }>, 't' | 'poly' | 'holes' | 'z0' | 'z1' | 'smooth'> | Pick<Extract<BPrim, { t: 'cyl' }>, 't' | 'c' | 'r' | 'z0' | 'z1'>;
+
 type Px = { x: number; y: number };
 const E = 6;
 
 /** Is a point inside one of the pieces? */
-function solidAt(prims: BPrim[], x: number, y: number, z: number): boolean {
+function solidAt(prims: Solid3[], x: number, y: number, z: number): boolean {
   const q = v2(x, y);
   return prims.some((p) => (p.t === 'prism'
     ? z > linAt(p.z0, q) && z < linAt(p.z1, q) && pointInPoly(q, p.poly) && !(p.holes ?? []).some((h) => pointInPoly(q, h))
@@ -29,7 +32,7 @@ function solidAt(prims: BPrim[], x: number, y: number, z: number): boolean {
  * The point meant by the pointer near a hit on a solid: a corner, an edge or the surface itself.
  * screen: where a point is on the screen, or null when it is behind the camera. seen: nothing stands in front of it.
  */
-export function snap3(prims: BPrim[], hit: THREE.Vector3, ray: THREE.Ray, at: Px, screen: (p: THREE.Vector3) => Px | null, seen: (p: THREE.Vector3) => boolean, tol = 12): Snap3 {
+export function snap3(prims: Solid3[], hit: THREE.Vector3, ray: THREE.Ray, at: Px, screen: (p: THREE.Vector3) => Px | null, seen: (p: THREE.Vector3) => boolean, tol = 12): Snap3 {
   const corners: { p: THREE.Vector3; d: number }[] = [], edges: { p: THREE.Vector3; d: number }[] = [];
   const far = (p: THREE.Vector3) => { const s = screen(p); return s ? Math.hypot(s.x - at.x, s.y - at.y) : Infinity; };
   const q = new THREE.Vector3();

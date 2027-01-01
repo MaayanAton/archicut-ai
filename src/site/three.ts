@@ -229,6 +229,8 @@ const groupCache6 = new WeakMap<ElementSolids, { key: string; g: THREE.Group }>(
 
 /** 6.0 look of plants: the element's kind and whether the quality has wind. */
 export interface VegDetail { kind: string; wind: boolean; /** 6.1: the element, and how detailed its plants are. */ e?: SiteElement; detail?: PlantDetail; /** 6.1: make a new object and do not keep it. */ fresh?: boolean; /** 6.1: how detailed the neighbours' houses, the cars and the garden pieces are (-1: far away). */ houses?: HouseDetail | -1 }
+/** 6.1: is an element drawn as the plain pieces of its drawings, so that their corners and edges are what is seen? */
+export const plainShape = (e: SiteElement, s: ElementSolids): boolean => !s.house && !s.car && !s.street && !homeOf(e) && !inYard(e.kind) && !(e.kind in SITE_PLANTS) && s.prims.length <= 80 && s.prims.some((p) => p.t === 'prism' && p.role === 'solid');
 /** 6.1: how finely a house, a car or a piece of the garden is drawn: at the lowest level only the pieces of the garden keep their fine parts. */
 export const piecesAt = (mode: QualityMode, { e, s }: { e: SiteElement; s: ElementSolids }): HouseDetail => (mode === 'pro' ? 2 : mode === 'performance' && (s.house || s.car || e.kind.startsWith('fence') || e.kind === 'railing') ? 0 : 1);
 /** Trimmed shapes keep a smooth outline (only a gentle ripple and the leafy surface). */
@@ -489,7 +491,13 @@ export function siteBounds(model: SiteModel, zMin: number) {
   }
   const c = new THREE.Vector3((dom.minX + dom.maxX) / 2, (dom.minY + dom.maxY) / 2, (zMin + zMax) / 2);
   const R = Math.hypot(dom.maxX - dom.minX, dom.maxY - dom.minY, zMax - zMin) / 2;
-  return { c, R, zMax };
+  // What has to be in a picture of all of it: the corners of the ground, and the tops of what is high.
+  const pts = [v2(dom.minX, dom.minY), v2(dom.maxX, dom.minY), v2(dom.maxX, dom.maxY), v2(dom.minX, dom.maxY)].flatMap((p) => [new THREE.Vector3(p.x, p.y, zMin), new THREE.Vector3(p.x, p.y, model.terrain.z(p))]);
+  for (const it of model.items) {
+    const tops = it.s.prims.filter((p) => p.role !== 'void' && Number.isFinite(primTop(p))), top = Math.max(-Infinity, ...tops.map((p) => primTop(p)));
+    if (top > zMin + 2500) for (const p of elementOutline(it.e)) pts.push(new THREE.Vector3(p.x, p.y, top));
+  }
+  return { c, R, zMax, pts };
 }
 
 export type ViewPreset = 'iso' | 'top' | 'south' | 'north' | 'east' | 'west' | 'persp';

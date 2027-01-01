@@ -47,9 +47,8 @@ import { Studio, type PathDriver } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
 import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
 import { fmtHour } from '../../render6/sun';
-import { UnitsToggle, Values } from '../measure/MeasurePanel';
-import { fmtLenU } from '../../site/units';
-import { Ruler3D, snap3, spanSizes } from './ruler3d';
+import { snap3 } from '../view3d/ruler3d';
+import { RulerCard, useRuler } from '../view3d/RulerCard';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
 import { moveArrow, WalkCard, WalkMap, type WalkSettings } from '../view3d/WalkCard';
 import { fadeOver, StepMark, walkHow, walkKeys, WalkPad } from '../view3d/walkView';
@@ -109,10 +108,6 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const d = project.data;
   const host = useRef<HTMLDivElement>(null);
   const tagsRef = useRef<HTMLDivElement>(null);
-  const rulerSvg = useRef<SVGSVGElement>(null);
-  const [, rulerChanged] = useState(0);
-  /** 6.1: measuring between two points of the model. */
-  const [ruler] = useState(() => new Ruler3D(() => rulerSvg.current, () => st.current!.camera, () => rulerChanged((x) => x + 1)));
   const st = useRef<St | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [proj, setProj] = useState<'persp' | 'ortho'>('persp');
@@ -127,6 +122,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [night, setNight] = useState(false);
   const [labels, setLabels] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  /** 6.1: measuring between two points of the model. */
+  const measuring = panel === 'ruler', { ruler, svg: rulerSvg } = useRuler(() => st.current!.camera, measuring, d.units ?? 'm', model);
   const [how, setHow] = useState<WalkSettings>({ speed: 1.4, eye: 1600, fly: false, things: true });
   const [news, setNews] = useState<WalkNews>({ levelId: null, roomId: null, task: null });
   const arrowRef = useRef<SVGGElement>(null);
@@ -496,13 +493,6 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       joinedFor.current = -1;
     };
   }, [project.id, setData, ruler]);
-
-  // ---------- 6.1: measuring ----------
-  const units = d.units ?? 'm', measuring = panel === 'ruler';
-  useEffect(() => { ruler.on = measuring; ruler.units = units; if (measuring) ruler.draw(); else ruler.clear(); }, [measuring, units, ruler]);
-  // The numbers belong to the model as it was measured: when it changes, measuring starts again.
-  useEffect(() => { ruler.clear(); }, [model, ruler]);
-  const span = measuring ? ruler.current : null, sizes = span && spanSizes(span);
 
   // ---------- 4.0: custom images ----------
   useEffect(() => { setCustomImages(d.images); }, [d.images]);
@@ -924,21 +914,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onSeeGarden={seeGarden} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
-        {!compact && measuring && (
-          <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <strong>מדידה בתלת־ממד</strong>
-              <button className="btn ghost icon sm" onClick={() => setPanel(null)} aria-label="סיום המדידה">{Icons.close}</button>
-            </div>
-            <div className="measure-step" role="status"><b>{ruler.start ? 2 : 1}/2</b><span>{ruler.start ? 'לחצי על הנקודה השנייה. עם Shift: ישר למעלה או למטה.' : 'לחצי על נקודה במודל. הסמן נצמד לפינות ולקצוות.'}</span></div>
-            {sizes && <Values testId="ruler-values" list={[{ label: 'מרחק', text: fmtLenU(sizes.length, units) }, { label: 'מרחק אופקי', text: fmtLenU(sizes.flat, units) }, { label: 'הפרש גובה', text: fmtLenU(sizes.rise, units) }]} />}
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <UnitsToggle d={d} setData={setData} />
-              <button className="btn sm" disabled={!ruler.spans.length && !ruler.start} onClick={() => ruler.clear()}>ניקוי</button>
-            </div>
-            <span className="small muted">המדידות כאן הן לבדיקה ואינן נשמרות. מידות שנשמרות ומודפסות: "מדידות" בתוכנית, בחתכים ובחזיתות.</span>
-          </div>
-        )}
+        {!compact && measuring && <RulerCard ruler={ruler} d={d} setData={setData} kept='"מדידות" בתוכנית, בחתכים ובחזיתות.' onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
             <div className="row" style={{ justifyContent: 'space-between' }}>

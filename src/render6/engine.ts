@@ -151,8 +151,8 @@ export class VizEngine {
   readonly fill = new THREE.HemisphereLight(0xdfe8ff, 0x8a7a66, 0);
   /** 6.1: the shadows of what stands around the project. */
   private readonly wide = new WideShadow();
-  /** The shadows were drawn with the leaves of the plants (their pictures arrive later than their shapes). */
-  private leaves = false;
+  /** Which pictures of leaves the shadows were drawn with (they arrive later than the shapes of the plants). */
+  private leaves: number = 0;
   mode: QualityMode = 'balanced';
   q: QualitySpec = QUALITY.balanced;
   env: EnvSettings = { ...DEFAULT_ENV };
@@ -1026,7 +1026,7 @@ export class VizEngine {
     const r = this.renderer, A = this.sceneRT, cam = this.camera;
     r.info.reset();
     this.ensureLandscape();
-    if (this.leaves !== !!LEAF.levels) { this.leaves = !this.leaves; this.wide.redraw(); this.touchShadows(); }
+    if (this.leaves !== LEAF.stage) { this.leaves = LEAF.stage; this.wide.redraw(); this.touchShadows(); }
     this.updateEnvironment(!o.sum && o.ao === false);
     this.syncFar();
     const quick = !o.sum && o.scale !== undefined, outside = this.outsideNow = this.look(quick);

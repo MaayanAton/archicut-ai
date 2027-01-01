@@ -47,7 +47,7 @@ export function useSiteKeys(d: SiteData, setData: (fn: (d: SiteData) => SiteData
         const map = new Map(sel.map((x) => [x.id, translateEl(x, dv)]));
         setData((dd) => ({ ...dd, elements: dd.elements.map((x) => map.get(x.id) ?? x) }));
       } else if (!mod && e.key.toLowerCase() === 'v') s.setTool({ t: 'select' });
-      else if (!mod && e.key.toLowerCase() === 'm') s.setTool({ t: 'measure', kind: 'dist' });
+      else if (!mod && where === 'plan' && e.key.toLowerCase() === 'm') s.setTool({ t: 'measure', kind: 'dist' });
       else if (e.key === '?') onHelp();
     };
     window.addEventListener('keydown', k);

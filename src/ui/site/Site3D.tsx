@@ -17,9 +17,13 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, landCuts, piecesAt, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, landCuts, piecesAt, plainShape, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
-import { baseLevel } from '../../site/prims';
+import { baseLevel, type Prim } from '../../site/prims';
+import { siteSnap } from '../../site/measures';
+import { measureSnap, type SnapGeo } from '../../measure/snap';
+import { snap3, type Snap3 } from '../view3d/ruler3d';
+import { RulerCard, useRuler } from '../view3d/RulerCard';
 import { fmtLevel } from '../../site/units';
 import { lib } from '../../site/library';
 import { useSiteUi } from './siteUi';
@@ -38,6 +42,7 @@ import { nearRadius } from '../../render6/landscape';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { halfHeight, standOff } from '../view3d/frame';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { moveArrow, SiteMap, WalkCard, type WalkSettings, type WalkWords } from '../view3d/WalkCard';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
@@ -57,7 +62,7 @@ interface St {
   terrain: THREE.Group | null;
   selBox: THREE.Box3Helper | null;
   render: () => void;
-  bounds: { c: THREE.Vector3; R: number };
+  bounds: { c: THREE.Vector3; R: number; pts: THREE.Vector3[] };
   tween: Tween | null;
   /** 6.1: the elements joined by material, and what is drawn when. */
   batcher: Batcher;
@@ -76,10 +81,11 @@ const PRESETS: { v: ViewPreset; label: string }[] = [
 ];
 
 const WORDS: WalkWords = { go: 'מעבר אל מקום', tour: 'סיור מודרך בין המקומות המעניינים', things: 'עצירה ליד ספסלים ומתקנים', speeds: [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }] };
+type PrismPrim = Extract<Prim, { t: 'prism' }>;
 const START: Goal = { id: 'start', kind: 'place', levelId: null, name: 'תחילת הסיור' };
 const NOWHERE: WalkNews = { levelId: null, roomId: null, task: null };
 
-type Panel = null | 'env' | 'cams' | 'studio';
+type Panel = null | 'env' | 'cams' | 'studio' | 'ruler';
 
 export function Site3D({ project, model, setData, compact = false }: { project: SProject; model: SiteModel; setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void; compact?: boolean }) {
   const d = project.data;
@@ -93,6 +99,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const [walk, setWalk] = useState(false);
   const [night, setNight] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  /** 6.1: measuring between two points. */
+  const measuring = panel === 'ruler', { ruler, svg: rulerSvg } = useRuler(() => st.current!.camera, measuring, d.units ?? 'm', model);
   const [how, setHow] = useState<WalkSettings>({ speed: 1.4, eye: 1600, fly: false, things: true });
   const [news, setNews] = useState<WalkNews>(NOWHERE);
   const arrowRef = useRef<SVGGElement>(null);
@@ -109,6 +117,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   dataRef.current = d;
   const modelRef = useRef(model);
   modelRef.current = model;
+  /** 6.1: the corners and edges on the ground of the model they were made for. */
+  const snapRef = useRef<{ of: SiteModel; geo: SnapGeo } | null>(null);
   const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
 
   // ---------- renderer, once ----------
@@ -165,6 +175,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       },
       after() {
         mark.place(markRef.current, persp, el.clientWidth, el.clientHeight, walker.on);
+        if (ruler.on) ruler.draw();
         // Where the picture was taken from, for the browser tests: the view-projection matrix.
         canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
       },
@@ -177,7 +188,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     });
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); live.reset(); };
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000 }, tween: null, batcher, live, walk: walker };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
@@ -188,13 +199,41 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const hit = ray.intersectObjects(content.children, true).find((h) => h.object.userData.id);
       return hit ? (hit.object.userData.id as string) : null;
     };
+    /** 6.1: the point that the pointer means while measuring. */
+    const measureAt = (ev: PointerEvent): Snap3 | null => {
+      ray.setFromCamera(ndc(ev), s.camera);
+      const all = s.terrain ? [...content.children, s.terrain] : content.children, of = (o: THREE.Object3D) => o.userData.id as string | undefined;
+      const real = (x: THREE.Intersection) => (x.object as THREE.Mesh).isMesh && (!!of(x.object) || !content.children.includes(x.object)), h = ray.intersectObjects(all, true).find(real);
+      if (!h) return null;
+      const now = modelRef.current, r = canvas.getBoundingClientRect(), pointer = ray.ray.clone(), id = of(h.object), it = id ? now.items.find((x) => x.e.id === id) : undefined;
+      if (it && plainShape(it.e, it.s)) {
+        const seen = (p: THREE.Vector3) => {
+          const v = ruler.screen(p);
+          if (!v) return false;
+          ray.setFromCamera(new THREE.Vector2((v.x / r.width) * 2 - 1, 1 - (v.y / r.height) * 2), s.camera);
+          const f = ray.intersectObjects(all, true).find(real);
+          return !f || f.distance > ray.ray.origin.distanceTo(p) - 60;
+        };
+        return snap3(it.s.prims.filter((p): p is PrismPrim => p.t === 'prism'), h.point, pointer, { x: ev.clientX - r.left, y: ev.clientY - r.top }, ruler.screen, seen);
+      }
+      const z = now.terrain.z(v2(h.point.x, h.point.y)), lies = Math.abs(h.point.z - z) < 200;
+      if (it && !lies) return { p: h.point.clone(), at: 'face' };
+      // On the ground: the corners and edges of what is drawn there.
+      const px = s.camera === ortho ? (ortho.top - ortho.bottom) / ortho.zoom / r.height : (2 * h.distance * Math.tan(THREE.MathUtils.degToRad(persp.fov / 2))) / r.height;
+      if (snapRef.current?.of !== now) snapRef.current = { of: now, geo: siteSnap(now, dataRef.current) };
+      const q = measureSnap(snapRef.current.geo, v2(h.point.x, h.point.y), 12 * px);
+      // (A lawn or a path is drawn a little above its ground; a pavement really is higher.)
+      const lift = Math.abs(h.point.z - z) < 30 ? 0 : h.point.z - z;
+      return { p: new THREE.Vector3(q.p.x, q.p.y, lift + now.terrain.z(q.p)), at: q.at === 'corner' || q.at === 'mid' ? 'corner' : q.at ? 'edge' : 'face' };
+    };
+    let hoverAt = 0;
     /** Where the pointer was last while it turns the head of the walker. */
     let turned: { x: number; y: number } | null = null;
     let down: { x: number; y: number; id: string | null; drag: null | { plane: THREE.Plane; start: THREE.Vector3; orig: SiteElement[]; moved: boolean } } | null = null;
     const onDown = (ev: PointerEvent) => {
       s.tween = null;
       turned = null;
-      if (walker.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
+      if (walker.on || ruler.on) { down = { x: ev.clientX, y: ev.clientY, id: null, drag: null }; return; }
       const id = pick(ev);
       down = { x: ev.clientX, y: ev.clientY, id, drag: null };
       const selNow = useSiteUi.getState().sel;
@@ -222,6 +261,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         walker.show();
         return;
       }
+      if (ruler.on && !ev.buttons) { const t = performance.now(); if (t - hoverAt > 30) { ruler.move(measureAt(ev), ev.shiftKey); hoverAt = performance.now(); } return; }
       if (!down?.drag) return;
       ray.setFromCamera(ndc(ev), s.camera);
       const p = new THREE.Vector3();
@@ -248,6 +288,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         turned = null; down = null;
         return;
       }
+      if (ruler.on) { if (click && ev.type === 'pointerup' && ev.button === 0) { ruler.move(measureAt(ev), ev.shiftKey); ruler.click(); } down = null; return; }
       if (!wasDrag && click) {
         const id = down.id;
         const ui = useSiteUi.getState();
@@ -295,7 +336,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       eng.resize(w, h);
       persp.aspect = w / h;
       persp.updateProjectionMatrix();
-      const r = s.bounds.R * 0.8 * Math.max(1, h / w);
+      const r = halfHeight(s.bounds.pts, s.bounds.c, ortho.position.clone().sub(s.controls.target).normalize(), w / h).half;
       ortho.left = (-r * w) / h; ortho.right = (r * w) / h; ortho.top = r; ortho.bottom = -r;
       ortho.updateProjectionMatrix();
       s.render();
@@ -317,7 +358,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       joinedFor.current = -1;
       lastTerrain.current = null;
     };
-  }, [project.id, setData]);
+  }, [project.id, setData, ruler]);
 
   // ---------- 6.0: quality mode ----------
   useEffect(() => {
@@ -387,7 +428,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     if (fresh) s.batcher.work(Infinity);
     s.eng.changed();
     const b = siteBounds(model, s.terrain.userData.zMin as number);
-    s.bounds = { c: b.c, R: b.R };
+    s.bounds = { c: b.c, R: b.R, pts: b.pts };
     // The landscape around the site meets it at the lowest point of its edge.
     const dom = model.terrain.domain;
     let edgeZ = Infinity;
@@ -448,7 +489,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s) return;
     setPreset(v);
-    const { c, R } = s.bounds;
+    const { c, R, pts } = s.bounds;
     const dir = presetDir(v);
     const cam = which === 'persp' ? s.persp : s.ortho;
     const switched = s.camera !== cam;
@@ -457,17 +498,16 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const el = host.current!;
     if (which === 'persp') {
       if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
-      // Fit the site in the narrower of the two fields of view, so it is whole on a phone held upright too.
-      const aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
-      const half = Math.min(THREE.MathUtils.degToRad(22.5), Math.atan(Math.tan(THREE.MathUtils.degToRad(22.5)) * aspect));
-      moveTo(c.clone().addScaledVector(dir, (R * 0.85) / Math.sin(half)), c, smooth && !switched);
+      // The site is whole in the picture, on a phone held upright too.
+      const { eye, target } = standOff(pts, c, dir, 45, (el.clientWidth || 1) / (el.clientHeight || 1));
+      moveTo(eye, target, smooth && !switched);
     } else {
       s.ortho.zoom = 1;
       const w = el.clientWidth || 1, h = el.clientHeight || 1;
-      const r = R * 0.8 * Math.max(1, h / w);
+      const { half: r, target } = halfHeight(pts, c, dir, w / h);
       s.ortho.left = (-r * w) / h; s.ortho.right = (r * w) / h; s.ortho.top = r; s.ortho.bottom = -r;
       s.ortho.updateProjectionMatrix();
-      moveTo(c.clone().addScaledVector(dir, R * 4), c, false);
+      moveTo(target.clone().addScaledVector(dir, R * 4), target, false);
     }
   };
 
@@ -482,6 +522,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.controls.object = s.persp;
     s.controls.enabled = false;
     if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
+    if (panel === 'ruler') setPanel(null);
     s.walk.begin(at ?? [START]);
     setWalk(true);
     // The keys are the walk's now, not those of the button that began it.
@@ -515,6 +556,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') || document.querySelector('.overlay')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const w = st.current?.walk;
+      if (e.code === 'KeyM') { if (w?.on) stopWalk(); setPanel(panel === 'ruler' ? null : 'ruler'); return; }
+      if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
       if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else stopWalk(); return; }
       if (e.code === 'KeyT' && !w?.on) { setProj('persp'); applyPreset('top', 'persp'); }
       if (e.code === 'KeyF' && !w?.on) focusSelection();
@@ -605,12 +648,14 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
             <QualityPick choice={q.choice} mode={q.mode} onChange={chooseQ} />
           </ViewMenu>
           <button className={`btn sm ${panel === 'env' ? 'active' : ''}`} aria-pressed={panel === 'env'} onClick={() => setPanel(panel === 'env' ? null : 'env')}>{Icons.sun} סביבה ותאורה</button>
+          <button className={`btn sm ${measuring ? 'active' : ''}`} aria-pressed={measuring} onClick={() => { if (walk) stopWalk(); setPanel(measuring ? null : 'ruler'); }} title="מדידת מרחק וגובה בין שתי נקודות (M)">{Icons.ruler} מדידה</button>
           <button className={`btn sm ${panel === 'cams' ? 'active' : ''}`} aria-pressed={panel === 'cams'} onClick={() => setPanel(panel === 'cams' ? null : 'cams')}>{Icons.camera} מצלמות{cams.length ? ` (${cams.length})` : ''}</button>
           <button className={`btn sm primary ${panel === 'studio' ? 'active' : ''}`} aria-pressed={panel === 'studio'} onClick={() => setPanel(panel === 'studio' ? null : 'studio')}>{Icons.photo} סטודיו להדמיה</button>
         </div>
       )}
       <div className="three-wrap">
         <div className="three-host" ref={host} data-testid="site-3d" />
+        <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
         {waiting && <Preparing />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
@@ -628,6 +673,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} />}
+        {!compact && measuring && <RulerCard ruler={ruler} d={d} setData={setData} kept='"מדידות" בתוכנית ובחתכים.' onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -654,7 +700,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הקרקע: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב · גובה העיניים {(how.eye / 1000).toFixed(2)} מ׳{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
         {(compact || !walk) && (
           <div className={`three-hint small ${compact ? '' : 'top'}`} key="hint">
-            {`גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · T: מבט על · F: התקרבות לנבחר'}`}
+            {`גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · M: מדידה · T: מבט על · F: התקרבות לנבחר'}`}
             {selEl && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}
           </div>
         )}

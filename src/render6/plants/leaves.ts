@@ -34,9 +34,11 @@ function texture(srgb: boolean): THREE.Texture {
 }
 
 /** The sheet of leaves as the graphics card and the final render read it. */
-export const LEAF: { map: THREE.Texture; slope: THREE.Texture; gain: { value: number }; levels: Level[] | null; packed: boolean } = {
-  map: null as unknown as THREE.Texture, slope: null as unknown as THREE.Texture, gain: { value: 0 }, levels: null, packed: true,
+export const LEAF: { map: THREE.Texture; slope: THREE.Texture; gain: { value: number }; levels: Level[] | null; packed: boolean; /** What the materials show: 0 nothing, 1 a small sheet, 2 the full one. */ stage: 0 | 1 | 2 } = {
+  map: null as unknown as THREE.Texture, slope: null as unknown as THREE.Texture, gain: { value: 0 }, levels: null, packed: true, stage: 0,
 };
+/** The side of the small sheet, px. */
+const FIRST = 256;
 
 let coming: Promise<void> | null = null;
 /** Brings the sheet (once). Resolves when it is here or cannot come. */
@@ -47,14 +49,28 @@ export function leavesHere(): Promise<void> {
 }
 
 async function bring() {
-  const [col, nor] = await Promise.all([libraryFile('plants/leaves.webp'), libraryFile('plants/leaves-n.webp')]), w = new SurfaceWorker(), pack = packed();
+  const w = new SurfaceWorker(), pack = packed();
+  let small: () => void = () => {};
+  alsoAwait(new Promise<void>((ok) => { small = ok; }));
   try {
-    const d = await new Promise<Done & { error?: string }>((ok, no) => { w.onmessage = (e: MessageEvent) => ok(e.data as Done); w.onerror = no; w.postMessage({ leaves: [col, nor], size: pack ? 2048 : 1024, packed: pack }, [col, nor]); });
-    if (d.error) throw new Error(d.error);
-    LEAF.packed = pack; LEAF.levels = d.levels; LEAF.gain.value = d.gain;
-    show(LEAF.map, d.levels.map((l) => ({ data: l.col as Uint8Array<ArrayBuffer>, width: l.w, height: l.h })), pack ? THREE.RGBA_BPTC_Format : THREE.RGBAFormat);
-    show(LEAF.slope, d.levels.map((l) => ({ data: l.slope as Uint8Array<ArrayBuffer>, width: l.w, height: l.h })), pack ? THREE.RED_GREEN_RGTC2_Format : THREE.RGFormat);
-  } finally { w.terminate(); }
+    const leaves = await Promise.all([libraryFile('plants/leaves.webp'), libraryFile('plants/leaves-n.webp')]);
+    const d = await new Promise<Done>((ok, no) => {
+      w.onmessage = (e: MessageEvent<Done & { error?: string }>) => {
+        if (e.data.error) no(new Error(e.data.error));
+        else if (e.data.levels[0].w === FIRST) { put(e.data, false); LEAF.stage = 1; small(); } else ok(e.data);
+      };
+      w.onerror = no;
+      w.postMessage({ leaves, size: pack ? 2048 : 1024, first: FIRST, packed: pack }, leaves);
+    });
+    put(d, pack);
+    LEAF.packed = pack; LEAF.levels = d.levels; LEAF.stage = 2;
+  } finally { w.terminate(); small(); }
+}
+
+function put(d: Done, pack: boolean) {
+  LEAF.gain.value = d.gain;
+  show(LEAF.map, d.levels.map((l) => ({ data: l.col as Uint8Array<ArrayBuffer>, width: l.w, height: l.h })), pack ? THREE.RGBA_BPTC_Format : THREE.RGBAFormat);
+  show(LEAF.slope, d.levels.map((l) => ({ data: l.slope as Uint8Array<ArrayBuffer>, width: l.w, height: l.h })), pack ? THREE.RED_GREEN_RGTC2_Format : THREE.RGFormat);
 }
 
 /** Puts the arrived picture into the texture that the materials already show. */
