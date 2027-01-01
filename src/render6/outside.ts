@@ -13,7 +13,7 @@ import { lib, MATERIALS, prm } from '../site/library';
 import { primTop } from '../site/prims';
 import { convexHull, dist } from '../site/poly';
 import type { SiteModel } from '../site/section';
-import { elementGroup, siteCuts, surfaceLayers } from '../site/three';
+import { elementGroup, landCuts, surfaceLayers } from '../site/three';
 import type { SiteElement } from '../site/types';
 import { inFinalMaterials } from '../materials/three';
 import { linear } from '../surface/compose';
@@ -282,7 +282,7 @@ export class OutsideView {
   /** Shows other neighbours than before, or none. */
   private put(n: { town: THREE.Group; things: Thing[] } | null) {
     this.empty();
-    if (n) { this.town = n.town; this.group.add(n.town); this.things = n.things; this.now = { cuts: siteCuts(this.model!), lamps: siteLamps(this.model!) }; }
+    if (n) { this.town = n.town; this.group.add(n.town); this.things = n.things; this.now = { cuts: landCuts(this.model!), lamps: siteLamps(this.model!) }; }
     this.onTown?.();
   }
 

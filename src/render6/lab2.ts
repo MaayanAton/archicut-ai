@@ -176,13 +176,13 @@ async function building(d: BuildingData, s: Shot = {}) {
     for (const g of await finalOutside(out, e.camera, { all: false, hide: true, house: b.box, ground: d.groundLevel })) { g.userData.lab = true; e.scene.add(g); }
     outsideMs = performance.now() - t0;
     const all = [out.around?.model, out.own].filter((x) => !!x);
-    e.setAround(null); e.setGroundCuts(all.flatMap(sThree.siteCuts)); lamps.push(...all.flatMap(siteLamps));
+    e.setAround(null); e.setGroundCuts(all.flatMap(sThree.landCuts)); lamps.push(...all.flatMap(siteLamps));
   } else if (out) {
     const v = new OutsideView(), t0 = performance.now();
     v.set(out, { mode: s.q ?? 'high', wind: false, key: '' });
     v.finish(); outsideMs = performance.now() - t0;
     v.group.userData.lab = true; e.scene.add(v.group);
-    e.setAround(v.area); e.setGroundCuts(v.now?.cuts ?? []); lamps.push(...(v.now?.lamps ?? []), ...(out.own ? siteLamps(out.own) : []));
+    e.setAround(v.area); e.setGroundCuts([...(v.now?.cuts ?? []), ...(out.own ? sThree.landCuts(out.own) : [])]); lamps.push(...(v.now?.lamps ?? []), ...(out.own ? siteLamps(out.own) : []));
   } else { e.setAround(null); e.setGroundCuts([]); }
   e.setBounds(b.c, b.R, d.groundLevel, b.box);
   e.setEnv(envFor(d.viz, d.north, s));
@@ -218,8 +218,8 @@ async function site(d: SiteData, s: Shot = {}) {
   const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, m.terrain.base), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
   e.setCamera(camera(s, box, W / H));
   e.setBounds(b.c, b.R, m.terrain.base - 60, box);
-  holes = sThree.siteHoles(m); setGroundHoles(holes);
-  e.setGroundCuts(sThree.siteCuts(m));
+  holes = []; setGroundHoles(holes);
+  e.setGroundCuts(sThree.landCuts(m));
   e.setEnv(envFor(d.viz, d.north ?? 0, s));
   return finish(e, s, W, H);
 }

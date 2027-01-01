@@ -17,7 +17,7 @@ import type { SiteData, SiteElement } from '../../site/types';
 import type { SavedCamera } from '../../building/types';
 import type { SiteModel } from '../../site/section';
 import { SITE_PLANTS } from '../../render6/plants/plants';
-import { elementGroup, finalSiteObjects, presetDir, siteBounds, siteCuts, siteHoles, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
+import { elementGroup, finalSiteObjects, landCuts, presetDir, siteBounds, surfaceLayers, terrainGroup, type ViewPreset } from '../../site/three';
 import { translateEl } from '../../site/edit';
 import { baseLevel } from '../../site/prims';
 import { fmtLevel } from '../../site/units';
@@ -28,7 +28,6 @@ import { closestOnSegment } from '../../site/poly';
 
 /** Streets and paths a walkthrough can start on. */
 const WALKWAYS = new Set(['road', 'street-shared', 'path', 'path-stepping']);
-import type { GroundHole } from '../../render6/groundHoles';
 
 /** Kinds whose ground is dug out (basins). */
 import { setBuildingLook } from '../../building/three';
@@ -331,9 +330,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
 
   // ---------- content: rebuild what changed ----------
   const lastTerrain = useRef<unknown>(null);
-  const holesRef = useRef<GroundHole[]>([]);
   /** 6.1: the site for the professional render, at full detail. */
-  const finalScene = async () => { const t = st.current?.terrain; return { roots: t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [], holes: holesRef.current }; };
+  const finalScene = async () => { const t = st.current?.terrain; return { roots: t ? [t, ...(await finalSiteObjects(model, t.userData.step as number))] : [], holes: [] }; };
   const fitted = useRef(false);
   const joinedFor = useRef(-1);
   useEffect(() => {
@@ -384,12 +382,10 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     }
     if (!Number.isFinite(edgeZ)) edgeZ = model.terrain.base;
     // The landscape's near ground lies just below the site; where the site's ground is dug out (ponds, pools,
-    // fountains) it is left out too, so it does not show inside the basins.
-    const holes = siteHoles(model);
-    holesRef.current = holes;
-    setGroundHoles(holes);
-    // Where a sunk street goes on beyond the site, the ground of the landscape opens for it.
-    s.eng.setGroundCuts(siteCuts(model));
+    // fountains) it is left out too, so it does not show inside the basins. Where a sunk street goes on beyond
+    // the site, it opens for the street.
+    setGroundHoles([]);
+    s.eng.setGroundCuts(landCuts(model));
     const box = new THREE.Box3(new THREE.Vector3(dom.minX, dom.minY, edgeZ), new THREE.Vector3(dom.maxX, dom.maxY, b.zMax));
     s.eng.setBounds(b.c, b.R, edgeZ - 60, box);
     s.eng.setLamps(viz.lampsOut ? siteLamps(model) : []);

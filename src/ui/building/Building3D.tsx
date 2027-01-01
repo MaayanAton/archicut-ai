@@ -36,7 +36,7 @@ import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
-import { siteCuts } from '../../site/three';
+import { landCuts } from '../../site/three';
 import type { Outside } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
@@ -174,7 +174,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   /** Where the ground is cut out: for streets and for what is sunk into the garden. */
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks there (all: for a picture of everything around the camera). */
   const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, all); };
-  const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? siteCuts(own) : [])]); };
+  const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? landCuts(own) : [])]); };
   const lampsNow = () => {
     const s = st.current, own = aroundRef.current?.own;
     if (s) s.eng.setLamps([...s.lamps, ...(vizRef.current.lampsOut ? [...(s.outside.now?.lamps ?? []), ...(own ? siteLamps(own) : [])] : [])]);
@@ -954,7 +954,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} />} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
         {!compact && measuring && (
           <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>

@@ -8,9 +8,11 @@ import { Dimension } from '../../drawing/dimension';
 import { addPt, emptyBox, type Box, type ViewCtx } from '../../drawing/viewport';
 import { add, mul, norm, perpL, rotatePt, sub } from '../../site/poly';
 import { tone, Halo } from '../../site/render/plan';
+import { plantMark, plantSeed } from '../../site/render/plants';
 import { dimText, fmtArea } from '../../site/units';
 import type { BldSection, BuildingData, Furniture, Phase, PlanKind, ViewState } from '../types';
 import { columnOutline, furnitureOutline, inState, shownEl, sortedLevels, type BuildingModel, type LevelModel, type OpeningModel } from '../model';
+import { GARDEN_PLANTS } from '../plants61';
 import { furn, itemParts, optOf, partBottom, partColor, partTop } from '../furniture';
 import { designOf } from '../../library/designs';
 import { isRich, resolveFinish } from '../../materials/finish';
@@ -67,11 +69,15 @@ function phaseStyle(phase: Phase, state: ViewState, ren: boolean): 'normal' | 'e
 /** 6.1: what covers what from above: rugs lie under the furniture, lamps and vases stand on it. Items of one layer keep their order. */
 const planLayer = (f: Furniture) => (f.elev <= 20 && f.h <= 40 ? 0 : f.elev < 300 ? 1 : 2 + f.elev / 1e4);
 
+const GARDEN = new Map(GARDEN_PLANTS.map((p) => [p.kind, p]));
 /** Top view of a furniture item (exactly its solids), in world coordinates. */
 export function furnitureSymbol(f: Furniture, ctx: ViewCtx, opts: { color?: string; dashed?: boolean; key?: string } = {}): ReactNode {
   const item = furn(f.kind);
   const bw = ctx.bw;
   const w = 0.13 * ctx.pu;
+  // 6.1: trees and shrubs of the garden look like those of a site plan.
+  const plant = opts.dashed || Math.abs(f.w - f.d) > 0.35 * f.w ? undefined : GARDEN.get(f.kind);
+  if (plant) return <g key={opts.key}>{plantMark(f.kind, f.p, (f.w + f.d) / 4, f.color, ctx, { trunk: plant.trunk?.(f.h, f.w)[1], seed: plantSeed(f.id), line: opts.color })}</g>;
   const T = (x: number, y: number) => rotatePt(v2(f.p.x + x, f.p.y + y), f.rot, f.p);
   const parts = itemParts(f).filter((p) => p.t === 'slice' || !p.hidePlan).sort((a, b) => partTop(a) - partTop(b));
   const stroke = opts.color ?? (bw ? '#222' : '#3d4248');

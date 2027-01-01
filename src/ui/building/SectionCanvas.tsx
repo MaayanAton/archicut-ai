@@ -10,10 +10,11 @@ import { type Behind, renderBehind } from '../../building/render/outside';
 import { bSectionBox, renderBSection } from '../../building/render/section';
 import type { BSectionResult } from '../../building/section';
 import type { BldSection, BuildingData } from '../../building/types';
-import { addPt, boxValid, padBox, type ViewCtx } from '../../drawing/viewport';
-import { type Vec2, v2 } from '../../geometry/vec';
+import { addPt, boxValid, padBox } from '../../drawing/viewport';
+import type { Vec2 } from '../../geometry/vec';
 import { measureHandles, measureKind } from '../../measure/model';
 import { PanZoomCanvas, type PointerApi } from '../PanZoomCanvas';
+import { useStill } from '../still';
 import { toast } from '../common';
 import { Icons } from '../icons';
 import { LengthEntry, typeInto } from '../measure/LengthEntry';
@@ -85,13 +86,7 @@ export function SectionCanvas({ projectId, d, model, res, sec, title, setData, b
   const selM = hide ? undefined : list.find((x) => sel.length === 1 && x.m.id === sel[0] && x.geo && !x.m.hidden);
 
   // The drawing itself is made again only when it or the view changes.
-  const cache = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null), back = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null);
-  /** As in the plan: what is around the house is drawn once and moved with the view, and drawn again only when it was zoomed a lot. */
-  const surroundings = (v: Behind, ctx: ViewCtx) => {
-    const k2 = 2 ** Math.round(Math.log2(ctx.k)), key = [v, k2, ctx.bw], o = ctx.T(v2(0, 0));
-    if (!back.current || back.current.key.some((x, i) => x !== key[i])) back.current = { key, node: renderBehind(v, { ...ctx, k: k2, T: (p) => v2(p.x * k2, -p.y * k2) }) };
-    return { s0: v.s0, s1: v.s1, node: <g transform={`translate(${o.x} ${o.y}) scale(${ctx.k / k2})`}>{back.current.node}</g> };
-  };
+  const cache = useRef<{ key: unknown[]; node: React.ReactNode } | null>(null), still = useStill();
   return (
     <div className="stage-col">
       {kind && (
@@ -106,7 +101,7 @@ export function SectionCanvas({ projectId, d, model, res, sec, title, setData, b
           const o = ctx.T({ x: 0, y: 0 }), key = [res, sec, ctx.k, o.x, o.y, hl, U, hide, list, behind];
           if (!cache.current || cache.current.key.some((x, i) => x !== key[i])) cache.current = { key, node: (
             <>
-              {renderBSection(res, ctx, { mode: sec.mode, showDims: sec.showDims && !hide, showLevels: sec.showLevels, highlight: hl, units: U, behind: behind && surroundings(behind, ctx) })}
+              {renderBSection(res, ctx, { mode: sec.mode, showDims: sec.showDims && !hide, showLevels: sec.showLevels, highlight: hl, units: U, behind: behind && { s0: behind.s0, s1: behind.s1, node: still('behind', [behind], ctx, (c) => renderBehind(behind, c)) } })}
               {!hide && <g>{renderMeasures(list, ctx, hl)}</g>}
             </>
           ) };

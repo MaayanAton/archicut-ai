@@ -23,7 +23,6 @@ import { siteLook } from './look';
 import { lawnOf } from '../render6/land/lawn';
 import { barkMaterial, coniferGeometry, crownGeometry, foliageAttrs, foliageMaterial, seedOf, trunkGeometry } from '../render6/vegetation';
 import { waterMaterial } from '../render6/water';
-import type { GroundHole } from '../render6/groundHoles';
 import type { Detail as HouseDetail } from '../town/mesh';
 import { SurfaceMaterial } from '../surface/material';
 import { carGroup, houseGroup, townMeshes } from '../town/three';
@@ -150,19 +149,6 @@ export function dugOutline(e: SiteElement): Vec2[] | null {
   if (e.kind === 'pool' || e.kind === 'pool-kids') return insetPolygon(elementOutline(e), 300);
   if (e.kind === 'fountain' && e.geom.type === 'point') return elementOutline(e);
   return null;
-}
-
-const DUG = new Set(['pond', 'pool', 'pool-kids', 'fountain']);
-/** 6.1: where a site is dug out, the ground of the landscape around it is left out too, so it does not show inside the basins. */
-export function siteHoles(model: SiteModel): GroundHole[] {
-  const out: GroundHole[] = [];
-  for (const it of model.items) {
-    const ol = DUG.has(it.e.kind) ? elementOutline(it.e) : [];
-    if (!ol.length) continue;
-    const xs = ol.map((p) => p.x), ys = ol.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    out.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rot: 0, round: it.e.kind === 'fountain', r: 0 });
-  }
-  return out;
 }
 
 type Bx = [number, number, number, number];
@@ -412,6 +398,14 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
 /** 6.1: the carriageways that lie below the ground, and the way down to them from the sidewalks: the ground is cut out along them. */
 export const siteCuts = (model: SiteModel): Vec2[][] => [...model.terrain.dug.map((g) => g.poly), ...(model.terrain.streets ? lowered(model.terrain.streets) : [])];
 
+const LAND = new WeakMap<SiteModel, Vec2[][]>();
+/** 6.1: all places where the ground of the landscape under a site is cut out: its streets, and its ponds, pools and fountains, in their real outlines. */
+export function landCuts(model: SiteModel): Vec2[][] {
+  let cuts = LAND.get(model);
+  if (!cuts) LAND.set(model, cuts = [...model.items.map((it) => dugOutline(it.e)).filter((h): h is Vec2[] => !!h && h.length >= 3), ...siteCuts(model)]);
+  return cuts;
+}
+
 /** 6.1: bare earth between the surfaces of a plan. */
 const SOIL = richFinish('soil', '#b49a74');
 /** Terrain as a solid site model: draped top inside the lots (or the site extent) and soil sides. */
@@ -423,7 +417,7 @@ export function terrainGroup(_d: SiteData, model: SiteModel, real = false): { gr
   const size = Math.max(dom.maxX - dom.minX, dom.maxY - dom.minY);
   const step = Math.max(size / 110, 250);
   // Holes where the ground is dug out: ponds, pools and fountains, and the streets between their kerbs.
-  const holes = [...model.items.map((it) => dugOutline(it.e)).filter((h): h is Vec2[] => !!h && h.length >= 3), ...siteCuts(model)];
+  const holes = landCuts(model);
   const grid = groundGrid(t, step);
   const group = new THREE.Group();
   let zMin = Infinity;

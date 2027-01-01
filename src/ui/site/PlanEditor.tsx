@@ -44,12 +44,31 @@ export const toolHint = (tool: SiteTool, draftLen: number, areaMode: 'polygon' |
   }
 };
 
+/** 6.1: what stands around the elements that are being drawn, and how it takes part. */
+export interface Stage {
+  /** Drawn under the elements, and over them. */
+  under?: (ctx: ViewCtx) => ReactNode;
+  over?: (ctx: ViewCtx) => ReactNode;
+  /** What else the pointer snaps to. */
+  snapTo?: SiteElement[];
+  /** What the view shows at first, and when that changes. */
+  box: Box; fitKey: string;
+  /** Places where a click does not mean the surfaces below (the house over its lawn). */
+  taken?: (w: Vec2) => boolean;
+  /** Elements that the first press only selects; they move when they are pressed again. */
+  steady?: (e: SiteElement) => boolean;
+  /** A click that met no element. */
+  miss?: (w: Vec2, tol: number) => void;
+}
+
 interface Props {
   project: SProject;
   model: SiteModel;
   contours: Contour[] | null;
   mode: 'plan' | 'topo' | 'sections';
   setData: (fn: (d: SiteData) => SiteData, record?: boolean) => void;
+  /** 6.1: the place where the garden of a house is drawn. */
+  stage?: Stage;
 }
 
 type Drag =
@@ -61,7 +80,7 @@ type Drag =
   | { t: 'secEnd'; id: string; which: 'a' | 'b' }
   | { t: 'marquee'; start: Vec2; cur: Vec2; add: boolean };
 
-export function PlanEditor({ project, model, contours, mode, setData }: Props) {
+export function PlanEditor({ project, model, contours, mode, setData, stage }: Props) {
   const d = project.data;
   const ui = useSiteUi();
   const { tool, sel, areaMode } = ui;
@@ -80,7 +99,7 @@ export function PlanEditor({ project, model, contours, mode, setData }: Props) {
   const single = selected.length === 1 ? selected[0] : null;
   const tolW = () => SNAP_PX / kRef.current;
 
-  const snap = (w: Vec2, exclude?: string, alt = false) => (alt ? { p: w, kind: null as SnapKind } : snapPoint(d, exclude ? visibleEls.filter((e) => e.id !== exclude) : visibleEls, w, tolW(), draft));
+  const snap = (w: Vec2, exclude?: string, alt = false) => (alt ? { p: w, kind: null as SnapKind } : snapPoint(d, [...(exclude ? visibleEls.filter((e) => e.id !== exclude) : visibleEls), ...(stage?.snapTo ?? [])], w, tolW(), draft));
 
   const addElements = (els: SiteElement[]) => {
     setData((dd) => ({ ...dd, elements: [...dd.elements, ...els] }));
@@ -213,20 +232,20 @@ export function PlanEditor({ project, model, contours, mode, setData }: Props) {
           }
           return false;
         }
-        const hit = mode === 'plan' ? hitElement(editable, w, tolW()) : null;
+        const hit = mode === 'plan' ? hitElement(stage?.taken?.(w) ? editable.filter((x) => x.geom.type !== 'area') : editable, w, tolW()) : null;
         if (hit) {
           if (e.shiftKey || e.ctrlKey || e.metaKey) {
             ui.select(selSet.has(hit.id) ? sel.filter((x) => x !== hit.id) : [...sel, hit.id]);
             return true;
           }
           const ids = selSet.has(hit.id) ? sel : [hit.id];
-          if (!selSet.has(hit.id)) ui.select(ids);
+          if (!selSet.has(hit.id)) { ui.select(ids); if (stage?.steady?.(hit)) return true; }
           setDrag({ t: 'move', start: w, orig: d.elements.filter((x) => ids.includes(x.id)), moved: false });
           void alt;
           return true;
         }
         if (mode === 'plan' && e.pointerType === 'mouse') { setDrag({ t: 'marquee', start: w, cur: w, add: e.shiftKey }); return true; }
-        if (mode === 'plan') ui.select([]);
+        if (mode === 'plan') { ui.select([]); stage?.miss?.(w, tolW()); }
         if (mode === 'topo') useSiteUi.setState({ selHp: null, selMound: null });
         return false;
       }
@@ -281,8 +300,7 @@ export function PlanEditor({ project, model, contours, mode, setData }: Props) {
     up: (_e: React.PointerEvent, w: Vec2) => {
       if (drag?.t === 'marquee') {
         const b: Box = { minX: Math.min(drag.start.x, drag.cur.x), minY: Math.min(drag.start.y, drag.cur.y), maxX: Math.max(drag.start.x, drag.cur.x), maxY: Math.max(drag.start.y, drag.cur.y) };
-        if ((b.maxX - b.minX) * kRef.current < 4 && (b.maxY - b.minY) * kRef.current < 4) ui.select(drag.add ? sel : []);
-        else {
+        if ((b.maxX - b.minX) * kRef.current < 4 && (b.maxY - b.minY) * kRef.current < 4) { ui.select(drag.add ? sel : []); if (!drag.add) stage?.miss?.(w, tolW()); } else {
           const ids = elementsInBox(editable, b).map((e) => e.id);
           ui.select(drag.add ? [...new Set([...sel, ...ids])] : ids);
         }
@@ -414,17 +432,19 @@ export function PlanEditor({ project, model, contours, mode, setData }: Props) {
     <div className="stage-col">
       <PanZoomCanvas
         testId="site-plan"
-        box={box}
-        fitKey={`${project.id}-${mode}-${d.elements.filter((e) => e.kind === 'lot').length}`}
+        box={stage?.box ?? box}
+        fitKey={stage?.fitKey ?? `${project.id}-${mode}-${d.elements.filter((e) => e.kind === 'lot').length}`}
         cursor={tool.t === 'select' ? 'default' : 'crosshair'}
         pointer={pointer}
         render={(ctx, toWorld, size) => {
           kRef.current = ctx.k;
           return (
             <>
-              {d.grid.show && renderGrid(d.grid.size, ctx, viewBox(toWorld, size))}
+              {stage?.under?.(ctx)}
+              {d.grid.show && (!stage || d.grid.size * ctx.k >= 6) && renderGrid(d.grid.size, ctx, viewBox(toWorld, size))}
               {bgShown && renderBackground(bgShown, bgCtx(ctx))}
               {renderSitePlan(d, model, ctx, { selected: selSet, contours, showPoints: mode === 'topo' || d.terrain.showPoints, showSections: mode !== 'sections', fade: mode === 'topo' })}
+              {stage?.over?.(ctx)}
               {mode === 'sections' && renderSectionMarks(d.sections, ctx, ui.selSection)}
               {preview(ctx)}
             </>

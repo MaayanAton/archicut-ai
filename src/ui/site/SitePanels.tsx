@@ -25,6 +25,7 @@ import { ScatterPanel } from './ScatterPanel';
 import { UrbanGenerators } from './UrbanPanels';
 import { HousePanel } from './HousePanel';
 import { isStreetKind, StreetPanel } from './StreetPanel';
+import { FencePanel } from './FencePanel';
 import { houseStyle } from '../../town/house';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
@@ -83,13 +84,14 @@ const useSiteLibPrefs = create<{ fav: string[]; recent: string[]; toggle(kind: s
   used(kind) { const r = [kind, ...get().recent.filter((x) => x !== kind)].slice(0, 12); writeL(SREC, r); set({ recent: r }); },
 }));
 
-export function LibraryPanel() {
+/** of: the kinds that are offered; start: the category that is open at first. */
+export function LibraryPanel({ of = LIBRARY, start = 'site' }: { of?: LibItem[]; start?: string }) {
   const tool = useSiteUi((s) => s.tool);
-  const [open, setOpen] = useState<string>('site');
+  const [open, setOpen] = useState<string>(start);
   const [q, setQ] = useState('');
   const [view, setView] = useState<'all' | 'fav' | 'recent'>('all');
   const prefs = useSiteLibPrefs();
-  const items = q.trim() ? searchLibrary(q) : null;
+  const items = q.trim() ? searchLibrary(q).filter((l) => of.includes(l)) : null;
   const pick = (kind: string) => { prefs.used(kind); useSiteUi.getState().setTool({ t: 'place', kind }); };
   const one = (l: LibItem) => {
     const fav = prefs.fav.includes(l.kind);
@@ -109,10 +111,10 @@ export function LibraryPanel() {
     return <div className="lib-grid">{subs.flatMap((sb) => [sb ? <div key={`h${sb}`} className="lib-sub">{sb}</div> : null, ...list.filter((l) => (l.sub ?? '') === sb).map(one)])}</div>;
   };
   const special = view === 'fav' ? prefs.fav : view === 'recent' ? prefs.recent : null;
-  const specialList = special ? special.map((k) => LIBRARY.find((l) => l.kind === k)).filter((l): l is LibItem => !!l) : null;
+  const specialList = special ? special.map((k) => of.find((l) => l.kind === k)).filter((l): l is LibItem => !!l) : null;
   return (
     <div className="panel-section">
-      <h3>ספריית אלמנטים ({LIBRARY.length})</h3>
+      <h3>ספריית אלמנטים ({of.length})</h3>
       <input className="input" placeholder="חיפוש: עץ זית, ספסל, נדנדה, שער…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="חיפוש בספרייה" />
       <div className="lib-filters">
         {(['all', 'fav', 'recent'] as const).map((v) => <button key={v} type="button" className={`chip ${view === v ? 'on' : ''}`} aria-pressed={view === v} onClick={() => setView(v)}>{v === 'all' ? 'לפי קטגוריה' : v === 'fav' ? `★ מועדפים (${prefs.fav.length})` : 'אחרונים'}</button>)}
@@ -120,7 +122,7 @@ export function LibraryPanel() {
       {items ? (items.length ? grid(items) : <span className="small muted">לא נמצא אלמנט כזה. נסי מילה אחרת.</span>)
         : specialList ? (specialList.length ? grid(specialList) : <span className="small muted">{view === 'fav' ? 'סמני ☆ ליד אלמנט כדי להוסיף אותו למועדפים.' : 'עדיין לא נבחרו אלמנטים.'}</span>)
           : CATEGORIES.map((c) => {
-            const list = LIBRARY.filter((l) => l.category === c.id);
+            const list = of.filter((l) => l.category === c.id);
             if (!list.length) return null;
             return (
               <div key={c.id} className="lib-cat">
@@ -159,7 +161,8 @@ export function ActiveToolPanel() {
 }
 
 // ---------- properties of the selection ----------
-export function PropertiesPanel({ project, model, setData }: { project: SProject; model: SiteModel; setData: SetData }) {
+/** garden: of a house, which has no layers and only one plot (6.1). */
+export function PropertiesPanel({ project, model, setData, garden = false }: { project: SProject; model: SiteModel; setData: SetData; garden?: boolean }) {
   const d = project.data;
   const { sel, advanced } = useSiteUi();
   const els = d.elements.filter((e) => sel.includes(e.id));
@@ -177,12 +180,13 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
     const map = new Map(els.map((e) => [e.id, rotateEl(e, deg, c)]));
     setData((dd) => ({ ...dd, elements: dd.elements.map((x) => map.get(x.id) ?? x) }));
   };
+  const plot = garden && els.length === 1 && els[0].kind === 'lot';
   const actions = (
     <div className="row">
-      <button className="btn sm" onClick={duplicate} title="שכפול (Ctrl+D)">{Icons.copy} שכפול</button>
+      {!plot && <><button className="btn sm" onClick={duplicate} title="שכפול (Ctrl+D)">{Icons.copy} שכפול</button>
       <button className="btn sm" onClick={() => rotateSel(15)} title="סיבוב 15° (R)">{Icons.rotate} 15°</button>
-      <button className="btn sm" onClick={() => rotateSel(90)}>{Icons.rotate} 90°</button>
-      <button className="btn sm danger" onClick={remove} title="מחיקה (Delete)">{Icons.trash} מחיקה</button>
+      <button className="btn sm" onClick={() => rotateSel(90)}>{Icons.rotate} 90°</button></>}
+      <button className="btn sm danger" onClick={remove} title="מחיקה (Delete)">{Icons.trash} {plot ? 'הסרת גבול המגרש' : 'מחיקה'}</button>
     </div>
   );
 
@@ -193,12 +197,12 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
         <div className="row" style={{ justifyContent: 'space-between' }}><h3>{els.length} אלמנטים נבחרו</h3><button className="btn ghost sm" onClick={() => useSiteUi.getState().select([])}>{Icons.close}</button></div>
         {actions}
         {total > 0 && <span className="small">שטח כולל של האלמנטים: <span className="num">{fmtArea(total)}</span></span>}
-        <label className="field"><span>העברה לשכבה</span>
+        {!garden && <label className="field"><span>העברה לשכבה</span>
           <select className="input" value="" onChange={(e) => { const lid = e.target.value; if (lid) setData((dd) => ({ ...dd, elements: dd.elements.map((x) => (sel.includes(x.id) ? { ...x, layer: lid } : x)) })); }}>
             <option value="">בחרי שכבה…</option>
             {d.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
     );
   }
@@ -216,7 +220,7 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
         <button className="btn ghost sm icon" aria-label="סגירת המאפיינים" onClick={() => useSiteUi.getState().select([])}>{Icons.close}</button>
       </div>
       {actions}
-      {(e.kind !== 'dim') && (
+      {(e.kind !== 'dim') && !plot && (
         <label className="field"><span>{e.kind === 'text' ? 'הטקסט' : 'שם / כיתוב (לא חובה)'}</span>
           <input className="input" value={e.name} onChange={(ev) => upd(e.id, (x) => ({ ...x, name: ev.target.value }))} />
         </label>
@@ -238,8 +242,9 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
       )}
       {houseStyle(e.kind) && <HousePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
       <StreetPanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
-      {canScatterIn(e) && <ScatterPanel d={d} area={e} setData={setData} />}
-      <UrbanGenerators d={d} e={e} setData={setData} />
+      <FencePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
+      {canScatterIn(e) && !plot && <ScatterPanel d={d} area={e} setData={setData} />}
+      {!plot && <UrbanGenerators d={d} e={e} setData={setData} />}
       {(e.kind === 'stairs' || e.kind === 'ramp') && <StairInfo e={e} model={model} onFit={(patch) => upd(e.id, (x) => ({ ...x, params: { ...x.params, ...patch } }))} />}
       {g.type === 'point' && (
         <div className="grid3">
@@ -284,11 +289,11 @@ export function PropertiesPanel({ project, model, setData }: { project: SProject
           {L.note && <div className="note-demo">{L.note}</div>}
         </>
       )}
-      <label className="field"><span>שכבה</span>
+      {!garden && <label className="field"><span>שכבה</span>
         <select className="input" value={e.layer} onChange={(ev) => upd(e.id, (x) => ({ ...x, layer: ev.target.value }))}>
           {d.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
-      </label>
+      </label>}
       {advanced && (g.type === 'line' || g.type === 'area') && <VertexTable e={e} onChange={(pts) => upd(e.id, (x) => (x.geom.type === 'line' || x.geom.type === 'area' ? { ...x, geom: { ...x.geom, pts } } : x))} />}
       {advanced && g.type === 'dim' && (
         <div className="grid2">
@@ -454,13 +459,16 @@ export function SettingsPanel({ project, model, setData }: { project: SProject; 
   );
 }
 
-export function AreasPanel({ project }: { project: SProject }) {
+/** Areas that plants grow on, in the garden of a house. */
+const GREEN = new Set(['lawn', 'planting', 'bed', 'ground-cover', 'ground-flowerbed']);
+/** seen (6.1): the garden of a house: what is seen of each element, without what lies under the house and under each other. */
+export function AreasPanel({ project, seen }: { project: SProject; seen?: Map<string, number> }) {
   const d = project.data;
-  const rows = useMemo(() => areaTable(d), [d]);
+  const rows = useMemo(() => areaTable(d, true, seen), [d, seen]);
   const lot = rows.find((r) => r.kind === 'lot');
-  const green = rows.filter((r) => ['lawn', 'planting'].includes(r.kind)).reduce((a, r) => a + r.area, 0);
+  const green = rows.filter((r) => (seen ? GREEN.has(r.kind) : ['lawn', 'planting'].includes(r.kind))).reduce((a, r) => a + r.area, 0);
   return (
-    <div className="panel-section">
+    <div className="panel-section" data-testid="site-areas">
       <h3>טבלת שטחים</h3>
       {!rows.length ? <span className="small muted">עדיין אין שטחים. ציירי מגרש, מדשאות, רחבות או שבילים.</span> : (
         <table className="area-table">
@@ -471,7 +479,7 @@ export function AreasPanel({ project }: { project: SProject }) {
         </table>
       )}
       {lot && lot.area > 0 && green > 0 && <span className="small">שטח ירוק (מדשאות וצמחייה): <span className="num">{((green / lot.area) * 100).toFixed(1)}%</span> משטח המגרש.</span>}
-      <span className="small muted">השטחים מחושבים מהגאומטריה המדויקת. שטחים חופפים נספרים בכל סוג בנפרד.</span>
+      <span className="small muted">{seen ? 'נספר רק מה שרואים מלמעלה: בלי מה שמתחת לבית, לשבילים ולערוגות.' : 'השטחים מחושבים מהגאומטריה המדויקת. שטחים חופפים נספרים בכל סוג בנפרד.'}</span>
     </div>
   );
 }

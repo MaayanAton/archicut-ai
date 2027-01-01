@@ -143,6 +143,16 @@ const AWAKE = 25000;
 /** The page says that the picture is being prepared after this long, and draws in any case after that long, ms. */
 const TELL = 300, GIVE_UP = 20000;
 
+/** When someone last dragged or turned the wheel on another part of the page (the plan beside the view), and how long the resting view then leaves the machine to them, ms. */
+let beside = -1e9, heard = false;
+const LEAVE = 350;
+function listen() {
+  if (heard || typeof window === 'undefined') return;
+  heard = true;
+  const note = (e: PointerEvent | WheelEvent) => { if ((e.type === 'wheel' || e.buttons) && !(e.target as HTMLElement | null)?.dataset?.state) beside = performance.now(); };
+  for (const k of ['pointerdown', 'pointermove', 'wheel'] as const) window.addEventListener(k, note, { capture: true, passive: true });
+}
+
 export class Live {
   readonly pace = new Pace();
   /** The view is changing now. */
@@ -169,6 +179,7 @@ export class Live {
     this.eng = eng; this.view = view;
     this.clock = new Clock(eng.renderer.getContext() as WebGL2RenderingContext);
     this.touched = performance.now();
+    listen();
   }
 
   /** The view changed: draw it again. */
@@ -224,8 +235,11 @@ export class Live {
       const v = this.pace.verdict();
       if (v) this.view.level?.(v);
     }
-    if (this.stale && now - this.drawn > Math.max(350, this.full * 4)) { this.sharp = false; this.fine = 0; }
+    // The plan beside it is being worked on: what only makes this picture finer waits.
+    const leave = performance.now() - beside < LEAVE;
+    if (this.stale && !leave && now - this.drawn > Math.max(350, this.full * 4)) { this.sharp = false; this.fine = 0; }
     if (!this.sharp) { if (quiet >= END && this.can(now, 'full')) { this.frame(now, 'full'); this.sharp = true; } return; }
+    if (leave) return;
     // Tidying first: what is joined or added then need not be mirrored twice.
     const tidy = !!this.view.idle && this.worked !== this.changed;
     if (tidy && quiet > 350) {

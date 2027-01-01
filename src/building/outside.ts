@@ -8,14 +8,16 @@ import { type Vec2, v2 } from '../geometry/vec';
 import { type Around, type AroundPlace, neighbourhoodAround, plotAlone } from '../town/around';
 import { type OwnHouse, ownGarden, type OwnPlot, type Way } from '../town/own';
 import { emptySite } from '../site/migrate';
-import { rectAround } from '../site/poly';
+import { boxesMeet, difference } from '../geometry/polybool';
+import { polyArea, rectAround } from '../site/poly';
 import { buildSiteModel, type SiteModel } from '../site/section';
 import type { SiteData, SiteElement } from '../site/types';
 import { AROUND_USUAL } from './around61';
 import type { BuildingData } from './types';
-import type { BuildingModel } from './model';
+import type { BuildingModel, LevelModel } from './model';
 import { entrance } from './tour';
 import { furn } from './furniture';
+import { sunkOutline } from './sunken';
 
 /** Landscapes with water, whose side stays open. */
 export const WATER_VIEWS: readonly string[] = ['sea', 'beach', 'med', 'sunset-sea', 'lake', 'river'];
@@ -42,10 +44,18 @@ const low = (d: BuildingData, m: BuildingModel) => m.levels.filter((l) => l.leve
 const round = (p: Vec2, by: number) => v2(Math.round(p.x / by) * by, Math.round(p.y / by) * by);
 const DOORS = new Set(['door', 'door-double', 'door-sliding', 'door-entry', 'door-glass', 'vitrine']);
 
+/** Slabs that lie on the ground (not a ceiling above it, and not an opening). */
+const onGround = (d: BuildingData, ids: Set<string>) => d.slabs.filter((s) => ids.has(s.levelId) && s.kind !== 'ceiling' && s.kind !== 'void' && s.pts.length >= 3).map((s) => s.pts);
+/** Floors of the house outside its walls: a deck, a paved yard, the paving around a pool. */
+function paved(d: BuildingData, near: LevelModel[], walls: Vec2[][]): Vec2[][] {
+  const ids = new Set(near.map((l) => l.level.id)), floors = [...(d.floorZones ?? []).filter((z) => ids.has(z.levelId) && z.pts.length >= 3).map((z) => z.pts), ...near.flatMap((l) => l.rooms.flatMap((r) => (r.net && r.room.mode === 'manual' ? [r.net] : [])))];
+  return floors.flatMap((f) => { const over = walls.filter((w) => boxesMeet(f, w)); return over.length ? difference(f, over).map((r) => r.outer) : [f]; }).filter((p) => polyArea(p) > 3e5);
+}
+
 /** The house as its garden sees it: outlines, things that stand outside, and its doors. */
 export function houseSeen(d: BuildingData, m: BuildingModel): OwnHouse {
   const near = low(d, m), walls = near.flatMap((l) => l.gross).filter((g) => g.length >= 3), ids = new Set(near.map((l) => l.level.id)), things: Vec2[][] = [];
-  for (const s of d.slabs) if (ids.has(s.levelId) && s.pts.length >= 3) things.push(s.pts);
+  things.push(...onGround(d, ids), ...paved(d, near, walls));
   for (const s of d.stairs) if (ids.has(s.levelId)) for (const x of m.solids) if (x.id === s.id) for (const p of x.prims) if (p.t === 'prism') things.push(p.poly);
   for (const f of d.furniture) if (ids.has(f.levelId)) { if (!furn(f.kind).mount) things.push(rectAround(f.p, f.w, f.d, f.rot)); }
   for (const c of d.columns) if (ids.has(c.levelId)) things.push(rectAround(c.p, c.w, c.round ? c.w : c.d, c.rot));
@@ -93,10 +103,12 @@ export function usualSide(d: BuildingData, m: BuildingModel): number {
 
 /** The last answers. */
 const latest: { told: string; o: Outside }[] = [];
-/** Everything outside the house, or null: nothing was asked for. */
-export function outsideOf(d: BuildingData, m: BuildingModel): Outside | null {
+/** Everything outside the house, or null: nothing was asked for. (always: then only its plot, for drawing in it.) */
+export function outsideOf(d: BuildingData, m: BuildingModel, always?: false): Outside | null;
+export function outsideOf(d: BuildingData, m: BuildingModel, always: boolean): Outside;
+export function outsideOf(d: BuildingData, m: BuildingModel, always = false): Outside | null {
   const a = d.around, yard = d.yard ?? NONE, ground = d.groundLevel;
-  if (!a?.on && !a?.garden && !yard.length) return null;
+  if (!always && !a?.on && !a?.garden && !yard.length) return null;
   const house = houseSeen(d, m), spec = a ?? AROUND_USUAL, view = d.viz?.landscape ?? '';
   // Without a drawn plot one is laid around the house; it stays the same while the house changes a little.
   const pts = [...house.walls.flat(), ...house.things.flat()], lot = d.lot.length >= 3 ? d.lot : [], xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), M = 1000;
@@ -122,6 +134,7 @@ export function outsideOf(d: BuildingData, m: BuildingModel): Outside | null {
 
 /** Ground that is covered by the house, its terraces and its pools. */
 function covers(d: BuildingData, m: BuildingModel, house: OwnHouse): Vec2[][] {
-  const ids = new Set(low(d, m).map((l) => l.level.id));
-  return [...house.walls, ...d.slabs.filter((s) => ids.has(s.levelId) && s.pts.length >= 3).map((s) => s.pts)];
+  const near = low(d, m), ids = new Set(near.map((l) => l.level.id));
+  const pools = d.furniture.flatMap((f) => { const o = ids.has(f.levelId) && f.elev < 100 ? sunkOutline(f) : null; return o ? [o] : []; });
+  return [...house.walls, ...onGround(d, ids), ...paved(d, near, house.walls), ...pools];
 }

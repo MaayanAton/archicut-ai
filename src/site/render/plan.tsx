@@ -25,25 +25,11 @@ import type { House } from '../../town/house';
 import { housePlan } from '../../town/parts';
 import { islandCover, sidewalkPaving } from '../streetLib';
 import { KERB, type Ramp, type Street } from '../streets';
+import { plantMark, plantSeed } from './plants';
+import { darker, tone } from './tone';
 
+export { tone };
 export const SELECT_COLOR = '#e8590c';
-
-/** Colour for print: in black-and-white mode, a light grey of the same brightness. */
-export function tone(hex: string, bw: boolean, lighten = 0): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return hex;
-  const n = parseInt(m[1], 16);
-  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  if (bw) { const l = Math.round(0.3 * r + 0.59 * g + 0.11 * b); r = g = b = l; }
-  if (lighten) { r = Math.round(r + (255 - r) * lighten); g = Math.round(g + (255 - g) * lighten); b = Math.round(b + (255 - b) * lighten); }
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
-}
-const darker = (hex: string, bw: boolean) => {
-  const t = tone(hex, bw);
-  const n = parseInt(t.slice(1), 16);
-  const f = (v: number) => Math.round(v * 0.55);
-  return `#${((1 << 24) | (f((n >> 16) & 255) << 16) | (f((n >> 8) & 255) << 8) | f(n & 255)).toString(16).slice(1)}`;
-};
 
 const pathD = (pts: Vec2[], ctx: ViewCtx, closed: boolean) => {
   if (!pts.length) return '';
@@ -131,30 +117,6 @@ function streetSymbol(st: Street, e: SiteElement, ctx: ViewCtx, plain = false): 
       {kerb && <path d={st.kerbs.map((k) => pathD(offsetPath(k.pts, -KERB), ctx, false)).join('')} fill="none" stroke={bw ? '#777' : '#8d8576'} strokeWidth={lw(0.1)} />}
       <path d={st.outer.map((o) => pathD(o.pts, ctx, o.closed)).join('')} fill="none" stroke={bw ? '#444' : '#8d8576'} strokeWidth={lw(0.25)} />
       <path d={st.kerbs.map((k) => pathD(k.pts, ctx, k.closed)).join('')} fill="none" stroke={bw ? '#222' : '#333'} strokeWidth={lw(0.35)} />
-    </g>
-  );
-}
-
-function treeSymbol(e: SiteElement, ctx: ViewCtx, bw: boolean): ReactNode {
-  if (e.geom.type !== 'point') return null;
-  const c = ctx.T(e.geom.p);
-  const r = (prm(e, 'dia') / 2) * ctx.k;
-  const fill = tone(e.color, bw, 0.45), stroke = darker(e.color, bw);
-  const w = 0.18 * ctx.pu;
-  const lines: ReactNode[] = [];
-  const n = e.kind === 'palm' ? 10 : e.kind === 'tree-conifer' ? 12 : 7;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + 0.3;
-    const r0 = e.kind === 'tree-round' ? r * 0.55 : e.kind === 'palm' ? r * 0.08 : 0;
-    const r1 = e.kind === 'tree-round' ? r * 0.85 : r * 0.98;
-    lines.push(<line key={i} x1={c.x + r0 * Math.cos(a)} y1={c.y + r0 * Math.sin(a)} x2={c.x + r1 * Math.cos(a)} y2={c.y + r1 * Math.sin(a)} stroke={stroke} strokeWidth={w * 0.8} />);
-  }
-  return (
-    <g>
-      <circle cx={c.x} cy={c.y} r={r} fill={fill} fillOpacity={e.kind === 'palm' ? 0.55 : 0.75} stroke={stroke} strokeWidth={w * 1.4} />
-      {(e.kind === 'tree-columnar') && <circle cx={c.x} cy={c.y} r={r * 0.6} fill="none" stroke={stroke} strokeWidth={w} />}
-      {lines}
-      <circle cx={c.x} cy={c.y} r={Math.max((prm(e, 'trunkD') / 2) * ctx.k, 0.4 * ctx.pu)} fill={stroke} />
     </g>
   );
 }
@@ -299,17 +261,9 @@ export function renderSitePlan(d: SiteData, model: SiteModel, ctx: ViewCtx, opts
       node = carSymbol(solidsById.get(e.id)!.car!.car, g.p, g.rot, ctx);
     } else if (g.type === 'point' && L.symbol === 'tree') {
       const pit = solidsById.get(e.id)?.surfaces.find((q) => q.kind === 'pit');
-      node = <g>{pit && <path d={pathD(pit.poly, ctx, true)} fill={tone(pit.color, bw, 0.4)} stroke={bw ? '#555' : '#7d776b'} strokeWidth={lw(0.15)} />}{treeSymbol(e, ctx, bw)}</g>;
+      node = <g>{pit && <path d={pathD(pit.poly, ctx, true)} fill={tone(pit.color, bw, 0.4)} stroke={bw ? '#555' : '#7d776b'} strokeWidth={lw(0.15)} />}{plantMark(e.kind, g.p, prm(e, 'dia') / 2, e.color, ctx, { trunk: prm(e, 'trunkD'), seed: plantSeed(e.id) })}</g>;
     } else if (g.type === 'point' && L.symbol === 'shrub') {
-      const c = ctx.T(g.p);
-      const r = (prm(e, 'dia') / 2) * ctx.k;
-      node = (
-        <g>
-          <circle cx={c.x} cy={c.y} r={r} fill={tone(e.color, bw, e.kind === 'flowers' ? 0.5 : 0.3)} stroke={stroke} strokeWidth={lw(0.2)} strokeDasharray={e.kind === 'shrub' ? `${lw(0.9)} ${lw(0.4)}` : undefined} />
-          {(e.kind === 'flowers' || e.kind === 'shrub-oleander' || e.kind === 'shrub-lavender') && [0, 1, 2, 3, 4].map((i) => <circle key={i} cx={c.x + r * 0.5 * Math.cos(i * 1.256)} cy={c.y + r * 0.5 * Math.sin(i * 1.256)} r={r * 0.18} fill={bw ? '#999' : e.kind === 'shrub-lavender' ? '#9a8cc4' : '#e46f8f'} />)}
-          {(e.kind === 'agave' || e.kind === 'grass-ornamental') && [0, 1, 2, 3, 4, 5].map((i) => <line key={i} x1={c.x} y1={c.y} x2={c.x + r * Math.cos(i * 1.047)} y2={c.y + r * Math.sin(i * 1.047)} stroke={stroke} strokeWidth={lw(0.15)} />)}
-        </g>
-      );
+      node = plantMark(e.kind, g.p, prm(e, 'dia') / 2, e.color, ctx, { seed: plantSeed(e.id) });
     } else if (e.kind === 'text' && g.type === 'point') {
       node = <Txt p={g.p} ctx={ctx} size={prm(e, 'size')} color="#111">{e.name || 'טקסט'}</Txt>;
     } else if (g.type === 'dim') {

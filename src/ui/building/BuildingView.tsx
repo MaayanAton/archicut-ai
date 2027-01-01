@@ -22,6 +22,7 @@ import { UpgradeOffer } from './Designs';
 import { FloorsPanel, HouseWallsPanel, LayersPanel } from './Design4';
 import { SafeRoomDialog } from './SafeRoom';
 import { TablesTab } from './TablesTab';
+import { YardTab } from './YardTab';
 import { Building3D } from './Building3D';
 import { SectionsTab } from './SectionsTab';
 import { SheetsTab } from './SheetsTab';
@@ -36,6 +37,7 @@ type BProject = Extract<Project, { type: 'building' }>;
 const TABS: { v: BTab; label: string; icon: keyof typeof Icons }[] = [
   { v: 'plan', label: 'תוכנית', icon: 'pencil' },
   { v: '3d', label: 'תלת־ממד', icon: 'view3d' },
+  { v: 'yard', label: 'פיתוח שטח', icon: 'tree' },
   { v: 'sections', label: 'חתכים וחזיתות', icon: 'section' },
   { v: 'tables', label: 'טבלאות שטחים וכמויות', icon: 'table' },
   { v: 'sheets', label: 'גיליונות הגשה', icon: 'sheet' },
@@ -229,7 +231,7 @@ export function BuildingView({ project }: { project: BProject }) {
         {TABS.map((t) => (
           <button key={t.v} role="tab" aria-selected={tab === t.v} className={`site-tab ${tab === t.v ? 'on' : ''}`} onClick={() => setTab(t.v)}>{Icons[t.icon]}<span>{t.label}</span></button>
         ))}
-        {tab === 'plan' && <label className="check split-toggle hide-mobile"><input type="checkbox" checked={ui.split} onChange={(e) => useBldUi.setState({ split: e.target.checked })} /><span>תוכנית ותלת־ממד זה לצד זה</span></label>}
+        {(tab === 'plan' || tab === 'yard') && <label className="check split-toggle hide-mobile"><input type="checkbox" checked={ui.split} onChange={(e) => useBldUi.setState({ split: e.target.checked })} /><span>תוכנית ותלת־ממד זה לצד זה</span></label>}
       </div>
       {(tab === 'plan' || tab === '3d') && (
         <div className="workspace">
@@ -245,6 +247,7 @@ export function BuildingView({ project }: { project: BProject }) {
           </section>
         </div>
       )}
+      {tab === 'yard' && <YardTab project={project} model={model} setData={setData} levelId={levelId} />}
       {tab === 'sections' && <SectionsTab project={project} model={model} setData={setData} levelId={levelId} />}
       {tab === 'tables' && <TablesTab project={project} model={model} />}
       {tab === 'sheets' && <SheetsTab project={project} setData={setData} />}

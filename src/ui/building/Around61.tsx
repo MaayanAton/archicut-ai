@@ -18,7 +18,17 @@ type BProject = Extract<Project, { type: 'building' }>;
 const SIDES: { v: number; label: string }[] = [{ v: -90, label: 'למטה' }, { v: 90, label: 'למעלה' }, { v: 0, label: 'מימין' }, { v: 180, label: 'משמאל' }];
 const nearest = (side: number) => SIDES.reduce((a, b) => (Math.cos(((side - b.v) * Math.PI) / 180) > Math.cos(((side - a.v) * Math.PI) / 180) ? b : a)).v;
 
-export function AroundFields({ project, model, setData, onSee }: { project: BProject; model: BuildingModel; setData: SetB; /** Shows the house with its street (on this side of the plan). */ onSee?: (side: number) => void }) {
+interface Props {
+  project: BProject; model: BuildingModel; setData: SetB;
+  /** Shows the house with its street (on this side of the plan). */
+  onSee?: (side: number) => void;
+  /** Opens the tab where the garden is drawn by hand. */
+  onDraw?: () => void;
+  /** In that tab: makes a new automatic garden instead of what is there. */
+  onRenew?: () => void;
+}
+
+export function AroundFields({ project, model, setData, onSee, onDraw, onRenew }: Props) {
   const d = project.data, a = d.around ?? AROUND_NONE, drawn = !!d.yard?.length;
   const set = (p: Partial<AroundSettings>, record = true) => setData((dd) => withAround(dd, p), record);
   // The first time, the street passes where the entrance is, and the plot gets a garden with a path to it.
@@ -47,7 +57,9 @@ export function AroundFields({ project, model, setData, onSee }: { project: BPro
           </div>
         </>
       )}
-      {drawn ? <p className="small muted">הגינה של הבית מצוירת ביד, בלשונית "פיתוח שטח".</p> : <Check checked={a.garden} onChange={(garden) => set({ garden })}>גינה לבית: שביל, חניה, ערוגות ועצים</Check>}
+      {drawn ? !onRenew && <p className="small muted">הגינה של הבית צוירה ביד.</p> : <Check checked={a.garden} onChange={(garden) => set({ garden })}>גינה לבית: שביל, חניה, ערוגות ועצים</Check>}
+      {drawn && onRenew && <button type="button" className="btn sm" data-testid="around-renew" onClick={onRenew}>{Icons.tree} גינה אוטומטית חדשה</button>}
+      {onDraw && (drawn || a.garden) && <button type="button" className="btn sm ghost" data-testid="around-draw" onClick={onDraw}>{Icons.pencil} עיצוב הגינה בציור חופשי</button>}
       {(a.on || a.garden) && (
         <details className="adv-box" data-testid="around-more">
           <summary>עוד הגדרות לסביבה</summary>

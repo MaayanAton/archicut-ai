@@ -5,7 +5,8 @@ import type { OpeningKind, SlabKind, ViewState } from '../../building/types';
 import type { SurfRef } from '../../building/surfaces';
 import type { MeasureKind } from '../../measure/model';
 
-export type BTab = 'plan' | '3d' | 'sections' | 'tables' | 'sheets';
+/** 'yard' (6.1): the garden and the plot around the house. */
+export type BTab = 'plan' | '3d' | 'yard' | 'sections' | 'tables' | 'sheets';
 
 export type BTool =
   | { t: 'select' }

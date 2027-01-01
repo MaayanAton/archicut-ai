@@ -4,6 +4,7 @@ import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
 import { type Vec2, v2 } from '../../geometry/vec';
+import { useStill } from '../still';
 import { PanZoomCanvas, SCREEN_PU, type PointerApi } from '../PanZoomCanvas';
 import { addPt, boxValid, padBox, type ViewCtx } from '../../drawing/viewport';
 import { renderBackground, renderGrid, bgWorldSize } from '../../drawing/drawingRender';
@@ -76,7 +77,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
   const lenRef = useRef<HTMLInputElement>(null);
   /** Where the pointer was last, for the direction of a typed length (the pointer may be over the panel by then). */
   const lastHover = useRef<Vec2 | null>(null);
-  const planCache = useRef<{ key: unknown[]; node: ReactNode } | null>(null), outCache = useRef<{ key: unknown[]; node: ReactNode } | null>(null);
+  const planCache = useRef<{ key: unknown[]; node: ReactNode } | null>(null), still = useStill();
   // 6.1: the garden and the neighbours around the floor that stands on the ground.
   const around = useOutside(project.id, d, model), outside = d.around?.plan === false || groundFloor(d)?.id !== levelId ? null : around;
   const drag = useRef<null | { kind: 'move'; start: Vec2; ids: string[]; orig: BuildingData; moved: boolean } | { kind: 'end'; wallId: string; end: 'a' | 'b'; orig: BuildingData; moved: boolean } | { kind: 'opening'; id: string; orig: BuildingData; moved: boolean; off: number } | { kind: 'roofWin'; roof: string; win: string; start: Vec2; orig: BuildingData; moved: boolean } | { kind: 'measure'; m: DrawnMeasure; grab: Grab; start: Vec2; orig: BuildingData; moved: boolean }>(null);
@@ -386,12 +387,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
       nodes.push(<g key="bg">{renderBackground(level.background, c2)}</g>);
     }
     const o0 = ctx.T(v2(0, 0));
-    if (outside) {
-      // Hundreds of things that do not change: they are drawn once, moved with the view, and drawn again only when it was zoomed a lot.
-      const k = 2 ** Math.round(Math.log2(ctx.k)), key = [outside, k, ctx.bw];
-      if (!outCache.current || outCache.current.key.some((x, i) => x !== key[i])) outCache.current = { key, node: renderOutsidePlan(outside, { ...ctx, k, T: (p) => v2(p.x * k, -p.y * k) }, { garden: true, around: true }) };
-      nodes.push(<g key="outside" transform={`translate(${o0.x} ${o0.y}) scale(${ctx.k / k})`}>{outCache.current.node}</g>);
-    }
+    if (outside) nodes.push(still('outside', [outside], ctx, (c) => renderOutsidePlan(outside, c, { garden: true, around: true })));
     if (d.grid.show && d.grid.size * ctx.k >= 6) nodes.push(<g key="grid">{renderGrid(d.grid.size, ctx, vb)}</g>);
     // 6.1: the plan is drawn again only when it or the view changed, not at every move of the pointer.
     const mv = d.measureView, key = [d, model, levelId, ctx.k, o0.x, o0.y, selSet, ghost, warnSet, noM];
