@@ -227,6 +227,8 @@ export class OutsideView {
   }
 
   get pending() { return !!this.job || !!this.next || this.batcher.pending; }
+  /** Neighbours are on their way. */
+  get coming() { return !!this.job || !!this.next; }
 
   /** Goes on for about `ms` milliseconds. */
   work(ms: number) {

@@ -21,8 +21,8 @@ const rowOf = (o: THREE.Object3D) => { const r = o as THREE.InstancedMesh; retur
 export class Programs {
   private renderer: THREE.WebGLRenderer;
   private wait: Program[] = [];
-  /** The version each material was asked for with: for single things, for rows, for tinted rows. */
-  private seen = new WeakMap<THREE.Material, number[]>();
+  /** For every scene (its lights and its air mean programs of their own): the version each material was asked for with: for single things, for rows, for tinted rows. */
+  private seen = new WeakMap<THREE.Object3D, WeakMap<THREE.Material, number[]>>();
 
   constructor(renderer: THREE.WebGLRenderer) { this.renderer = renderer; }
 
@@ -32,20 +32,25 @@ export class Programs {
    */
   ask(root: THREE.Object3D, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, all = false) {
     const list: THREE.Object3D[] = [], kinds = [0, 1, 2].map(() => new Set<THREE.Material>()), mats = new Set<THREE.Material>();
+    // (When the lights changed, what was asked for before counts for nothing, also for things that are not there now.)
+    const known = (!all && this.seen.get(scene)) || new WeakMap<THREE.Material, number[]>();
+    this.seen.set(scene, known);
     root.traverse((o) => {
-      const k = rowOf(o), fresh = materialsOf(o).filter((m) => !kinds[k].has(m) && (all || this.seen.get(m)?.[k] !== m.version));
+      // A shape that is not made yet would mean another program.
+      if (!(o as THREE.Mesh).geometry?.attributes.position) return;
+      const k = rowOf(o), fresh = materialsOf(o).filter((m) => !kinds[k].has(m) && known.get(m)?.[k] !== m.version);
       if (fresh.length) { list.push(o); fresh.forEach((m) => { kinds[k].add(m); mats.add(m); }); }
     });
     if (!list.length) return;
     const r = this.renderer, old = r.getRenderTarget();
     r.setRenderTarget(target);
     try { r.compile(new Few(list), camera, scene); } finally { r.setRenderTarget(old); }
-    const known = (r as unknown as { properties: { get(m: THREE.Material): { programs?: Map<string, Program> } } }).properties;
+    const props = (r as unknown as { properties: { get(m: THREE.Material): { programs?: Map<string, Program> } } }).properties;
     for (const m of mats) {
-      const of = this.seen.get(m) ?? [-1, -1, -1];
+      const of = known.get(m) ?? [-1, -1, -1];
       kinds.forEach((l, k) => { if (l.has(m)) of[k] = m.version; });
-      this.seen.set(m, of);
-      known.get(m).programs?.forEach((p) => { if (!this.wait.includes(p) && !p.isReady()) this.wait.push(p); });
+      known.set(m, of);
+      props.get(m).programs?.forEach((p) => { if (!this.wait.includes(p) && !p.isReady()) this.wait.push(p); });
     }
   }
 

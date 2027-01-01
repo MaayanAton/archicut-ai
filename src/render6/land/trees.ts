@@ -63,16 +63,30 @@ function subjects(kinds: PlantKind[], shapes: Shapes[], woods: [PlantKind, numbe
   return [...out, { frame: new THREE.Vector2(PIECE * 1.2, top * 1.04), plants }];
 }
 
+/** What the pictures are drawn with: kept for every renderer, so that the next landscape does not prepare it again. */
+interface Kit { mats: THREE.ShaderMaterial[][]; small: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> }
+const KITS = new WeakMap<THREE.WebGLRenderer, Kit>();
+function kitOf(r: THREE.WebGLRenderer): Kit {
+  let k = KITS.get(r);
+  if (k) return k;
+  // The large pictures are made smaller with the mean of all their points (clear air counts as nothing: the colours are premultiplied).
+  const small = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, uniforms: { map: { value: null }, lod: { value: 0 } },
+    vertexShader: 'varying vec2 vUv2; void main() { vUv2 = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'uniform sampler2D map; uniform float lod; varying vec2 vUv2; void main() { gl_FragColor = textureLod(map, vUv2, lod); }',
+  }));
+  small.frustumCulled = false;
+  KITS.set(r, k = { mats: [[bakeMat(true, false), bakeMat(false, false)], [bakeMat(true, true), bakeMat(false, true)]], small: small });
+  return k;
+}
+
 /** Photographs every subject from all sides: a row of FRAMES pictures for each of the two heights. */
 async function photograph(r: THREE.WebGLRenderer, list: Subject[], cell: number, alive: () => boolean): Promise<Pictures | null> {
   const big = Math.min(4096, cell * 4 * FRAMES) / FRAMES, W = cell * FRAMES, H = cell * 2 * list.length;
   const target = (w: number, h: number, srgb: boolean, depth: boolean) => { const t = new THREE.WebGLRenderTarget(w, h, { depthBuffer: depth, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }); if (srgb) t.texture.colorSpace = THREE.SRGBColorSpace; return t; };
   const out: Pictures = { colour: target(W, H, true, false), normal: target(W, H, false, false) }, half = [target(big * FRAMES, big * 2, true, true), target(big * FRAMES, big * 2, false, true)];
   out.colour.texture.anisotropy = 2;
-  const mats = [[bakeMat(true, false), bakeMat(false, false)], [bakeMat(true, true), bakeMat(false, true)]], scene = new THREE.Scene(), cam = new THREE.OrthographicCamera();
-  // The large pictures are made smaller with the mean of all their points (clear air counts as nothing: the colours are premultiplied).
-  const small = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { map: { value: null as THREE.Texture | null }, lod: { value: Math.log2(big / cell) } }, vertexShader: 'varying vec2 vUv2; void main() { vUv2 = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'uniform sampler2D map; uniform float lod; varying vec2 vUv2; void main() { gl_FragColor = textureLod(map, vUv2, lod); }' }));
-  small.frustumCulled = false;
+  const { mats, small } = kitOf(r), scene = new THREE.Scene(), cam = new THREE.OrthographicCamera();
+  for (const m of mats.flat()) m.uniforms.map.value = LEAF.map;
   const flat = new THREE.Scene(); flat.add(small);
   const clear = new THREE.Color();
   for (const [k, sub] of list.entries()) {
@@ -100,7 +114,7 @@ async function photograph(r: THREE.WebGLRenderer, list: Subject[], cell: number,
       }
       t.scissorTest = false;
       const to = pass ? out.normal : out.colour;
-      (small.material.uniforms.map as { value: THREE.Texture | null }).value = t.texture;
+      small.material.uniforms.map.value = t.texture; small.material.uniforms.lod.value = Math.log2(big / cell);
       to.texture.generateMipmaps = k === list.length - 1;
       to.viewport.set(0, k * 2 * cell, W, 2 * cell); to.scissor.copy(to.viewport); to.scissorTest = true;
       r.setRenderTarget(to); r.render(flat, cam);
@@ -109,8 +123,7 @@ async function photograph(r: THREE.WebGLRenderer, list: Subject[], cell: number,
     await new Promise<void>((ok) => { setTimeout(ok, 0); });
   }
   for (const t of half) t.dispose();
-  for (const m of mats.flat()) m.dispose();
-  small.geometry.dispose(); small.material.dispose();
+  small.material.uniforms.map.value = null;
   if (!alive()) { out.colour.dispose(); out.normal.dispose(); return null; }
   return out;
 }

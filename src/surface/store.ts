@@ -9,7 +9,7 @@ import SurfaceWorker from './worker?worker&inline';
 import { libraryFile } from '../library/file';
 import type { Resolved } from '../materials/finish';
 import type { TexSpec } from '../materials/texture';
-import type { Recipe } from './compose';
+import { enc, grown, type Recipe } from './compose';
 import type { Sample } from './card';
 import { Painter, sheetFiles, type Done, type Job } from './paint';
 import { recipeKey, recipeOf, sizeOf } from './recipes';
@@ -100,7 +100,7 @@ export class Surface {
   /** Back to the average colour. */
   rest() {
     const hex = (h: string) => { const v = parseInt(/^#?([0-9a-f]{6})$/i.exec(h)?.[1] ?? '999999', 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
-    const l = this.recipe.a, k = l.dye === 'grain' ? 0.3 : l.dye === 'chips' || l.dye === 'print' ? 0.2 : l.dye === 'vein' ? 0.1 : 0, a = hex(l.c1), b = hex(l.c2);
+    const l = this.recipe.a, k = l.dye === 'grain' ? 0.3 : l.dye === 'chips' || l.dye === 'print' ? 0.2 : l.dye === 'vein' ? 0.1 : 0, a = l.from ? grown(l).map(enc) : hex(l.c1), b = l.from ? a : hex(l.c2);
     const c = [...a.map((v, i) => Math.round(v + (b[i] - v) * k)), Math.round(l.rough * 255)], sizes = [4, 2, 1];
     show(this.map, sizes.map((n) => ({ data: this.pack ? block(c) : new Uint8Array(n * n * 4).map((_, i) => c[i & 3]), width: n, height: n })) as Mip[]);
     if (this.slope) show(this.slope, sizes.map((n) => ({ data: this.pack ? new Uint8Array([...LEVEL, ...LEVEL]) : new Uint8Array(n * n * 2).fill(128), width: n, height: n })) as Mip[]);

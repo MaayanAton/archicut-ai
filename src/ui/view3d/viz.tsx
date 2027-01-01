@@ -189,7 +189,7 @@ export function ViewMenu({ children }: { children: ReactNode }) {
 }
 
 /** 6.1: the graphics card still prepares the picture (the first time, or when the lamps are lit). */
-export const Preparing = () => <div className="view-wait" role="status"><i aria-hidden="true" />מכין את התצוגה…</div>;
+export const Preparing = ({ hood }: { /** The neighbourhood around a house is being built. */ hood?: boolean }) => <div className="view-wait" role="status"><i aria-hidden="true" />{hood ? 'בונה את השכונה…' : 'מכין את התצוגה…'}</div>;
 
 // ---------------------------------------------------------------- time and landscape HUD
 

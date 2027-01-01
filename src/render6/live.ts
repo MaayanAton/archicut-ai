@@ -226,16 +226,18 @@ export class Live {
     }
     if (this.stale && now - this.drawn > Math.max(350, this.full * 4)) { this.sharp = false; this.fine = 0; }
     if (!this.sharp) { if (quiet >= END && this.can(now, 'full')) { this.frame(now, 'full'); this.sharp = true; } return; }
-    // What shiny things in the room mirror: one side of its picture after the other, then the view once more with it.
-    if (quiet > 150 && e.mirrorLeft) {
-      if (!this.clock.busy && e.ready('full') && e.mirrorStep()) { this.sharp = false; this.fine = 0; }
-      return;
-    }
-    if (quiet > 350 && this.view.idle && this.worked !== this.changed) {
-      const w = this.view.idle(6);
+    // Tidying first: what is joined or added then need not be mirrored twice.
+    const tidy = !!this.view.idle && this.worked !== this.changed;
+    if (tidy && quiet > 350) {
+      const w = this.view.idle!(6);
       if (w !== 'more') this.worked = this.changed;
       if (w === 'done') { this.sharp = false; this.fine = 0; }
       if (w) return;
+    }
+    // What shiny things in the room mirror: one side of its picture after the other, then the view once more with it.
+    if (quiet > 150 && e.mirrorLeft && !(tidy && quiet <= 350)) {
+      if (!this.clock.busy && e.ready('full') && e.mirrorStep()) { this.sharp = false; this.fine = 0; }
+      return;
     }
     // Moving water and curtains, for as long as someone looks and at most half of the time.
     if (e.animated && !document.hidden && this.full < 45 && now - this.touched < AWAKE) {

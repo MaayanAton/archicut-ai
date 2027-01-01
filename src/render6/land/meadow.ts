@@ -66,6 +66,7 @@ const coverMaterial = (ground: THREE.Texture) => new THREE.ShaderMaterial({ side
   fragmentShader: 'uniform sampler2D ground; uniform float size; varying float vZ; void main() { float h = vZ - texture2D(ground, gl_FragCoord.xy / size).a; if (h < 0.005 || h > 0.16) discard; gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }',
   blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
 
+const FLAT = new THREE.PlaneGeometry(2, 2);
 /** The two pictures of the ground from straight above, around a place. */
 class Above {
   readonly ground: THREE.WebGLRenderTarget; readonly cover: THREE.WebGLRenderTarget;
@@ -86,8 +87,12 @@ class Above {
     this.coverMat = coverMaterial(this.ground.texture); this.coverMat.uniforms.size.value = px;
   }
 
-  /** Its programs, to be prepared ahead. */
-  get materials(): THREE.Material[] { return [this.lawnMat, this.coverMat, ...this.lawns.map((m) => (m.userData.lawn as Lawn).cover).filter((m) => !!m)]; }
+  /** Things like those that it draws, so that its programs can be prepared ahead: what lies on the grass may also come in rows, tinted or not. */
+  get like(): THREE.Object3D {
+    const g = new THREE.Group(), row = (tint: boolean) => { const r = new THREE.InstancedMesh(FLAT, this.coverMat, 1); if (tint) r.setColorAt(0, new THREE.Color()); return r; };
+    for (const m of new Set([this.lawnMat, this.coverMat, ...this.lawns.map((l) => (l.userData.lawn as Lawn).cover).filter((c) => !!c)])) g.add(new THREE.Mesh(FLAT, m));
+    return g.add(row(false), row(true));
+  }
 
   /** Looks for the lawns of a scene, and marks what may lie on them. */
   find(scene: THREE.Scene) {
@@ -310,7 +315,7 @@ export class Meadow {
   touch() { this.old = true; }
 
   /** The programs of the pictures from above, to be prepared ahead. */
-  get ahead(): THREE.Material[] { return this.above.materials; }
+  get ahead(): THREE.Object3D { if (this.old) this.above.find(this.scene); return this.above.like; }
 
   /** Runs fn without the blades (effects that draw the scene with materials of their own). */
   without(fn: () => void) { const v = this.group.visible; this.group.visible = false; try { fn(); } finally { this.group.visible = v; } }

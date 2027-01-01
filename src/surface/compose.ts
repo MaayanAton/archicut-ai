@@ -104,6 +104,11 @@ export function linear(hex: string): RGB {
   const h = /^#?([0-9a-f]{6})$/i.exec(hex)?.[1] ?? '999999';
   return [LIN[parseInt(h.slice(0, 2), 16)], LIN[parseInt(h.slice(2, 4), 16)], LIN[parseInt(h.slice(4, 6), 16)]];
 }
+/** Colour of ground on which something grows: the sheet's own green, moved as far as the chosen colour is from the usual one. */
+export function grown(L: Look): RGB {
+  const c = linear(L.c1), a = linear(L.from ?? L.c1), nat = SHEETS[L.dye === 'bloom' ? 'leaves' : L.sheet!].mean;
+  return c.map((v, i) => Math.min(0.9, (nat[i] * 1.2 * v) / Math.max(0.004, a[i]))) as RGB;
+}
 /** 0..1, always the same for the same three numbers. */
 export function hash(a: number, b: number, c = 0): number {
   let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 1274126177)) | 0;
@@ -244,7 +249,7 @@ function dyed(L: Look, sheet: Sheet | null, W: number, H: number, relief: boolea
   else if (relief && sheet.hgt && L.relief) { const q = resize(near(sheet.smallH, W, H), W, H, 1, mx, my, true), t = (I.top ?? 1) * L.relief * L.zoom; for (let i = 0; i < n; i++) q[i] *= t; hgt = q; }
 
   if (L.mono) for (let i = 0; i < n * 3; i += 3) { const l = lum(rgb[i], rgb[i + 1], rgb[i + 2]) / ml; rgb[i] = l * m[0]; rgb[i + 1] = l * m[1]; rgb[i + 2] = l * m[2]; }
-  if (L.from) { const a = linear(L.from), nat = (L.dye === 'bloom' ? SHEETS.leaves : I).mean; for (let c = 0; c < 3; c++) c1[c] = Math.min(0.9, (nat[c] * 1.2 * c1[c]) / Math.max(0.004, a[c])); }
+  if (L.from) c1.splice(0, 3, ...grown(L));
   if (L.dye === 'tint') {
     // Per channel: colour × (light of the sheet / its average) ^ k, from a table, and then the average put right.
     const N = 1024, tab = [0, 1, 2].map((c) => { const t = new Float32Array(N + 1); for (let i = 0; i <= N; i++) { const v = Math.max(0.002, (i / N) ** 2); t[i] = Math.min(6, Math.pow(v / Math.max(0.002, m[c]), L.k[c])); } return t; });

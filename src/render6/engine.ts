@@ -88,7 +88,9 @@ const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /
 
 let areaInit = false;
 /** Stands for "a rectangle over the whole picture" when the programs of the effects are asked for. */
-const FLAT = new THREE.PlaneGeometry(2, 2);
+const FLAT = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal');
+/** Where the effects are drawn: a place without lights. */
+const PLAIN = new THREE.Scene();
 const flats = (list: (THREE.Material | undefined)[]) => { const g = new THREE.Group(); for (const m of list) if (m) g.add(new THREE.Mesh(FLAT, m)); return g; };
 
 export interface WindowLight { c: THREE.Vector3; n: THREE.Vector3; w: number; h: number }
@@ -253,7 +255,9 @@ export class VizEngine {
   onRestored: (() => void) | null = null;
 
   /** 6.1: the things of the project changed: their shadows, and where grass can grow. */
-  changed() { this.touchShadows(); this.inRooms?.touch(); this.meadow?.touch(); }
+  changed() { this.fresh = true; this.touchShadows(); this.inRooms?.touch(); this.meadow?.touch(); }
+  /** There may be things in the scene whose programs nobody asked for. */
+  private fresh = true;
 
   /** Something that casts a shadow changed (or the sun moved). */
   touchShadows() { this.renderer.shadowMap.needsUpdate = true; }
@@ -633,7 +637,7 @@ export class VizEngine {
     const b = this.box;
     const reach = b ? Math.max(...[[b.min.x, b.min.y], [b.max.x, b.min.y], [b.min.x, b.max.y], [b.max.x, b.max.y], ...(this.around6?.hull ?? []).map((p) => [p.x, p.y])].map(([x, y]) => (x - c.x) * dx + (y - c.y) * dy)) : R;
     this.landscape = buildLandscape({ id: this.env.landscape, cx: c.x, cy: c.y, groundZ, nearR: this.groundR, plateau: Math.max(6000, reach + 3500, this.yardR + 2000), dir: this.env.viewDir, density: this.q.landscapeDensity, mode: this.mode, clear: Math.max(R * 1.45 + 8000, this.yardR + 3000, this.around6 ? this.aroundR + 4000 : 0) / 1000, renderer: this.renderer, sunBox: (this.wide.on ? this.wide.light : this.sun).shadow.matrix }, this.sky);
-    this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.wide.redraw(); this.placeSun(); this.onChange?.(); };
+    this.landscape.onReady = () => { this.envDirty = true; this.asked.far = ''; this.fresh = true; this.wide.redraw(); this.placeSun(); this.onChange?.(); };
     this.cutLand();
     this.far.add(this.landscape.far);
     this.scene.add(this.landscape.near);
@@ -717,6 +721,8 @@ export class VizEngine {
    */
   skyMap(width: number): { w: number; h: number; data: Uint16Array } { return this.around(width, { desat: 0.45, disc: 0 }); }
 
+  /** Turns the far layer into one wide picture. It is kept, so that its program is made once. */
+  private wideQuad: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> | null = null;
   /** The far layer all around. forward: the direction (radians) in the middle of the picture, which then runs to the right as the eye sees it. */
   private around(width: number, o: { desat: number; disc?: number; forward?: number }): { w: number; h: number; data: Uint16Array } {
     this.ensureLandscape();
@@ -734,13 +740,14 @@ export class VizEngine {
     this.sky.desat.value = 0; this.sky.sunDisc.value = disc;
     const w = width, h = width >> 1;
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
-    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      uniforms: { env: { value: cube.texture }, mid: { value: o.forward ?? 0 }, dir: { value: o.forward === undefined ? 1 : -1 } }, depthTest: false, depthWrite: false,
+    const quad = (this.wideQuad ??= new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { env: { value: null }, mid: { value: 0 }, dir: { value: 1 } }, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: 'uniform samplerCube env; uniform float mid; uniform float dir; varying vec2 vUv; void main() { float p = mid + dir * (vUv.x - 0.5) * 6.28318531, t = vUv.y * 3.14159265; gl_FragColor = vec4(textureCube(env, vec3(sin(t) * cos(p), sin(t) * sin(p), cos(t))).rgb, 1.0); }',
-    }));
+    }))), u = quad.material.uniforms;
+    u.env.value = cube.texture; u.mid.value = o.forward ?? 0; u.dir.value = o.forward === undefined ? 1 : -1;
     const data = this.readFar(rt, () => this.renderer.render(quad, new THREE.Camera()));
-    quad.geometry.dispose(); quad.material.dispose(); rt.dispose(); cube.dispose();
+    u.env.value = null; rt.dispose(); cube.dispose();
     return { w, h, data };
   }
 
@@ -928,21 +935,24 @@ export class VizEngine {
   private asks(kind: 'quick' | 'full' | 'fine'): boolean {
     const { programs: p, asked: a, q } = this;
     this.ensureLandscape();
-    if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); if (this.meadow) p.ask(flats(this.meadow.ahead), this.scene, this.camera, this.sceneRT); }
+    if (a.far !== `${this.mode}|${this.landKey}`) { a.far = `${this.mode}|${this.landKey}`; this.fresh = true; p.ask(this.far, this.far, this.farCam, this.sceneRT, true); }
     // The sky's light is made from the far layer, and the programs of the scene are made for a scene with that light.
     if (!p.ready) return false;
     this.updateEnvironment(kind === 'quick');
     const spots = this.lamps.filter((l) => (l as THREE.SpotLight).isSpotLight).length;
     const lights = [this.mode, this.renderer.shadowMap.enabled, this.wide.on, !!this.scene.fog, spots, this.lamps.length, this.windowLights.length, !!this.inRooms].join();
-    if (kind !== 'quick' || a.lights !== lights) p.ask(this.scene, this.scene, this.camera, this.sceneRT, a.lights !== lights);
-    a.lights = lights;
+    if (kind !== 'quick' || this.fresh || a.lights !== lights) {
+      p.ask(this.scene, this.scene, this.camera, this.sceneRT, a.lights !== lights);
+      if (this.meadow && (this.fresh || a.lights !== lights)) p.ask(this.meadow.ahead, this.scene, this.camera, this.sceneRT);
+    }
+    a.lights = lights; this.fresh = false;
     this.finish.rooms = !!this.inRooms;
     const look = [this.mode, this.toneMap, this.finish.key].join();
     if (a.finish !== look) {
       a.finish = look;
       this.finish.ahead((o, to) => p.ask(o, this.scene, this.camera, to), this.aaPass ? this.sceneRT : null);
       if (this.inRooms) p.ask(flats([...(this.balance ??= new Balance()).ahead, this.veilMat, ...LampShades.ahead]), this.scene, this.camera, this.sceneRT);
-      if (this.aaPass) { const s = this.aaPass as unknown as Record<string, THREE.Material>; p.ask(flats([s._materialEdges, s._materialWeights]), this.scene, this.camera, this.sceneRT); p.ask(flats([s._materialBlend, s.material]), this.scene, this.camera, null); }
+      if (this.aaPass) { const s = this.aaPass as unknown as Record<string, THREE.Material>; p.ask(flats([s._materialEdges, s._materialWeights]), PLAIN, this.camera, this.sceneRT); p.ask(flats([s._materialBlend, s.material]), PLAIN, this.camera, null); }
     }
     if (!p.ready) return false;
     if (kind === 'fine' ? !(q.ao || q.restAo) : kind === 'quick' || !q.ao) return true;
@@ -1280,6 +1290,7 @@ export class VizEngine {
     clearTimeout(this.sunRest);
     this.inRooms?.dispose();
     this.veilMat.dispose(); this.veil?.dispose();
+    this.wideQuad?.geometry.dispose(); this.wideQuad?.material.dispose();
     this.balance?.dispose();
     this.landscape?.dispose();
     this.meadow?.dispose();

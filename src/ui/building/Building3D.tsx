@@ -132,6 +132,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   qRef.current = { q, autoMove };
   const [qKey, setQKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
+  /** 6.1: the neighbours are being built. */
+  const [hood, setHood] = useState(false);
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false));
   const vizRef = useRef(viz);
   vizRef.current = viz;
@@ -230,13 +232,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         placeMark();
         if (ruler.on) ruler.draw();
         // Where the picture was taken from, for the browser tests: the view-projection matrix.
-        canvas.dataset.around = outside.now ? 'here' : outside.pending ? 'coming' : '';
+        canvas.dataset.around = outside.coming ? 'coming' : outside.now ? 'here' : '';
         canvas.dataset.aside = String(outside.left);
         canvas.dataset.vp = vp.multiplyMatrices(s.camera.projectionMatrix, s.camera.matrixWorldInverse).elements.map((v) => v.toPrecision(9)).join(' ');
       },
       idle(ms) {
         if (!batcher.pending && !outside.pending) return null;
-        if (batcher.pending) batcher.work(ms); else outside.work(ms);
+        // (The view rests: new neighbours, which someone waits for, may take most of the time.)
+        if (batcher.pending) batcher.work(ms); else outside.work(outside.coming ? ms * 4 : ms);
         return batcher.pending || outside.pending ? 'more' : 'done';
       },
       level(dir) {
@@ -248,7 +251,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     eng.onChange = () => live.renew();
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
     outside.ahead = (o) => eng.ahead(o);
-    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); };
+    outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); setHood(false); };
     const walker = new WalkControl({
       camera: persp, draw: () => live.request(), news: setNews, fade,
       moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
@@ -617,6 +620,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.outside.set(around, { mode: q.mode, wind: s.eng.q.wind, key: String(qKey) });
     s.eng.setAround(s.outside.area);
     frameNow(); groundNow(); lampsNow();
+    setHood(s.outside.coming);
     s.eng.changed();
     s.render();
   }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -704,6 +708,16 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       s.ortho.updateProjectionMatrix();
       moveTo(c.clone().addScaledVector(dir, R * 4), c, false);
     }
+  };
+
+  /** 6.1: the house and the street before it, from above at an angle (side: where the street passes, degrees in the plan). */
+  const seeAround = (side: number) => {
+    const s = st.current;
+    if (!s || walk || s.camera !== s.persp) return;
+    const a = THREE.MathUtils.degToRad(side - 41), dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.57).normalize(), { c, R } = s.bounds;
+    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    moveTo(c.clone().addScaledVector(dir, R * 2.2 + 30000), c, true);
+    setPreset('cam');
   };
 
   /** 6.0: the dollhouse view: no roof and no ceilings, seen from above at an angle, with room names and areas. */
@@ -909,9 +923,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           {tags.map((t) => <div key={t.id} className="room-tag"><b>{t.name || 'חדר'}</b><span>{t.area.toFixed(1)} מ״ר</span></div>)}
         </div>
         <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
-        {waiting && <Preparing />}
-        {!waiting && left.coming > 0 && <div className="models-wait" role="status"><i aria-hidden="true" />מביא את הרהיטים המפורטים…</div>}
-        {!waiting && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
+        {(waiting || hood) && <Preparing hood={hood} />}
+        {!waiting && !hood && left.coming > 0 && <div className="models-wait" role="status"><i aria-hidden="true" />מביא את הרהיטים המפורטים…</div>}
+        {!waiting && !hood && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
         {walk && (
           <div className="walk-pad" aria-label="שליטה בסיור" onMouseDown={keepKeys}>
@@ -937,7 +951,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
         {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} />} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} />} />}
         {!compact && measuring && (
           <div className="env-panel ruler-card" role="dialog" aria-label="מדידה בתלת־ממד" data-testid="ruler-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>

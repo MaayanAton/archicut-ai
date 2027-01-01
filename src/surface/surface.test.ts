@@ -5,7 +5,7 @@ import { CATALOG } from '../materials/catalog';
 import { resolveFinish, richFinish } from '../materials/finish';
 import { repeatMM } from '../materials/texture';
 import { sampleOf, spanOf, tileOf } from './card';
-import { compose, LIN, enc, newSheet, type Picture, type Sheet } from './compose';
+import { compose, grown, LIN, enc, newSheet, type Picture, type Sheet } from './compose';
 import { recipeKey, recipeOf, sizeOf, tintOf } from './recipes';
 import { SHEETS, type SheetId } from './sheets';
 
@@ -58,6 +58,14 @@ describe('6.1 surfaces of materials', () => {
       n++;
     }
     expect(n).toBeGreaterThan(40);
+  });
+
+  it('stands in for a lawn with the green that its picture will have', () => {
+    for (const id of ['grass-natural', 'grass-synthetic', 'groundcover']) {
+      const { recipe } = all.find((x) => x.m.id === id)!, [w, h] = sizeOf(recipe!, 1, 12000), got = mean(compose(recipe!, w, h, sheet)), say = grown(recipe!.a);
+      expect(recipe!.a.from, id).toBeTruthy();
+      say.forEach((v, i) => expect(Math.abs(got[i] - v), `${id} ${got} for ${say}`).toBeLessThan(0.02 + v * 0.15));
+    }
   });
 
   it('comes out the same every time, and joins itself on every side', () => {

@@ -17,7 +17,7 @@ function fake() {
 
 describe('programs asked for ahead', () => {
   const mat = (name: string) => Object.assign(new THREE.MeshStandardMaterial(), { name });
-  const geo = new THREE.BufferGeometry(), cam = new THREE.PerspectiveCamera(), rt = {} as THREE.WebGLRenderTarget;
+  const geo = new THREE.PlaneGeometry(1, 1), cam = new THREE.PerspectiveCamera(), rt = {} as THREE.WebGLRenderTarget;
 
   it('asks once for each material, and is ready when all of them are', () => {
     const { p, log, done, at } = fake(), a = mat('a'), b = mat('b'), scene = new THREE.Scene();
@@ -61,5 +61,27 @@ describe('programs asked for ahead', () => {
     p.clear();
     p.ask(scene, scene, cam, rt);
     expect(log.slice(3)).toEqual(['a', 'b']);
+  });
+
+  it('knows that a material means another program in another scene, and under other lights', () => {
+    const { p, log } = fake(), a = mat('a'), scene = new THREE.Scene(), far = new THREE.Scene(), row = new THREE.InstancedMesh(geo, a, 3);
+    far.add(row);
+    p.ask(far, far, cam, rt);
+    p.ask(new THREE.Group().add(row.clone()), scene, cam, rt);
+    expect(log).toEqual(['a', 'a']);
+    // The lights changed while nothing with this material was there; then it comes back.
+    p.ask(scene, scene, cam, rt, true);
+    p.ask(new THREE.Group().add(row.clone()), scene, cam, rt);
+    expect(log).toEqual(['a', 'a', 'a']);
+  });
+
+  it('waits for a shape that is not made yet', () => {
+    const { p, log } = fake(), a = mat('a'), scene = new THREE.Scene(), m = new THREE.Mesh(new THREE.BufferGeometry(), a);
+    scene.add(m);
+    p.ask(scene, scene, cam, rt);
+    expect(log).toEqual([]);
+    m.geometry = geo;
+    p.ask(scene, scene, cam, rt);
+    expect(log).toEqual(['a']);
   });
 });

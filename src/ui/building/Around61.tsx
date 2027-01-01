@@ -18,11 +18,15 @@ type BProject = Extract<Project, { type: 'building' }>;
 const SIDES: { v: number; label: string }[] = [{ v: -90, label: 'למטה' }, { v: 90, label: 'למעלה' }, { v: 0, label: 'מימין' }, { v: 180, label: 'משמאל' }];
 const nearest = (side: number) => SIDES.reduce((a, b) => (Math.cos(((side - b.v) * Math.PI) / 180) > Math.cos(((side - a.v) * Math.PI) / 180) ? b : a)).v;
 
-export function AroundFields({ project, model, setData }: { project: BProject; model: BuildingModel; setData: SetB }) {
+export function AroundFields({ project, model, setData, onSee }: { project: BProject; model: BuildingModel; setData: SetB; /** Shows the house with its street (on this side of the plan). */ onSee?: (side: number) => void }) {
   const d = project.data, none: AroundSettings = { ...AROUND_USUAL, on: false, garden: false }, a = d.around ?? none, drawn = !!d.yard?.length;
   const set = (p: Partial<AroundSettings>, record = true) => setData((dd) => ({ ...dd, around: { ...none, ...dd.around, ...p } }), record);
   // The first time, the street passes where the entrance is, and the plot gets a garden with a path to it.
-  const show = (on: boolean) => set(on && !d.around ? { on, garden: !drawn, side: usualSide(d, model) } : { on });
+  const show = (on: boolean) => {
+    const first = on && !d.around, side = first ? usualSide(d, model) : a.side;
+    set(first ? { on, garden: !drawn, side } : { on });
+    if (on) onSee?.(side);
+  };
   return (
     <div data-testid="around-fields" className="env-group around-box" role="group" aria-label="סביב הבית">
       <h4>סביב הבית</h4>
@@ -39,6 +43,7 @@ export function AroundFields({ project, model, setData }: { project: BProject; m
           <div className="row around-seed">
             <button type="button" className="btn sm" data-testid="around-next" onClick={() => set({ seed: a.seed + 1 })} title="אותו סוג שכונה, עם בתים אחרים">{Icons.house} בתים אחרים</button>
             <button type="button" className="btn sm ghost" disabled={a.seed <= 1} onClick={() => set({ seed: Math.max(1, a.seed - 1) })}>חזרה לקודמים</button>
+            {onSee && <button type="button" className="btn sm ghost" data-testid="around-see" onClick={() => onSee(a.side)}>{Icons.eye} מבט על השכונה</button>}
           </div>
         </>
       )}
