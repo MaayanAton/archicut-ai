@@ -1,7 +1,7 @@
 // The light simulation checked against cases with a known answer: brightness of a white room, sun on a floor, a lamp's
 // fall-off with distance, glass, windows, shared objects and the search tree itself.
 import { describe, expect, it } from 'vitest';
-import { CHANNELS, MAT, PROBE, TraceCore, octNormal, rgb9e5, type TraceCamera, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
+import { CHANNELS, MAT, PROBE, TraceCore, octNormal, rgb9e5, type TraceCamera, type TraceInst, type TraceLamp, type TraceMat, type TracePortal, type TraceScene } from './core';
 import { block, box, floor, look, quad, sceneOf, type P3, type Tri } from './testing';
 import { Packer } from '../surface/pack';
 
@@ -88,6 +88,17 @@ describe('light simulation', () => {
     const shared = await shoot(sceneOf(floor(), { ...light, shared: chair, inst: [{ mesh: 1, obj: 1, m: [Math.cos(a), -Math.sin(a), 0, 300, Math.sin(a), Math.cos(a), 0, -100, 0, 0, 1, 0] }] }), cam, 48);
     own.l.forEach((v, i) => expect(Math.abs(v - shared.l[i]) / v).toBeLessThan(0.01));
     own.albedo.forEach((v, i) => expect(shared.albedo[i]).toBeCloseTo(v, 3));
+  });
+
+  it('looks past what the view leaves out, and keeps its shadow', async () => {
+    const mats: TraceMat[] = [{ base: [0.5, 0.5, 0.5], spec: 0 }, { base: [0.8, 0.1, 0.1], spec: 0 }], sun = { dir: [0, -0.8, 0.6] as P3, e: [3, 3, 3] as P3 }, light = { mats, sun, env: [0.2, 0.2, 0.2] as P3 };
+    // A wall between the camera and the place it looks at; the sun stands behind the camera, so the place is in its shadow.
+    const wall = block(-3000, -1300, 0, 3000, -1000, 4000, 1, 1), cam = look([0, -6000, 1500], [0, 0, 0], 16, 0.02), flat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as TraceInst['m'];
+    const open = await shoot(sceneOf(floor(), light), cam, 64), hidden = await shoot(sceneOf([...floor(), ...wall], light), cam, 64), past = await shoot(sceneOf([...floor(), ...wall], { ...light, flag: [0, 8, 0, 0] }), cam, 64);
+    const many = new Array<number>(65536).fill(0); many[1] = 8; many[65535] = 8;
+    const placed = await shoot(sceneOf(floor(), { ...light, flag: many, shared: wall.map((t) => ({ ...t, obj: 65535 })), inst: [{ mesh: 1, obj: 1, m: flat }] }), cam, 64);
+    expect(hidden.albedo[0]).toBeCloseTo(0.8, 2);
+    for (const r of [past, placed]) { expect(r.albedo[0]).toBeCloseTo(0.5, 2); expect(r.l[0]).toBeLessThan(open.l[0] * 0.4); expect(r.l[0]).toBeGreaterThan(0.01); }
   });
 
   it('never gives back more light than a surface gets (shiny, metal, coated, fabric)', async () => {

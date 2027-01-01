@@ -249,8 +249,10 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 /** The scene as arrays. Runs in small steps so the page stays responsive. */
 export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<TraceScene> {
   const ids = new Map<string, number>();
+  /** Elements that the view leaves out (userData.unseen): the camera looks past them, everything else meets them. */
+  const unseen = new Set<number>();
   const objOf = (o3: THREE.Object3D): number => {
-    for (let p: THREE.Object3D | null = o3; p; p = p.parent) { const id = p.userData.id as string | undefined; if (id) { let n = ids.get(id); if (n === undefined) { n = ids.size + 1; ids.set(id, n); } return n; } }
+    for (let p: THREE.Object3D | null = o3; p; p = p.parent) { const id = p.userData.id as string | undefined; if (id) { let n = ids.get(id); if (n === undefined) { n = ids.size + 1; ids.set(id, n); } if (p.userData.unseen) unseen.add(n); return n; } }
     return 0;
   };
   const lampIds = new Set(input.lamps.map((l) => l.id).filter(Boolean) as string[]);
@@ -399,6 +401,8 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
   const packed = tex.pack();
   const objFlag = new Uint8Array(65536);
   for (const id of lampIds) { const n = ids.get(id); if (n !== undefined) objFlag[n] = 1; }
+  for (const n of unseen) objFlag[n] |= 8;
+  // (What is placed several times is checked one by one.)
   if (inst.some((q) => objFlag[q.obj])) objFlag[65535] = 1;
   const holes = new Float32Array(input.holes.length * 8);
   input.holes.forEach((h, i) => holes.set([h.cx, h.cy, h.hw, h.hh, Math.cos(h.rot), Math.sin(h.rot), h.round ? 1 : 0, h.r], i * 8));

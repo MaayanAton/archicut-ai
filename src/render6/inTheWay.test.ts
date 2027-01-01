@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { v2 } from '../geometry/vec';
 import { rectAround } from '../site/poly';
-import { covers, sightOf, type Tall } from './inTheWay';
+import { covers, holds, sightOf, type Tall } from './inTheWay';
 
 const house = new THREE.Box3(new THREE.Vector3(-5000, -4000, 0), new THREE.Vector3(5000, 4000, 7000));
 const thing = (x: number, y: number, w: number, d: number, top: number): Tall => ({ hull: rectAround(v2(x, y), w, d, 0), c: v2(x, y), r: Math.hypot(w, d) / 2, top });
@@ -30,6 +30,9 @@ describe('6.1 what stands between the camera and the house', () => {
     expect(covers(s, across)).toBe(true);
     // From above its roof it does not matter.
     expect(covers(sightOf(look([1000, -20000, 26000]), house, 0)!, across)).toBe(false);
+    // (Also when it looks somewhere else, or all around.)
+    expect([across, beside].map((t) => holds(t, new THREE.Vector3(1000, -20000, 5000)))).toEqual([true, false]);
+    expect(holds(across, new THREE.Vector3(1000, -20000, 7500))).toBe(false); expect(holds(across, new THREE.Vector3(4600, -24100, 2000))).toBe(false);
   });
 
   it('takes only the part of a long fence that is in the way', () => {

@@ -315,7 +315,7 @@ static void splitTree(uint32_t rootNode) {
 static uint32_t triFlags(uint32_t t) {
   const Mat *m = &S.mat[S.tmat[t]];
   int f = m->flags & (M_GLASS | M_WATER | M_CUT | M_HOLES | M_NOSHADOW | M_TINT | M_ALPHA);
-  return f || (S.objFlag && (S.objFlag[S.tobj[t]] & 1)) ? CHECK : 0;
+  return f || (S.objFlag && (S.objFlag[S.tobj[t]] & 9)) ? CHECK : 0;
 }
 
 static int32_t emitLeaf(const BNode *q) {
@@ -591,11 +591,13 @@ INL int inHole(float x, float y) {
 
 // ------------------------------------------------------------------ rays
 
-typedef struct { v4 ox, oy, oz, dx, dy, dz, ix, iy, iz; int nx, ny, nz; Vec o, d; } RayP;
+/* eye: the camera's own line of sight: what the view leaves out (flag 8 of an element) is not met by it. */
+typedef struct { v4 ox, oy, oz, dx, dy, dz, ix, iy, iz; int nx, ny, nz; Vec o, d; int eye; } RayP;
 typedef struct { float t, u, v; uint32_t tri; int32_t inst; int32_t pack, lane; } Hit;
 
 INL float safeInv(float d) { return 1.0f / (ffabs(d) < 1e-18f ? (d < 0.0f ? -1e-18f : 1e-18f) : d); }
 static void prep(RayP *r, Vec o, Vec d) {
+  r->eye = 0;
   float ix = safeInv(d.x), iy = safeInv(d.y), iz = safeInv(d.z);
   r->ox = wasm_f32x4_splat(o.x); r->oy = wasm_f32x4_splat(o.y); r->oz = wasm_f32x4_splat(o.z);
   r->dx = wasm_f32x4_splat(d.x); r->dy = wasm_f32x4_splat(d.y); r->dz = wasm_f32x4_splat(d.z);
@@ -686,6 +688,7 @@ static void closest(const RayP *r, int32_t root, Hit *h, int32_t inst) {
       const Inst *in = &S.inst[i];
       RayP q;
       prep(&q, xfP(in->inv, r->o), xfD(in->inv, r->d));
+      q.eye = r->eye;
       closest(&q, S.root[in->mesh], h, (int32_t)i);
     } else {
       uint32_t pi = (uint32_t)cur & 0x3fffffffu;
@@ -698,6 +701,7 @@ static void closest(const RayP *r, int32_t root, Hit *h, int32_t inst) {
         uint32_t id = p->id[i];
         if (id & CHECK) {
           id &= ~CHECK;
+          if (r->eye && S.objFlag && (S.objFlag[inst >= 0 ? S.inst[inst].obj : S.tobj[id]] & 8)) continue;
           const Mat *mt = &S.mat[S.tmat[id]];
           if (mt->flags & M_CUT) { if (alphaAt(mt, id, u[i], v[i]) < 0.5f) continue; }
           if (mt->flags & M_HOLES) { if (inHole(r->o.x + r->d.x * t[i], r->o.y + r->d.y * t[i])) continue; }
@@ -1453,6 +1457,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       Hit h; h.t = FAR; h.inst = -1; h.tri = 0;
       nRays++;
       prep(&r, o, d);
+      r.eye = straight;
       closest(&r, S.root[0], &h, -1);
       if (h.t >= FAR) {
         if (straight) { out->e[0] += thr.x; out->e[1] += thr.y; out->e[2] += thr.z; break; }

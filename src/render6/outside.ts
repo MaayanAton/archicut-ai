@@ -15,10 +15,11 @@ import { convexHull, dist } from '../site/poly';
 import type { SiteModel } from '../site/section';
 import { elementGroup, siteCuts, surfaceLayers } from '../site/three';
 import type { SiteElement } from '../site/types';
+import { inFinalMaterials } from '../materials/three';
 import { linear } from '../surface/compose';
 import type { LampDef } from './engine';
 import { Batcher, joined, kindOf } from './batch';
-import { covers, sightOf, type Tall } from './inTheWay';
+import { covers, holds, sightOf, type Tall } from './inTheWay';
 import type { Lawn } from './land/lawn';
 import { leafMaterial, woodMaterial } from './plants/leaves';
 import { paintOf, type PlantDetail, type PlantKind, plantShapes, SITE_PLANTS } from './plants/plants';
@@ -156,6 +157,42 @@ function plants(r: Row, wind: boolean, shadows: boolean): THREE.Mesh[] {
   });
 }
 
+/** Up to which distance from the camera (mm, for a usual lens) a professional render takes the finest shapes, and beyond which the plain ones. */
+const FINE = { plant: 40e3, house: 45e3, car: 35e3, thing: 30e3, plain: 260e3 };
+export interface FinalLook { /** A picture of everything around the camera. */ all: boolean; /** What stands before the house is left out, as in the view. */ hide: boolean; /** The box of the house, and the height of the ground it stands on. */ house: THREE.Box3; ground: number }
+/**
+ * 6.1: the surroundings for a professional render, as fine as this camera can show them. What the view leaves out before
+ * the house is not in the picture either, but its shadow and its mirror image are. Works in short steps, so that the
+ * page keeps answering.
+ */
+export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide, house, ground }: FinalLook): Promise<THREE.Object3D[]> {
+  const out: THREE.Object3D[] = [], lens = camera as THREE.PerspectiveCamera, at = camera.getWorldPosition(new THREE.Vector3()), sight = hide && !all ? sightOf(camera, house, ground) : null;
+  // A long lens brings things nearer; a parallel view shows all of them, and from far away.
+  const k = all ? 1 : Math.tan(THREE.MathUtils.degToRad(lens.isPerspectiveCamera ? lens.getEffectiveFOV() : 50) / 2) / 0.45, flat = !all && !lens.isPerspectiveCamera;
+  const away = (c: Vec2, r: number) => (flat ? 60e3 : Math.hypot(Math.max(0, dist(c, at) - r), at.z - ground) * k);
+  let mark = performance.now();
+  const rest = async () => { if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); } };
+  for (const [model, covered] of [[o.around?.model, undefined], [o.own, o.covered]] as const) {
+    if (!model) continue;
+    const layers = surfaceLayers(model, covered), rows = new Map<string, Row>(), past = new Map<string, Row>();
+    for (const it of model.items) {
+      const e = it.e, t = thingOf(it), c = t?.c ?? middle(e), d = away(c, t?.r ?? 0), plant = SITE_PLANTS[e.kind], fine = d < FINE.plant ? 2 : 1, off = hide && !!t && model !== o.own && t.top > ground + LOW && (holds(t, at) || (!!sight && covers(sight, t)));
+      // (The plants of the garden are made one by one, as in the view: there each has its own shape.)
+      if (plant && e.geom.type === 'point' && model !== o.own) { addPlant(off ? past : rows, e, plant, fine, model.terrain.z(e.geom.p), null); continue; }
+      const g = inFinalMaterials(() => elementGroup(e.id, it.s, model.terrain, STEP, {
+        kind: e.kind, wind: false, fresh: true, e, detail: fine, houses: d < (it.s.house ? FINE.house : it.s.car ? FINE.car : FINE.thing) ? 2 : d < FINE.plain ? 1 : 0,
+      }, layers.get(it.s)));
+      if (off) g.traverse((x) => { x.userData.unseen = true; });
+      out.push(g);
+      await rest();
+    }
+    for (const r of rows.values()) { out.push(...inFinalMaterials(() => plants(r, false, false))); await rest(); }
+    // (These get a name of their own, by which the camera knows what to look past.)
+    for (const [key, r] of past) { for (const m of inFinalMaterials(() => plants(r, false, false))) { m.userData.id = `past ${key}`; m.userData.unseen = true; out.push(m); } await rest(); }
+  }
+  return out;
+}
+
 const areas = new WeakMap<SiteModel, WideArea>();
 /** Ends of the outlines of everything, and the highest point. */
 function areaOf(model: SiteModel): WideArea {
@@ -253,14 +290,15 @@ export class OutsideView {
   finish() { while (this.pending) this.work(Infinity); }
 
   /**
-   * Leaves out what stands between the camera and the house (its box, on the ground); without a camera everything is
-   * shown. Their shadows stay. True: the picture is another one now.
+   * Leaves out what stands between the camera and the house (its box, on the ground), or only what the camera itself
+   * stands in (all: a picture of everything around it); without a camera everything is shown. Their shadows stay. True:
+   * the picture is another one now.
    */
-  open(cam: THREE.Camera | null, house: THREE.Box3, ground: number): boolean {
-    const w = cam && this.things.length ? sightOf(cam, house, ground) : null;
+  open(cam: THREE.Camera | null, house: THREE.Box3, ground: number, all = false): boolean {
+    const w = cam && !all && this.things.length ? sightOf(cam, house, ground) : null;
     let any = false;
     for (const t of this.things) {
-      const off = !!w && covers(w, t);
+      const off = !!cam && (holds(t, cam.position) || (!!w && covers(w, t)));
       if (off === t.off) continue;
       t.off = off; any = true;
       for (const { mesh, from, count, full } of t.parts) {

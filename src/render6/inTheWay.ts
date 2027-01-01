@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { type Vec2, v2 } from '../geometry/vec';
-import { clipHalfPlane, convexHull } from '../site/poly';
+import { clipHalfPlane, convexHull, pointInPoly } from '../site/poly';
 
 /** Something that can be in the way: its outline from above (convex, counter-clockwise), a circle around it, and its height. */
 export interface Tall { hull: Vec2[]; c: Vec2; r: number; top: number }
@@ -32,6 +32,9 @@ export function sightOf(cam: THREE.Camera, box: THREE.Box3, ground: number): Sig
   const u = v2((m.x - p.x) / d, (m.y - p.y) / d), s = along(u), from = s(v2(p.x, p.y)), way = Math.max(1, Math.min(...corners.map(s)) - from);
   return { hull: convexHull([v2(p.x, p.y), ...corners]), u, at: (x) => p.z + (foot - p.z) * Math.min(1, Math.max(0, x - from) / way) };
 }
+
+/** Does the camera (at p) stand in it: in a room of a neighbour, in the crown of a tree? */
+export const holds = (t: Tall, p: THREE.Vector3): boolean => p.z < t.top && Math.hypot(p.x - t.c.x, p.y - t.c.y) < t.r && pointInPoly(p, t.hull);
 
 /** Does it cover a part of the house? */
 export function covers(w: Sight, t: Tall): boolean {

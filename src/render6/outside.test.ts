@@ -5,7 +5,7 @@ import { demoHouse } from '../building/demo';
 import { buildModel } from '../building/model';
 import { type Outside, outsideOf } from '../building/outside';
 import type { AroundSettings } from '../building/types';
-import { OutsideView, type OutsideLook } from './outside';
+import { finalOutside, OutsideView, type OutsideLook } from './outside';
 import { AROUND, SHADE } from './wideShadow';
 
 const look: OutsideLook = { mode: 'balanced', wind: false, key: '' };
@@ -79,6 +79,22 @@ describe('6.1 the surroundings in the 3D view of a house', () => {
     from(60000, 0, 2500); expect(v.left).toBeGreaterThan(0); expect(v.open(null, box, 0)).toBe(true); expect(real(all)).toBe(whole);
     v.dispose();
   }, 30000);
+
+  it('come into a professional render as fine as the camera sees them; what the view leaves out stays as a shadow', async () => {
+    const o = seen({}), c = o.house.c, r = o.house.r, box = new THREE.Box3(new THREE.Vector3(c.x - r * 0.7, c.y - r * 0.7, 0), new THREE.Vector3(c.x + r * 0.7, c.y + r * 0.7, 7000)), cam = new THREE.PerspectiveCamera(45);
+    const from = async (at: [number, number, number], to: [number, number, number], all = false, hide = true) => {
+      cam.up.set(0, 0, 1); cam.position.set(c.x + at[0], c.y + at[1], at[2]); cam.lookAt(c.x + to[0], c.y + to[1], to[2]); cam.updateMatrixWorld();
+      const l: THREE.Mesh[] = [];
+      for (const g of await finalOutside(o, cam, { all, hide, house: box, ground: 0 })) g.traverse((x) => { if ((x as THREE.Mesh).isMesh) l.push(x as THREE.Mesh); });
+      const named = (m: THREE.Object3D): THREE.Object3D | null => (m.userData.id ? m : m.parent && named(m.parent)), past = l.filter((m) => named(m)?.userData.unseen);
+      return { all: triangles(l), past: triangles(past), garden: past.some((m) => !/^(past |~)/.test(named(m)!.userData.id as string)) };
+    };
+    const street = await from([0, -60000, 2500], [0, 0, 3000]), open = await from([0, -60000, 2500], [0, 0, 3000], false, false), round = await from([0, -60000, 2500], [0, 0, 3000], true), high = await from([0, -90000, 250000], [0, 0, 0]);
+    // The same things in all of them; only the camera looks past some.
+    expect(street.past).toBeGreaterThan(5000); expect(street.garden).toBe(false); expect(Math.abs(street.all - open.all)).toBeLessThan(open.all * 0.02); expect(open.past).toBe(0); expect(round.past).toBeLessThan(street.past);
+    // From far away the plain shapes do.
+    expect(high.past).toBe(0); expect(high.all).toBeLessThan(street.all * 0.8);
+  }, 60000);
 
   it('wait until the graphics card is ready, and are made again after it was reset', () => {
     const v = new OutsideView(); let ready = false, asked = 0;

@@ -253,6 +253,8 @@ export class VizEngine {
     this.onRestored?.();
   };
   onRestored: (() => void) | null = null;
+  /** 6.1: a picture of everything around the camera is about to be taken: what the view leaves out belongs in it. */
+  onWhole: (() => void) | null = null;
 
   /** 6.1: the things of the project changed: their shadows, and where grass can grow. */
   changed() { this.fresh = true; this.touchShadows(); this.inRooms?.touch(); this.meadow?.touch(); }
@@ -1237,6 +1239,7 @@ export class VizEngine {
     this.renderer.setPixelRatio(1);
     grade.vignette = 0;
     this.balanceAt = { around: ITSELF, at: WHOLE };
+    this.onWhole?.();
     try {
       this.resize(face, face);
       this.setCamera(cam);

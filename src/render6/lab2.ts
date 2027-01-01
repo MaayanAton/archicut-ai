@@ -34,7 +34,7 @@ import * as sPlan from '../site/render/plan';
 import * as sSecDraw from '../site/render/section';
 import type { BuildingData, VizData } from '../building/types';
 import { outsideOf } from '../building/outside';
-import { OutsideView } from './outside';
+import { finalOutside, OutsideView } from './outside';
 import { siteLamps } from './siteLamps';
 import type { SiteData } from '../site/types';
 import { VizEngine } from './engine';
@@ -170,7 +170,13 @@ async function building(d: BuildingData, s: Shot = {}) {
   if (s.models !== false) await loadModels(modelsIn(d, solids), s.pics ?? (s.q === 'performance' ? 'low' : 'view'));
   e.setCamera(camera(s, b.box, W / H));
   const out = outsideOf(d, m), lamps = lampDefs(m, null, darkLamps(m, s.viz?.lampsIn !== false, s.viz?.lampsOut !== false));
-  if (out) {
+  if (out && s.final) {
+    const t0 = performance.now();
+    for (const g of await finalOutside(out, e.camera, { all: false, hide: true, house: b.box, ground: d.groundLevel })) { g.userData.lab = true; e.scene.add(g); }
+    outsideMs = performance.now() - t0;
+    const all = [out.around?.model, out.own].filter((x) => !!x);
+    e.setAround(null); e.setGroundCuts(all.flatMap(sThree.siteCuts)); lamps.push(...all.flatMap(siteLamps));
+  } else if (out) {
     const v = new OutsideView(), t0 = performance.now();
     v.set(out, { mode: s.q ?? 'high', wind: false, key: '' });
     v.finish(); outsideMs = performance.now() - t0;

@@ -38,7 +38,7 @@ async function stayAwake(): Promise<() => void> {
 export async function start(r: ProRequest): Promise<void> {
   const t0 = performance.now(), f = FINAL[r.level], { eng } = r;
   try {
-    const [{ roots, holes, done }] = await Promise.all([r.scene(), eng.skyReady()]);
+    const [{ roots, holes, done }] = await Promise.all([r.scene(r.camera, r.pano), eng.skyReady()]);
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
     const grass = eng.grassFor(roots, r.camera, r.w, r.h, r.pano);
     const scene = await extractScene(traceInput(eng, { roots: grass ? [...roots, grass.root] : roots, holes, envWidth: 1024 }), { texMax: 1024, texBudget: mem <= 4 ? 48e6 : 96e6, ...seenBy(r) }).finally(() => { done?.(); grass?.dispose(); });

@@ -98,8 +98,8 @@ export interface ProRequest {
   eng: VizEngine;
   /** The view's camera, framed for the picture. */
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-  /** Full-detail objects of the project as the view shows it (roofs, floors and cuts included), and the holes in the ground. */
-  scene: () => Promise<FinalScene>;
+  /** Full-detail objects of the project as the view shows it (roofs, floors and cuts included), and the holes in the ground; for this camera (pano: for a picture all around it). */
+  scene: (camera: THREE.Camera, pano: boolean) => Promise<FinalScene>;
   w: number; h: number; pano: boolean; level: FinalLevel; dpi: number | null; file: string;
   /** Lens opening (radius, mm; 0 = everything sharp) and the distance that is sharp, mm. */
   lens: number; focus: number;

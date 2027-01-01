@@ -33,13 +33,14 @@ import { type LampDef, VizEngine } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { Live } from '../../render6/live';
-import { OutsideView } from '../../render6/outside';
+import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
 import { siteCuts } from '../../site/three';
 import { type Outside, outsideOf } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
+import type { ProRequest } from '../view3d/proStore';
 import { Studio, type PathDriver } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
 import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
@@ -170,6 +171,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setBounds(s.bounds.c, s.bounds.R, dataRef.current.groundLevel, s.box, all ? { c: all.getCenter(new THREE.Vector3()), R: all.getSize(new THREE.Vector3()).length() / 2 } : undefined);
   };
   /** Where the ground is cut out: for streets and for what is sunk into the garden. */
+  /** Neighbours that stand in the way of the camera step aside, except for someone who walks there (all: for a picture of everything around the camera). */
+  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, all); };
   const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? siteCuts(own) : [])]); };
   const lampsNow = () => {
     const s = st.current, own = aroundRef.current?.own;
@@ -224,8 +227,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         eng.plainBackground = s.camera === ortho ? plain : null;
         eng.interior = s.camera === persp ? interiorAt(modelRef.current, persp.position) : 0;
         eng.refreshNear();
-        // Neighbours that stand in the way step aside, except for someone who walks there.
-        outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel);
+        aside();
       },
       after() {
         placeTags();
@@ -252,6 +254,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     eng.onRestored = () => { batcher.clear(); batcher.sync(); batcher.work(Infinity); outside.restored(); live.reset(); };
     outside.ahead = (o) => eng.ahead(o);
     outside.onTown = () => { groundNow(); lampsNow(); eng.changed(); setHood(false); };
+    eng.onWhole = () => aside(true);
     const walker = new WalkControl({
       camera: persp, draw: () => live.request(), news: setNews, fade,
       moved: ({ feet, yaw }) => moveArrow(arrowRef.current, feet.x, feet.y, yaw),
@@ -625,6 +628,12 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.render();
   }, [around, qKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { lampsNow(); st.current?.render(); }, [viz.lampsOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** What the professional render draws: the house as the view shows it, and what lies around it. */
+  const finalScene: ProRequest['scene'] = async (camera, all) => {
+    const s = st.current, roots = await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark);
+    if (s && around) roots.push(...await finalOutside(around, camera, { all, hide: !s.walk.on && d.around?.hide !== false, house: s.box, ground: d.groundLevel }));
+    return { roots, holes: holesOf(d), done: dropFinal };
+  };
 
   // ---------- 6.0: environment: landscape, time of day, colour ----------
   useEffect(() => {
@@ -988,7 +997,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={async () => ({ roots: await finalObjects(d, visibleSolids(model, opts), opts.cutZ, dark), holes: holesOf(d), done: dropFinal })} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={finalScene} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
         {!compact && !walk && (
