@@ -8,6 +8,9 @@ import { EMPTY, ROOM } from './roomShader';
 
 export type DrawSide = (cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget, side: number) => void;
 
+/** What a picture showed at a time: the room, whether it was up to date, and how many sides were drawn by then. */
+export interface Seen { shown: Lookout & { id: number }; fresh: boolean; drawn: number }
+
 export class RoomPicture {
   readonly size: number;
   private rt: THREE.WebGLCubeRenderTarget;
@@ -17,6 +20,8 @@ export class RoomPicture {
   private coming: (Lookout & { id: number }) | null = null;
   private side = 0;
   private fresh = false;
+  /** Counts the sides that were drawn. */
+  private drawn = 0;
 
   constructor(size: number) {
     this.size = size;
@@ -33,6 +38,11 @@ export class RoomPicture {
   wants(id: number) { return id > 0 && (this.shown?.id !== id || !this.fresh); }
   /** The room of the picture (0: none yet). */
   get room() { return this.shown?.id ?? 0; }
+
+  /** What it shows, to go back to it: another view of the building may be shown in between (without its roof). */
+  get seen(): Seen | null { return this.shown && !this.coming ? { shown: this.shown, fresh: this.fresh, drawn: this.drawn } : null; }
+  /** The same view as then is shown again. Nothing was drawn since: the picture is still right. */
+  again(s: Seen | null) { if (s?.drawn === this.drawn) { this.shown = s.shown; this.fresh = s.fresh; } }
 
   /** The rooms have other numbers now: `find` tells the room of a place. */
   renumber(find: (at: readonly number[]) => number) {
@@ -55,6 +65,7 @@ export class RoomPicture {
     // The smaller, softer versions are made once, of all sides.
     this.rt.texture.mipmapsAutoUpdate = this.side === 5;
     draw(this.cube.children[this.side] as THREE.PerspectiveCamera, this.rt, this.side);
+    this.drawn++;
     if (++this.side < 6) return false;
     this.shown = this.coming; this.coming = null; this.fresh = true;
     return true;
@@ -70,7 +81,7 @@ export class RoomPicture {
   }
   static hide() { ROOM.uSeen.value = EMPTY.cube; ROOM.uSeenAt.value.w = 0; }
 
-  /** The graphics card was reset. */
+  /** The graphics card was reset, or another view of the building is shown: this picture tells nothing about it. */
   forget() { this.shown = this.coming = null; this.fresh = false; }
   dispose() { this.rt.dispose(); }
 }

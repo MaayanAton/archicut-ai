@@ -117,7 +117,8 @@ export class PhotoHost {
   /** The light meter of the camera: measures what is in the frame whenever the view rests. True: the picture becomes another. */
   private meter(): boolean {
     const v = this.view(), { box: b, size: z, metered: m } = this;
-    if (!v || !this.on || !b || v.eng.busy || !v.live.calm) return false;
+    // (While small pictures are made, the rooms may have the light of the open house.)
+    if (!v || !this.on || !b || v.eng.busy || !v.live.calm || this.taking) return false;
     const dark = v.eng.lighting;
     if (m.asked === v.live.asked && m.dark === dark) return false;
     m.asked = v.live.asked; m.dark = dark;
@@ -353,12 +354,15 @@ export class PhotoHost {
       if (lid.rooms) {
         lit = true;
         eng.setRooms(lid.rooms);
+        // (Nothing is worked out while the view is busy. It is never seen meanwhile.)
+        eng.busy = false;
         for (const end = performance.now() + 20_000; eng.lighting && performance.now() < end;) { await pause(60); if (gone()) return false; }
       } else if (lit) { lit = false; this.hooks.light(); }
       return true;
     };
-    const dress = (on: boolean) => { if (!now || now.on === on) return; now.on = on; if (on) eng.scene.add(now.more); else now.more.removeFromParent(); for (const o of now.less) this.hooks.hide(o, on); eng.touchShadows(); };
+    const dress = (on: boolean) => { if (!now || now.on === on) return; now.on = on; if (!now.less.length && !now.more.children.length) return; if (on) eng.scene.add(now.more); else now.more.removeFromParent(); for (const o of now.less) this.hooks.hide(o, on); eng.touchShadows(); };
     const { asked } = live, gone = () => stop() || !this.on || this.held || live.asked !== asked || this.view() !== v;
+    eng.mirrorHeld = true;
     const cover = document.createElement('canvas');
     cover.className = 'photo-cover'; cover.width = canvas.width; cover.height = canvas.height;
     cover.getContext('2d')!.drawImage(canvas, 0, 0);
@@ -409,7 +413,8 @@ export class PhotoHost {
       }
     } finally {
       back();
-      if (lit) this.hooks.light();
+      eng.mirrorHeld = false;
+      if (lit) { this.hooks.light(); eng.arrive(); }
       this.fit();
       live.request();
       // (Until the view has drawn itself again.)

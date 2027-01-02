@@ -551,7 +551,9 @@ export class VizEngine {
   /** Something looks different now, without having moved: what shiny things mirror is drawn again when the view rests. */
   dull() { this.inRooms?.dull(); }
   /** Is there something to draw of the picture that shiny things in the camera's room mirror? */
-  get mirrorLeft(): boolean { return !!this.inRooms?.pictureLeft; }
+  get mirrorLeft(): boolean { return !this.mirrorHeld && !!this.inRooms?.pictureLeft; }
+  /** The view is used for other pictures for a moment (small ones of other rooms): what it mirrors stays as it is. */
+  mirrorHeld = false;
   /** Draws a part of it; true: it is complete, and the view should be drawn again. */
   mirrorStep(): boolean { return this.lit61(() => this.inRooms!.drawPicture((cam, to, side) => this.glimpse(cam, to, side))); }
   /** All of it (for pictures that are made once). */

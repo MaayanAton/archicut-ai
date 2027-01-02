@@ -46,7 +46,7 @@ export function bedding(l: Linen, m: Mattress, o: { throw: boolean; far: 0 | 1 |
   out.push({ role: 'duvet', g: surface(top, k, lay) }, { role: 'flap', g: surface(flap, k, lay) });
   if (o.throw) {
     // A blanket over the duvet: a band of its surface, a little above it, closed at its two edges.
-    const at = (mm: number) => Math.round((mm + 260) / top.step[1]), r0 = at(230), r1 = at(620), g = surface(top, k, lay, [r0, r1]);
+    const at = (mm: number) => Math.round((mm + 260) / top.step[1] / k) * k, r0 = at(230), r1 = at(620), g = surface(top, k, lay, [r0, r1]);
     g.computeVertexNormals();
     const p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv'), cols = Math.ceil((top.n[0] - 1) / k) + 1, rows = p.count / cols, pos: number[] = [], uv: number[] = [], idx: number[] = [];
     const ring = (j: number, lift: number) => { for (let i = 0; i < cols; i++) { const q = j * cols + i; pos.push(p.getX(q) + n.getX(q) * lift, p.getY(q) + n.getY(q) * lift, p.getZ(q) + n.getZ(q) * lift); uv.push(u.getX(q), u.getY(q) + (lift < 5 ? (j ? 12 : -12) : 0)); } };

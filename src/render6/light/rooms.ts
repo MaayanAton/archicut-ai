@@ -10,7 +10,7 @@ import { fieldOf, LAMPS } from './field';
 import { envPicture, insideOf, lampsOf, portalsOf, sunOf } from '../../tracer/input';
 import type { LitLamp, VizEngine } from '../engine';
 import { coneOf, DOWN, lampI } from '../engine';
-import { RoomPicture, type DrawSide } from './around';
+import { RoomPicture, type Seen, type DrawSide } from './around';
 import { bakeShape, type BakeShape, type Ground } from './bakeScene';
 import { Baker, SH, type BakePort, type RoomsLight } from './baker';
 import BakeWorker from './bakeWorker?worker&inline';
@@ -33,7 +33,7 @@ export interface RoomsSource {
   of?: object; as?: string;
 }
 /** A light that was worked out. */
-interface Kept { of: object; as: string; key: string; light: RoomsLight; ids: Map<string, number>; shell: THREE.BufferGeometry }
+interface Kept { of: object; as: string; key: string; light: RoomsLight; ids: Map<string, number>; shell: THREE.BufferGeometry; seen: Seen | null }
 
 type Shining = LitLamp & { k: number };
 
@@ -118,6 +118,8 @@ export class Rooms {
     // (Another level of quality shows the same building: its light is there already, or on its way.)
     if (s && s === this.source && (this.light || this.busy)) return;
     this.keep();
+    // (What shiny things mirror in the open house is far too bright for the closed one.)
+    if (s && this.source && s.as !== this.source.as) this.picture?.forget();
     this.source = s;
     this.kept = this.kept.filter((k) => k.of === s?.of || void (k.shell === this.shell.geometry || k.shell.dispose()));
     if (!s) { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); return; }
@@ -128,7 +130,7 @@ export class Rooms {
       this.map = k.light.map; this.ids = k.ids; this.lightKey = k.key;
       this.shape(k.shell);
       this.take(k.light, 0);
-      if (this.stateKey() === k.key) return;
+      if (this.stateKey() === k.key) { this.picture?.again(k.seen); return; }
     }
     this.due = 'all';
     this.wait(this.light ? REST : 0);
@@ -139,7 +141,7 @@ export class Rooms {
     const { source: s, light: l } = this;
     // (Whether the sun or the lamps are others by now is asked when it comes back.)
     if (!s?.of || s.as === undefined || !l || l.map !== this.map || this.due === 'all' || this.baker.busy || this.told !== undefined) return;
-    this.kept = [{ of: s.of, as: s.as, key: this.lightKey, light: l, ids: this.ids, shell: this.shell.geometry }, ...this.kept.filter((k) => k.as !== s.as)].slice(0, 3);
+    this.kept = [{ of: s.of, as: s.as, key: this.lightKey, light: l, ids: this.ids, shell: this.shell.geometry, seen: this.picture?.seen ?? null }, ...this.kept.filter((k) => k.as !== s.as)].slice(0, 3);
   }
 
   /** The sun, the sky or the lamps may have changed. */

@@ -129,13 +129,14 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   const groups = angles?.angles.groups ?? [], best = angles?.angles.best ?? [], more = groups.reduce((n, g) => n + g.list.length, 0) - best.length;
   const wanted = !angles ? [] : tab === 'good' ? (all ? groups.flatMap((g) => g.list) : best).map((a) => ({ key: a.id, pose: { ...poseOf(a), mm: a.mm } })) : cams.filter((c) => !c.pic).map((c) => ({ key: camKey(c), pose: poseOfCam(c) }));
   const waits = useSeries((s) => !!s.now) || !!busy;
-  const need = wanted.filter((x) => angles!.pics.get(x.key)?.look !== look), needKey = need.map((x) => x.key).join();
+  const listed = wanted.map((x) => x.key).join();
   useEffect(() => {
+    const need = angles ? wanted.filter((x) => angles.pics.get(x.key)?.look !== look) : [];
     if (!angles || !need.length || waits) return;
     let off = false;
     const t = window.setTimeout(() => void host.pictures(need, W * 2, H * 2, (key, c) => { angles.pics.set(key, { look, url: c.toDataURL('image/jpeg', 0.82) }); again(); }, () => off), need.some((x) => !angles.pics.has(x.key)) ? 60 : 1000);
     return () => { off = true; window.clearTimeout(t); };
-  }, [angles, needKey, look, waits]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [angles, listed, look, waits]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (id: string, p: Pose) => { setChosen(id); host.choose(p, () => { again(); if (dof) window.setTimeout(sharpen, 60); }, id); };
   /** The picture's shape as a saved angle keeps it. */

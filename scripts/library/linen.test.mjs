@@ -1,6 +1,7 @@
 // 6.1: the bed linen of the library: the file is read whole and lies on every mattress.
 import fs from 'node:fs';
 import path from 'node:path';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { readLinen, SIM } from '../../src/library/cloth';
 import { bedding } from '../../src/render6/models/bedding';
@@ -33,6 +34,19 @@ describe('6.1 bed linen', () => {
       let low = Infinity; for (let i = 0; i < d.length; i += 3) if (d[i] > m.x0 + 60 && d[i] < m.x1 - 60 && d[i + 1] > m.y0 + 60) low = Math.min(low, d[i + 2]);
       expect(low, `${id} ${far}`).toBeGreaterThan(m.top - 2);
       for (const q of all) if (q.role === 'pillow' || q.role === 'accent') expect(range(q.g.getAttribute('position').array, 1)[1], id).toBeLessThan(m.y1 + 140);
+    }
+  });
+  it('where the cover is turned back, its layers lie on each other and never cut through', () => {
+    const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, 0, -1), at = new THREE.Vector3();
+    for (const [id, list] of Object.entries(MATTRESS)) for (const m of list.slice(0, 1)) for (const far of [0, 1, 2]) {
+      const mesh = (role, q) => new THREE.Mesh(q.find((c) => c.role === role).g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), all = bedding(linen, m, { throw: false, far, seed: 3 }), top = mesh('duvet', all), flap = mesh('flap', all);
+      const [y0, y1] = range(flap.geometry.getAttribute('position').array, 1); let seen = 0, through = 0;
+      for (let x = m.x0 + 40; x < m.x1 - 40; x += 37) for (let y = y0 + 8; y < y1 - 20; y += 23) {
+        ray.set(at.set(x, y, m.top + 800), down);
+        const f = ray.intersectObject(flap)[0], t = ray.intersectObject(top)[0];
+        if (f && t) { seen++; if (t.point.z > f.point.z) through++; }
+      }
+      expect(seen, id).toBeGreaterThan(60); expect(through / seen, `${id} ${far}`).toBeLessThan(0.01);
     }
   });
 });
