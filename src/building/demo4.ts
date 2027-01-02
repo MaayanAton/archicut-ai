@@ -149,9 +149,9 @@ export function demoModernApartment(id: Id): BuildingData {
   b.item('towel-rail', 7145, 5600, 90);
   // Children's room.
   b.item('bed-kids', 9550, 6795, 0);
-  b.item('desk-computer', 11395, 5600, -90);
-  b.item('office-chair', 10700, 5600, 90);
-  b.item('wardrobe', 10890, 7445, 0, { w: 1700 });
+  b.item('desk-computer', 11395, 6250, -90);
+  b.item('office-chair', 10700, 6250, 90);
+  b.item('wardrobe', 10930, 4665, 180, { w: 1600 });
   b.item('ceiling-flush', 10400, 6000);
 
   b.section('A', v2(5500, -1500), v2(5500, 9500), 1, 15000);
@@ -259,7 +259,8 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.item('toilet-wall', 13425, 1300, -90);
   b.item('basin', 13000, 1920, 0);
   b.item('mirror-round', 13000, 2130, 0);
-  b.item('kitchen-l', 8680, 8495, 0);
+  // (Two windows over the worktop: no wall cabinets in front of them.)
+  b.item('kitchen-l', 8680, 8495, 0, { opt: { upper: 'none' } });
   b.item('fridge-double', 13335, 9100, -90);
   b.item('kitchen-tall', 13395, 8300, -90);
   b.item('island', 10300, 6600, 0);
@@ -362,7 +363,7 @@ export function demoShowroom(id: Id): BuildingData {
   for (const [x, p] of [[3000, 'win-arched'], [6500, 'win-round'], [10000, 'win-pointed'], [13000, 'win-oval']] as const) b.preset(v2(x, 150), p);
   for (const [x, p] of [[3000, 'win-arched-grid'], [9000, 'win-grid'], [15000, 'win-segment']] as const) b.preset(v2(x, 11850), p);
   b.preset(v2(17850, 6000), 'niche-arch');
-  b.preset(v2(17850, 7200), 'niche-rect');
+  b.preset(v2(17850, 7200), 'niche-rect', { sill: 1000, height: 420 });
 
   // Inner faces of the outside walls.
   ext[3].left = richWall('wp-dots');

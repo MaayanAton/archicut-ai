@@ -135,11 +135,12 @@ export function demoApartment(id: Id): BuildingData {
   b.wallFinish(w7600, 'right', 'tile-wall', '#dfe7ea');
   b.wallFinish(w9900, 'left', 'tile-wall', '#dfe7ea');
   // Furniture: living and dining.
-  b.furn('rug', 2700, 2400, 0);
-  b.furn('sofa-3', 2700, 3480, 0, { color: '#6f7d8c' });
-  b.furn('coffee-table', 2700, 2350, 0);
-  b.furn('armchair', 1000, 2250, 90, { color: '#b0773f' });
-  b.furn('tv-unit', 2875, 500, 180);
+  // (The sofa stands between the entrance and the bedroom door, and blocks neither.)
+  b.furn('rug', 2150, 2350, 0);
+  b.furn('sofa-3', 2130, 3480, 0, { color: '#6f7d8c', w: 2000 });
+  b.furn('coffee-table', 2150, 2300, 0);
+  b.furn('armchair', 3700, 1900, -105, { color: '#b0773f' });
+  b.furn('tv-unit', 2300, 500, 180);
   b.furn('plant', 650, 650, 0);
   b.furn('dining-table', 6700, 2100, 0);
   b.furn('dining-chair', 6250, 1430, 180); b.furn('dining-chair', 7150, 1430, 180);

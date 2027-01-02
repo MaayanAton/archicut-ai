@@ -249,6 +249,8 @@ static f4 parcel(f4 u, f4 v, f4 *edge, f4 *along) {
 static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
   f4 r = len(u, v), a = fbm(u / 210.0f, v / 210.0f, 3, 120), b = fbm(u / 37.0f, v / 37.0f, 3, 124), c = fbm(u / 7.0f, v / 7.0f, 2, 128);
   f4 t = sat(0.42f + 0.42f * a + 0.3f * b + 0.14f * c), wood = S(0), rw = r * (1.0f + 0.5f * a + 0.12f * b); // rw: distance with a wavy edge
+  // Close to the project the ground is looked after: greener and more even than the meadow around it.
+  f4 yard = smooth(R0 * 1.15f, R0 * 0.5f, rw); t *= 1.0f - 0.7f * yard;
   Gnd g = {COL(0.088f, 0.128f, 0.041f), S(0), S(0), S(0)};
   const C3 lush = COL(0.080f, 0.129f, 0.037f), dry = COL(0.20f, 0.175f, 0.082f), straw = COL(0.30f, 0.235f, 0.115f), soil = COL(0.17f, 0.12f, 0.078f), stone = COL(0.33f, 0.30f, 0.255f), dark = COL(0.155f, 0.145f, 0.135f);
   const C3 leaves = COL(0.060f, 0.092f, 0.026f), needles = COL(0.042f, 0.066f, 0.025f), scrub = COL(0.070f, 0.083f, 0.038f), sand = COL(0.44f, 0.365f, 0.262f), wet = COL(0.19f, 0.155f, 0.112f);
@@ -279,7 +281,7 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
       lay(&g, blend(needles, leaves, noise(u / 130.0f, v / 130.0f, 142) * 0.6f), wood, 2);
       break;
     case HILLS:
-      g.c = blend(blend(lush, dry, t), straw, smooth(0.1f, 0.6f, a) * 0.5f);
+      g.c = blend(blend(lush, dry, t), straw, smooth(0.1f, 0.6f, a) * 0.5f * (1.0f - 0.85f * yard));
       wood = smooth(0.60f, 0.68f, groves(u, v, 460) + 0.08f * b) * smooth(200, 420, rw);
       wood = mx(wood, smooth(4000, 8000, rw) * 0.7f * smooth(0.35f, 0.5f, groves(v, u, 900)));
       lay(&g, scrub, wood, 2);
@@ -291,7 +293,7 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
       break;
     case SEA: case MED: case BEACH: {
       f4 d = coastAt(v) - u;
-      g.c = id == MED ? blend(dry, straw, sat(t * 0.9f)) : blend(lush, dry, sat(t * 0.8f + smooth(90, 20, d) * 0.4f));
+      g.c = id == MED ? blend(blend(dry, straw, sat(t * 0.9f)), lush, yard * 0.38f) : blend(lush, dry, sat(t * 0.8f + smooth(90, 20, d) * 0.4f * (1.0f - 0.7f * yard)));
       if (id == MED) {
         wood = smooth(0.44f, 0.56f, groves(u, v, 210) + 0.16f * b) * smooth(R0 + 20.0f, R0 + 160.0f, rw) * smooth(30, 80, d) * 0.92f;
         lay(&g, scrub, wood, 2);
@@ -353,6 +355,8 @@ static Gnd ground(f4 u, f4 v, f4 h, f4 slope) {
       break;
     }
   }
+  // (The fresh green of the yard; sand, rock and woods stay as they are.)
+  if (id != BEACH && id != MED) g.c = blend(g.c, COL(0.092f, 0.152f, 0.042f), yard * 0.55f * (1.0f - g.trees) * (1.0f - g.rock) * (1.0f - g.bare));
   // Rock looks out where the ground is steep.
   if (id != NEIGHBORHOOD && id != URBAN) lay(&g, blend(stone, dark, sat(0.45f + 0.5f * fbm(u / 60.0f, h / 21.0f, 3, 144))), smooth(0.66f, 0.98f, crag) * (1.0f - 0.5f * g.trees), 1);
   // Mud and reeds around still water.

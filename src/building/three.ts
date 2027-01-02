@@ -7,7 +7,7 @@ import { linAt } from '../site/prims';
 import { presetDir, setupLights, type ViewPreset } from '../site/three';
 import { signedArea } from '../site/poly';
 import type { BuildingData, FloorFinish } from './types';
-import type { BPrim, BSolid, BuildingModel } from './model';
+import { skinOf, type BPrim, type BSolid, type BuildingModel } from './model';
 import type { Loft, V3 } from './stairs61';
 import { material as matDef } from './materials';
 import { isRich, type FinishLike } from '../materials/finish';
@@ -292,6 +292,9 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
         if (dt > 0.7) { if (pr.side) color = pr.side.L; tex = pr.sideTex?.L ?? tex; }
         else if (dt < -0.7) { if (pr.side) color = pr.side.R; tex = pr.sideTex?.R ?? tex; }
       }
+      // 6.1: the plaster or the cladding of a wall goes on over the edge of a floor in its face.
+      const skin = pr.skins && skinOf(pr.skins, p, q, v2(dy / len, -dx / len));
+      if (skin) { color = skin.color; tex = skin.tex; }
       // Along the side (projected on its direction, so that pieces of one wall continue the pattern) and up.
       const ex = dx / len, ey = dy / len;
       const sp = p.x * ex + p.y * ey, sq = q.x * ex + q.y * ey;

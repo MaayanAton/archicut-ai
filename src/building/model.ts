@@ -2,7 +2,7 @@
 // the project data in one place. There is no separate decorative model: every view reads these solids.
 
 import { type Vec2, v2 } from '../geometry/vec';
-import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, sub } from '../site/poly';
+import { add, closestOnSegment, clipHalfPlane, dist, dot, mul, norm, perpL, pointInPoly, polyArea, polylineLength, rotatePt, segmentQuads, signedArea, sub } from '../site/poly';
 import { flat, linAlong, type Lin } from '../site/prims';
 import { lightColor } from './light';
 import type { BuildingData, CeilingDesign, Column, FloorFinish, Furniture, Level, Opening, Phase, Roof, Room, Slab, Stair, ViewState, Wall, WallZone } from './types';
@@ -30,12 +30,27 @@ import { ceilingBase, coveShape } from './cove61';
 
 export type BRole = 'wall' | 'slab' | 'ceiling' | 'roof' | 'stair' | 'furniture' | 'glass' | 'frame' | 'leaf' | 'column' | 'beam' | 'finish' | 'railing' | 'lamp' | 'screen' | 'water';
 
+/** 6.1: the outer face of a wall: its line in the plan, the way it looks, and its finish. */
+export interface Skin { a: Vec2; b: Vec2; n: Vec2; color: string; tex?: FinishLike }
+/** The face of a wall that the side p→q of a piece lies in (n: the way this side looks). */
+export const skinOf = (skins: Skin[], p: Vec2, q: Vec2, n: Vec2): Skin | undefined => skins.find((k) => {
+  if (dot(k.n, n) < 0.9999) return false;
+  const m = sub(v2((p.x + q.x) / 2, (p.y + q.y) / 2), k.a), along = sub(k.b, k.a), L = Math.hypot(along.x, along.y) || 1, t = dot(m, along) / L;
+  return Math.abs(dot(m, k.n)) < 2 && t > -1 && t < L + 1;
+});
+/** The faces of walls that go on over the sides of an outline. */
+function skinsOn(poly: Vec2[], skins: Skin[]): { skins?: Skin[] } {
+  const on = new Set<Skin>(), ccw = signedArea(poly) > 0;
+  poly.forEach((p, i) => { const q = poly[(i + 1) % poly.length], u = norm(sub(q, p)), k = skinOf(skins, p, q, ccw ? v2(u.y, -u.x) : v2(-u.y, u.x)); if (k) on.add(k); });
+  return on.size ? { skins: [...on] } : {};
+}
+
 /**
  * A solid piece. 4.0 adds optional texture fields: tex (a finish on all faces), sideTex (finishes of the two faces of
  * a wall, by the direction of their normal). Without them a piece keeps its plain 3.0 colour.
  */
 export type BPrim =
-  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain); 6.1 'sheet': only the top face, seen from both sides (curved glass). */ open?: 'top' | 'bottom' | 'both' | 'sheet'; /** 6.0: glass type of a glass piece. */ gt?: string; /** 6.1: part of a curved surface, shaded smoothly with its neighbours. */ smooth?: boolean; /** 6.1: texture coordinates of the top and the under side, mm. */ uv?: [Lin, Lin]; /** 6.1: the under side's own colour and finish. */ under?: { color: string; tex?: FinishLike }; /** 6.1: the sloped face it is set into (T, and its under side U): drawings show it in front of that face. */ on?: { id: string; T: Lin; U?: Lin } }
+  | { t: 'prism'; poly: Vec2[]; holes?: Vec2[][]; z0: Lin; z1: Lin; color: string; role: BRole; side?: { n: Vec2; L: string; R: string }; floor?: FloorFinish; tex?: FinishLike; sideTex?: { n: Vec2; L?: FinishLike; R?: FinishLike }; /** 5.0: direction of a wood grain or slab texture on the top, degrees (sides follow the long edge). */ grain?: number; /** 5.0: top / bottom face left out (bands of a curtain); 6.1 'sheet': only the top face, seen from both sides (curved glass). */ open?: 'top' | 'bottom' | 'both' | 'sheet'; /** 6.0: glass type of a glass piece. */ gt?: string; /** 6.1: part of a curved surface, shaded smoothly with its neighbours. */ smooth?: boolean; /** 6.1: faces of walls that go on over the sides lying in them (plaster over the edge of a floor). */ skins?: Skin[]; /** 6.1: texture coordinates of the top and the under side, mm. */ uv?: [Lin, Lin]; /** 6.1: the under side's own colour and finish. */ under?: { color: string; tex?: FinishLike }; /** 6.1: the sloped face it is set into (T, and its under side U): drawings show it in front of that face. */ on?: { id: string; T: Lin; U?: Lin } }
   | { t: 'cyl'; c: Vec2; r: number; z0: number; z1: number; color: string; role: BRole; tex?: FinishLike };
 
 /** A light of the 3D scene (4.0). decorative lights are drawn but do not light the scene. */
@@ -470,6 +485,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     // 5.0: room outlines first: room zones of the walls follow them.
     const nets = new Map(d.rooms.filter((r) => r.levelId === L).map((r) => [r.id, roomNet(r, faces)]));
     const wms: WallModel[] = [];
+    const skins: Skin[] = [];
     for (const w of wallsAll) {
       if (!shownEl(d, w)) continue;
       const outline = outlines.get(w.id);
@@ -496,6 +512,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
         // A pattern moved by the user starts at the face's left edge (see patternAnchor); others keep the world anchor.
         const anchor = <F extends FinishLike>(f: F, side: 'L' | 'R'): F => (f.ox === undefined && f.oy === undefined ? f : { ...f, ...patternAnchor(f, faceFrame(outline, w, side).a0, z) });
         const sideTex = isRich(w.left) || isRich(w.right) ? { n, ...(isRich(w.left) ? { L: anchor(w.left, 'L') } : {}), ...(isRich(w.right) ? { R: anchor(w.right, 'R') } : {}) } : undefined;
+        for (const [q, f, tex] of [[n, w.left, sideTex?.L], [mul(n, -1), w.right, sideTex?.R]] as const) { const o = mul(q, w.thickness / 2); skins.push({ a: add(w.a, o), b: add(w.b, o), n: q, color: f.color, ...(tex ? { tex } : {}) }); }
         const holes: HoleSpan[] = solidOps.map((om) => ({ s0: om.s0, s1: om.s1, o: om.o }));
         const cells = wallCells(h, holes, w.thickness);
         const put = (c: Cell, to: BPrim[]) => {
@@ -560,7 +577,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
       ...(stairHoles.get(L) ?? []),
       ...d.slabs.filter((s) => s.levelId === L && s.kind === 'void' && solidShow(s.phase) && s.pts.length >= 3).map((s) => s.pts),
     ];
-    if (level.autoFloor) gross.forEach((g, i) => solids.push({ id: `auto-floor-${L}-${i}`, type: 'slab', levelId: L, phase: 'existing', prims: cutOut([{ t: 'prism', poly: g, holes: holesIn(holes, g), z0: flat(z - level.slabThickness), z1: flat(z), color: '#d9d6cf', role: 'slab' }], overEdge(holes, g)) }));
+    if (level.autoFloor) gross.forEach((g, i) => solids.push({ id: `auto-floor-${L}-${i}`, type: 'slab', levelId: L, phase: 'existing', prims: cutOut([{ t: 'prism', poly: g, holes: holesIn(holes, g), z0: flat(z - level.slabThickness), z1: flat(z), color: '#d9d6cf', role: 'slab', ...(levels.some((x) => x.elevation < z - 1) ? skinsOn(g, skins) : {}) }], overEdge(holes, g)) }));
     for (const s of d.slabs.filter((x) => x.levelId === L && x.kind !== 'void' && solidShow(x.phase) && x.pts.length >= 3 && shownEl(d, x))) {
       const [a, b] = levelSlabZ(s, level);
       const prims = cutOut([{ t: 'prism', poly: s.pts, holes: s.kind === 'floor' ? holesIn(holes, s.pts) : undefined, z0: flat(a), z1: flat(b), color: s.color, role: s.kind === 'ceiling' ? 'ceiling' : 'slab' }], s.kind === 'floor' ? overEdge(holes, s.pts) : []);
@@ -586,7 +603,7 @@ export function buildModel(d: BuildingData, state: ViewState = 'proposed'): Buil
     if (level.autoCeiling && !roofsHere.length) {
       const top = z + level.ceilingHeight;
       const above = levels.some((x) => x.id !== L && x.elevation > z && Math.abs(x.elevation - x.slabThickness - top) < 30);
-      if (!above) gross.forEach((g, i) => solids.push({ id: `auto-ceiling-${L}-${i}`, type: 'ceiling', levelId: L, phase: 'existing', prims: [{ t: 'prism', poly: g, z0: flat(top), z1: flat(top + level.slabThickness), color: '#e4e1da', role: 'ceiling' }] }));
+      if (!above) gross.forEach((g, i) => solids.push({ id: `auto-ceiling-${L}-${i}`, type: 'ceiling', levelId: L, phase: 'existing', prims: [{ t: 'prism', poly: g, z0: flat(top), z1: flat(top + level.slabThickness), color: '#e4e1da', role: 'ceiling', ...skinsOn(g, skins) }] }));
     }
 
     // Stairs

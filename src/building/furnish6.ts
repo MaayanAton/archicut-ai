@@ -14,6 +14,7 @@ import { furn } from './furniture';
 import { newFurniture } from './factories';
 import { surfaceTop } from './place';
 import { ceilingDown } from './cove61';
+import { UPPER } from './kitchen61';
 import { roomUseOf, type RoomUse } from './roomUse';
 import { styleById, styleItem, STYLES6, type StyleDef } from './styles6';
 import { designPatch, designSize, type Design } from '../library/designs';
@@ -409,6 +410,15 @@ function bedroom(F: Furnisher, kids: boolean) {
   F.lamp(bed ? add(bed.p, mul(front(bed.rot), bed.d * 0.3)) : ctx.center, s.pick.lamp === 'chandelier' ? 'pendant' : s.pick.lamp === 'globe-lights' ? 'pendant' : s.pick.lamp);
 }
 
+/** 6.1: whether a window behind an item against a wall reaches up to where its wall cabinets would hang. */
+function windowBehind(ctx: RoomCtx, f: Furniture): boolean {
+  return ctx.edges.some((e) => {
+    if (dot(front(f.rot), e.n) < 0.98 || Math.abs(dot(sub(f.p, e.a), e.n) - f.d / 2) > 150) return false;
+    const t = dot(sub(f.p, e.a), e.u);
+    return e.ops.some(({ s0, s1, o }) => !isDoor(o) && o.sill + o.height > UPPER.z0 + 30 && o.sill < UPPER.z1 && Math.min(s1, t + f.w / 2) - Math.max(s0, t - f.w / 2) > 60);
+  });
+}
+
 function kitchen(F: Furnisher) {
   const { s, ctx } = F;
   const hasRun = ctx.bodies.some((b) => /^kitchen-(straight|l|u|base)/.test(b.kind));
@@ -417,6 +427,8 @@ function kitchen(F: Furnisher) {
     const edge = (e: Edge) => opsCost(e, 900, 200) - e.len * 0.5;
     const run = F.wall([['kitchen-straight', 3600], ['kitchen-straight', 3000], ['kitchen-straight', 2400], ['kitchen-straight', 1800]], { edge, open: null }, { front: 1000 }, '') ?? F.wall([['kitchen-base', 3000], ['kitchen-base', 2400], ['kitchen-base', 1800]], { edge }, { front: 1000 }, 'מטבח');
     if (run) {
+      // (No cabinets over a window: it stays free above the worktop.)
+      if (run.kind === 'kitchen-straight' && windowBehind(ctx, run)) run.opt = { ...run.opt, upper: 'none' };
       const fr = furn('fridge-double');
       for (const side of [1, -1]) {
         if (F.rel('fridge-double', run, v2(side * (run.w / 2 + 20 + fr.w / 2), run.d / 2 - fr.d / 2), 0, { front: 900 })) break;

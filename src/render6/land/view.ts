@@ -58,6 +58,7 @@ const FINE_GLSL = /* glsl */ `
 uniform sampler2DArray landGrain;
 /** How uneven the grass is: 1 for a meadow, less for a lawn that is looked after; 0 = an even surface without any structure. */
 uniform float landWild;
+uniform vec2 landYard;
 // Shade, slopes and second shade of one kind of ground: a is the picture in its small size, b in its large size.
 #define GROUND(W, S, K) f += W * vec4(a.r * mix(1.0, b.r, K), (a.g - 1.0 + K * (0.8 * (b.g - 1.0) + 0.6 * (b.b - 1.0))) * S, (a.b - 1.0 + K * (0.8 * (b.b - 1.0) - 0.6 * (b.g - 1.0))) * S, a.a + b.a - 2.0);
 #ifdef LAND_SIMPLE
@@ -87,8 +88,12 @@ vec4 landFine(vec2 p, vec4 w) {
 #endif
   return f;
 }
+/** The same close to the project, where the ground is looked after: more even up to landYard.x, and as wild as the rest from landYard.y on (m). */
+vec4 landTame(vec4 f, vec2 p, float k) { return mix(vec4(1.0 + (f.x - 1.0) * k, f.yzw * k), f, smoothstep(landYard.x, landYard.y, length(p))); }
 /** The second shade turns the colour a little (dry and fresh grass, trees of several kinds). */
 vec3 landHue(vec4 f, vec4 w) { return mix(1.0, f.x, mix(1.0, landWild, w.x)) * (1.0 + (0.16 * w.x * landWild + 0.1 * w.z) * f.w * vec3(1.0, 0.35, -0.3)); }`;
+/** What is left of the unevenness of the ground close to the project. */
+const TAME = 0.4;
 const wildOf = (kind: Turf, long: number) => (kind === 'plain' ? 0 : kind === 'grass' && long < 80 ? 0.5 : 1);
 
 const vert = /* glsl */ `
@@ -171,7 +176,7 @@ export class FarLand {
     const L = LEVEL[mode], { na, nr } = L;
     this.mat = new THREE.ShaderMaterial({
       vertexShader: vert, fragmentShader: frag, defines: { TURF: turf.kind === 'grass' ? 'w.x' : 'w.w', ...(mode === 'performance' ? { LAND_SIMPLE: '' } : {}), ...(shape.kind === 'urban' || shape.kind === 'neighborhood' ? { LAND_TOWN: '' } : {}) },
-      uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[TURF[turf.kind].sheet].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landWild: { value: turf.wild }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
+      uniforms: { landTurf: { value: turf.map }, landTurfK: { value: new THREE.Vector4(...SHEETS[TURF[turf.kind].sheet].mean.map((v) => 1 / v), 1000 / TURF[turf.kind].size) }, ...sky, landCol: { value: null }, landKind: { value: null }, landSlope: { value: null }, landGrain: { value: grains() }, landWild: { value: turf.wild }, landYard: { value: new THREE.Vector2(0, 1) }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } },
     });
     this.uniforms = this.mat.uniforms;
     this.put(land.pictures(256, 160), 1);
@@ -255,9 +260,9 @@ function shades(layer: number, cells: number): Float32Array {
 }
 
 /** Seen from above for the blades of grass (meadow.ts): the colours of the flat ground, and how long its grass is (mm). */
-function fromAbove(turn: { value: THREE.Vector2 }, long: number, wild: number): THREE.ShaderMaterial {
+function fromAbove(turn: { value: THREE.Vector2 }, yard: { value: THREE.Vector2 }, long: number, wild: number): THREE.ShaderMaterial {
   return withHoles(new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, vertexColors: true, uniforms: { base: { value: 0 }, part: { value: 0 }, landGrain: { value: grains() }, landWild: { value: wild }, landTurn: turn },
+    side: THREE.DoubleSide, vertexColors: true, uniforms: { base: { value: 0 }, part: { value: 0 }, landGrain: { value: grains() }, landWild: { value: wild }, landYard: yard, landTurn: turn },
     vertexShader: `#include <common>
 uniform float base;
 uniform vec2 landTurn;
@@ -279,8 +284,10 @@ varying vec3 vTone;
 varying vec2 vLandAt;
 ${FINE_GLSL}
 void main() {
-  vec4 kind = vec4(1.0, 0.0, 0.0, 0.0), f = landFine(vLandAt, kind);
-  gl_FragColor = part < 0.5 ? vec4(vTone * landHue(f, kind), vZ) : vec4(${(long / 255).toFixed(4)} * clamp(0.85 + 0.6 * f.w, 0.4, 1.45), 0.0, 0.0, 1.0);
+  vec4 kind = vec4(1.0, 0.0, 0.0, 0.0), f = landTame(landFine(vLandAt, kind), vLandAt, ${TAME.toFixed(2)});
+  // (The grass is mown close to the project.)
+  float mown = mix(0.62, 1.0, smoothstep(landYard.x, landYard.y, length(vLandAt)));
+  gl_FragColor = part < 0.5 ? vec4(vTone * landHue(f, kind), vZ) : vec4(${(long / 255).toFixed(4)} * mown * clamp(0.85 + 0.6 * f.w, 0.4, 1.45), 0.0, 0.0, 1.0);
 }`,
   }));
 }
@@ -289,7 +296,7 @@ void main() {
 export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: Turf, fog: number, long: number, radius: (a: number) => number, mode: QualityMode = 'balanced'): NearLand {
   const NA = 192, NR = 72, n = NA * NR + 1, pos = new Float32Array(n * 3), at = new Float32Array(n * 2), cu = Math.cos(place.dir), su = Math.sin(place.dir);
   for (let i = 0, o = 1; i < NR; i++) for (let j = 0; j < NA; j++, o++) { const a = (j / NA) * 2 * Math.PI, r = radius(a) * ((i + 1) / NR) ** 1.25; at[o * 2] = Math.cos(a) * r; at[o * 2 + 1] = Math.sin(a) * r; }
-  const colour = land.near(at), uv = new Float32Array(n * 2), { size, sheet } = TURF[kind], wild = wildOf(kind, long);
+  const colour = land.near(at), uv = new Float32Array(n * 2), { size, sheet } = TURF[kind], wild = wildOf(kind, long), edge = radius(Math.PI), yard = { value: kind === 'grass' ? new THREE.Vector2(edge * 0.5, edge * 1.05) : new THREE.Vector2(0, 0.01) };
   // The professional render reads the patches of the ground from its corner points, where the view reads them from a picture.
   const trace = new Float32Array(n * 3), sand = kind !== 'grass', A = shades(sand ? 3 : 0, 16), B = shades(sand ? 3 : 0, 64), cell = (t: Float32Array, k: number, x: number, y: number) => t[(((Math.floor(y * k) % k) + k) % k) * k + (((Math.floor(x * k) % k) + k) % k)];
   for (let i = 0; i < n; i++) {
@@ -297,7 +304,8 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
     pos[i * 3] = x; pos[i * 3 + 1] = y;
     uv[i * 2] = x / size; uv[i * 2 + 1] = y / size;
     const s = sand ? cell(A, 16, u / 13, v / 13) : cell(A, 16, u / 11, v / 11) * (0.2 + 0.8 * cell(B, 64, (u * 0.8 - v * 0.6) / 83, (u * 0.6 + v * 0.8) / 83));
-    for (let k = 0; k < 3; k++) trace[i * 3 + k] = colour[i * 3 + k] * (1 + (s - 1) * wild);
+    const z = Math.max(0, Math.min(1, (Math.hypot(u, v) - yard.value.x) / (yard.value.y - yard.value.x))), tame = TAME + (1 - TAME) * z * z * (3 - 2 * z);
+    for (let k = 0; k < 3; k++) trace[i * 3 + k] = colour[i * 3 + k] * (1 + (s - 1) * wild * tame);
   }
   const ix: number[] = [];
   for (let j = 0; j < NA; j++) ix.push(0, 1 + j, 1 + ((j + 1) % NA));
@@ -319,10 +327,10 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   if (simple) m.defines = { ...m.defines, LAND_SIMPLE: '' };
   m.more = {
     key: `land-${kind}`, patch: (sh) => {
-      Object.assign(sh.uniforms, sky, { landGrain: { value: small }, landWild: { value: wild }, landTurn: turn, landFog: { value: 1.6 / fog } });
+      Object.assign(sh.uniforms, sky, { landGrain: { value: small }, landWild: { value: wild }, landYard: yard, landTurn: turn, landFog: { value: 1.6 / fog } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\nuniform vec2 landTurn;\n${SKY_UNIFORMS_GLSL}\n${SKY_AIR_GLSL}`)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandAt = vec2( position.x * landTurn.x + position.y * landTurn.y, position.y * landTurn.x - position.x * landTurn.y ) * 0.001;\n{ vec3 d = ( modelMatrix * vec4( position, 1.0 ) ).xyz - cameraPosition; float far = length( d ); vLandAir = vec4( skyHaze( d / far ), far ); }');
-      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${SKY_UNIFORMS_GLSL}\n${LAND_LIGHT_GLSL}\nuniform float landFog;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landFine( vLandAt, ${share} );`)
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${SKY_UNIFORMS_GLSL}\n${LAND_LIGHT_GLSL}\nuniform float landFog;\nuniform vec2 landTurn;\nvarying vec2 vLandAt;\nvarying vec4 vLandAir;\n${FINE_GLSL}\nvoid main() {\n\tvec4 landF = landTame( landFine( vLandAt, ${share} ), vLandAt, ${TAME.toFixed(2)} );`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n\tdiffuseColor.rgb *= landHue( landF, ${share} );`)
         .replace('#include <clearcoat_normal_fragment_begin>', '\tnormal = normalize( normal - ( viewMatrix * vec4( landTurn * landF.y + vec2( - landTurn.y, landTurn.x ) * landF.z, 0.0, 0.0 ) ).xyz * 0.7 );\n#include <clearcoat_normal_fragment_begin>')
         // Open ground is lit by the whole sky, exactly as the far land is.
@@ -335,7 +343,7 @@ export function nearLand(land: Land, place: LandPlace, sky: SkyUniforms, kind: T
   mesh.position.set(place.cx, place.cy, place.z - 30);
   mesh.receiveShadow = true;
   mesh.userData.ground = true;
-  if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, long, wild) } satisfies Lawn;
+  if (!sand) mesh.userData.lawn = { color: [0.08, 0.13, 0.035], length: long, cover: fromAbove(turn, yard, long, wild) } satisfies Lawn;
   mesh.name = 'near-ground';
   // What the ground within thirty metres throws back into the rooms (every ring of points stands for its own area).
   const around = [0, 0, 0];
