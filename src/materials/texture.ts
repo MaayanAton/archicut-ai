@@ -3,6 +3,9 @@
 // texture coordinates use, so a 600 × 600 tile is drawn exactly 600 × 600 mm in the model.
 
 import type { Layout, PatternId } from './catalog';
+import { clamp, css, hash2, mix, rgb, rng, shade, wrap, type Ctx } from './ink';
+import { paper61 } from './papers';
+import { roofKind, TILE, tileForm } from './roofTile';
 
 export interface TexSpec {
   pattern: PatternId;
@@ -17,27 +20,6 @@ export interface TexSpec {
   th: number;
 }
 
-// ---------------------------------------------------------------- colour helpers
-
-function rgb(hex: string): [number, number, number] {
-  const h = /^#?([0-9a-f]{6})$/i.exec(hex)?.[1] ?? '999999';
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-}
-const clamp = (x: number) => Math.max(0, Math.min(255, Math.round(x)));
-const css = (c: [number, number, number], a = 1) => (a >= 1 ? `rgb(${clamp(c[0])},${clamp(c[1])},${clamp(c[2])})` : `rgba(${clamp(c[0])},${clamp(c[1])},${clamp(c[2])},${a})`);
-/** Lighter (k > 0) or darker (k < 0) version of a colour; k in -1..1. */
-function shade(c: [number, number, number], k: number): [number, number, number] {
-  return k >= 0 ? [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k] : [c[0] * (1 + k), c[1] * (1 + k), c[2] * (1 + k)];
-}
-const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-
-/** Deterministic pseudo-random numbers: the same material always looks the same. */
-function rng(seed: number) {
-  let s = (seed % 2147483646) + 1;
-  return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-}
-const hash2 = (a: number, b: number) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
-
 // ---------------------------------------------------------------- repeat sizes
 
 const COS45 = Math.SQRT1_2;
@@ -49,6 +31,7 @@ export const plankRatio = (s: TexSpec) => Math.max(2, Math.min(12, Math.round(s.
 export function repeatMM(s: TexSpec): { w: number; h: number } {
   const tw = Math.max(5, s.tw || 600), th = Math.max(5, s.th || 600);
   switch (s.pattern) {
+    case 'roof-felt': return { w: tw, h: 2 * th };
     case 'plank': {
       if (s.layout === 'herringbone') { const n = plankRatio(s); return { w: 2 * n * th, h: 2 * n * th }; }
       if (s.layout === 'chevron') return { w: 2 * tw * COS45, h: (4 * th) / COS45 };
@@ -59,22 +42,12 @@ export function repeatMM(s: TexSpec): { w: number; h: number } {
     case 'tile': case 'stone': case 'brick': case 'travertine': case 'granite': case 'marble': case 'tile-deco': case 'tile-geo': case 'tile-painted': case 'pavers': case 'acoustic': case 'terrazzo':
       return { w: 2 * tw, h: 2 * th };
     case 'hex': { const r = tw / 2; return { w: 3 * r, h: Math.sqrt(3) * r }; }
-    default: return { w: tw, h: th };
+    case 'roof-seam': return { w: 2 * tw, h: 1200 }; // the sheets are longer than any picture of them
+    default: return roofKind(s.pattern) ? { w: 2 * tw, h: 2 * th } : { w: tw, h: th };
   }
 }
 
 // ---------------------------------------------------------------- drawing
-
-type G = CanvasRenderingContext2D;
-interface Ctx { g: G; W: number; H: number; k: number; s: TexSpec; c1: [number, number, number]; c2: [number, number, number]; cg: [number, number, number]; rnd: () => number }
-
-/** Draws `fn` once at each wrapped position so shapes crossing an edge continue on the other side (seamless repeat). */
-function wrap(x: Ctx, cx: number, cy: number, r: number, fn: (dx: number, dy: number) => void) {
-  for (const ox of [0, -x.W, x.W]) for (const oy of [0, -x.H, x.H]) {
-    if (cx + ox + r < 0 || cx + ox - r > x.W || cy + oy + r < 0 || cy + oy - r > x.H) continue;
-    fn(ox, oy);
-  }
-}
 
 function speckle(x: Ctx, n: number, size: number, amp: number, col?: [number, number, number]) {
   for (let i = 0; i < n; i++) {
@@ -369,6 +342,23 @@ function perPixel(x: Ctx, fn: (u: number, v: number, px: number, py: number) => 
  * Continuous wood (furniture boards, veneer): growth rings along the length of the repeat (u) with soft waves,
  * a cathedral figure where the rings bend, fine fibres and pores; no joints between boards.
  */
+/** 6.1: roof tiles, lit from the upper left: the simple picture of the light view. */
+function roofTiles(x: Ctx) {
+  const { g, W, H, s } = x, kind = roofKind(s.pattern) ?? 'marseille', T = TILE[kind];
+  const cw = W / 2, ch = H / 2, n = Math.max(8, Math.ceil(cw)), step = cw / n;
+  for (let j = 0; j < 2; j++) for (let i = -1; i < 2; i++) {
+    const x0 = (i + (T.half && j ? 0.5 : 0)) * cw, y0 = j * ch, tone = 1 + (((i + 3) * 37 + j * 53) % 11 - 5) * 0.012 * (T.tone / 0.13);
+    for (let k = 0; k < n; k++) {
+      const u = (k + 0.5) / n, a = tileForm(kind, u, 0.6, s.th), sl = (T.at(Math.min(1, u + 0.02)) - T.at(Math.max(0, u - 0.02))) / (0.04 * s.tw), c = x.c1.map((v) => v * a.light * tone * (1 + 0.32 * Math.max(-1, Math.min(1, sl)))) as [number, number, number];
+      g.fillStyle = css(c); g.fillRect(x0 + k * step, y0, step + 0.6, ch);
+    }
+    if (kind === 'seam') continue;
+    const d = g.createLinearGradient(0, y0, 0, y0 + ch); d.addColorStop(0, 'rgba(0,0,0,0.5)'); d.addColorStop(0.12, 'rgba(0,0,0,0.12)'); d.addColorStop(0.3, 'rgba(0,0,0,0)'); d.addColorStop(0.95, 'rgba(255,255,255,0.05)'); d.addColorStop(1, 'rgba(0,0,0,0.35)');
+    g.fillStyle = d; g.fillRect(x0, y0, cw + 0.6, ch);
+    if (T.hi - T.lo < 12) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0, y0, Math.max(1, cw * 0.012), ch); }
+  }
+}
+
 function woodgrain(x: Ctx) {
   const { s } = x;
   const N = Math.max(6, Math.round(s.th / 24)); // rings across the repeat (whole number: seamless)
@@ -498,79 +488,6 @@ function wallpaper(x: Ctx) {
       g.beginPath(); g.moveTo(W / 2, H * 0.25); g.lineTo(W * 0.75, H / 2); g.lineTo(W / 2, H * 0.75); g.lineTo(W * 0.25, H / 2); g.closePath(); g.stroke();
       return;
     }
-    case 'wp-floral': {
-      const flower = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R * 1.6, (ox, oy) => {
-        g.fillStyle = css(shade(x.c2, 0.25));
-        for (let a = 0; a < 5; a++) { const t = (a * 2 * Math.PI) / 5; g.beginPath(); g.arc(cx + ox + Math.cos(t) * R * 0.6, cy + oy + Math.sin(t) * R * 0.6, R * 0.45, 0, Math.PI * 2); g.fill(); }
-        g.fillStyle = c2; g.beginPath(); g.arc(cx + ox, cy + oy, R * 0.3, 0, Math.PI * 2); g.fill();
-        g.fillStyle = css(mix([110, 150, 100], x.c1, 0.2));
-        g.beginPath(); g.ellipse(cx + ox + R * 1.1, cy + oy + R * 0.5, R * 0.45, R * 0.18, 0.6, 0, Math.PI * 2); g.fill();
-      });
-      flower(W * 0.25, H * 0.25, W * 0.09); flower(W * 0.75, H * 0.75, W * 0.09); flower(W * 0.72, H * 0.2, W * 0.05); flower(W * 0.22, H * 0.7, W * 0.05);
-      return;
-    }
-    case 'wp-leaves': case 'wp-tropical': {
-      const big = s.pattern === 'wp-tropical';
-      const r = rng(17);
-      const n = big ? 5 : 9;
-      for (let i = 0; i < n; i++) {
-        const cx = r() * W, cy = r() * H, len = (big ? 0.28 : 0.14) * W * (0.7 + r() * 0.5), ang = r() * Math.PI * 2;
-        wrap(x, cx, cy, len, (ox, oy) => {
-          g.save(); g.translate(cx + ox, cy + oy); g.rotate(ang);
-          g.fillStyle = css(shade(x.c2, (r() - 0.5) * 0.3));
-          g.beginPath(); g.ellipse(0, 0, len, len * (big ? 0.55 : 0.32), 0, 0, Math.PI * 2); g.fill();
-          g.strokeStyle = css(shade(x.c2, 0.4)); g.lineWidth = lw;
-          g.beginPath(); g.moveTo(-len, 0); g.lineTo(len, 0); g.stroke();
-          if (big) for (let s2 = -3; s2 <= 3; s2++) { if (!s2) continue; g.strokeStyle = css(x.c1); g.lineWidth = lw * 1.6; g.beginPath(); g.moveTo(s2 * len * 0.25, 0); g.lineTo(s2 * len * 0.32, len * 0.6 * Math.sign(s2 % 2 ? 1 : -1)); g.stroke(); }
-          g.restore();
-        });
-      }
-      return;
-    }
-    case 'wp-damask': {
-      const orn = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R * 1.2, (ox, oy) => {
-        g.fillStyle = c2;
-        for (const sx of [1, -1]) {
-          g.beginPath();
-          g.moveTo(cx + ox, cy + oy - R);
-          g.bezierCurveTo(cx + ox + sx * R * 0.9, cy + oy - R * 0.6, cx + ox + sx * R * 0.2, cy + oy, cx + ox + sx * R * 0.7, cy + oy + R * 0.35);
-          g.bezierCurveTo(cx + ox + sx * R * 0.4, cy + oy + R * 0.9, cx + ox + sx * R * 0.1, cy + oy + R * 0.6, cx + ox, cy + oy + R);
-          g.closePath(); g.fill();
-        }
-        g.fillStyle = css(x.c1); g.beginPath(); g.ellipse(cx + ox, cy + oy, R * 0.18, R * 0.35, 0, 0, Math.PI * 2); g.fill();
-      });
-      orn(W / 2, H / 2, W * 0.28); orn(0, 0, W * 0.2);
-      return;
-    }
-    case 'wp-luxury': {
-      g.strokeStyle = c2; g.lineWidth = lw * 1.2;
-      const R = W / 4;
-      for (let r2 = 0; r2 < 3; r2++) for (let c = 0; c < 3; c++) {
-        const cx = c * 2 * R + (r2 % 2 ? R : 0), cy = r2 * R;
-        for (let k2 = 1; k2 <= 4; k2++) { g.beginPath(); g.arc(cx, cy, (R * k2) / 4, Math.PI, 2 * Math.PI); g.stroke(); }
-        for (let a = 0; a <= 4; a++) { const t = Math.PI + (a * Math.PI) / 4; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(t) * R, cy + Math.sin(t) * R); g.stroke(); }
-      }
-      return;
-    }
-    case 'wp-minimal': {
-      g.fillStyle = c2;
-      const n = 4, r = Math.max(1, W / 70);
-      for (let i = 0; i < n; i++) for (let jj = 0; jj < n; jj++) { g.beginPath(); g.arc(((i + (jj % 2 ? 0.5 : 0)) * W) / n, (jj * H) / n, r, 0, Math.PI * 2); g.fill(); }
-      return;
-    }
-    case 'wp-kids': {
-      const cols = [x.c2, [94, 154, 214], [233, 109, 125], [120, 190, 120]] as [number, number, number][];
-      const r = rng(5);
-      for (let i = 0; i < 9; i++) {
-        const cx = r() * W, cy = r() * H, R = W * (0.04 + r() * 0.05), col = css(cols[i % cols.length]);
-        wrap(x, cx, cy, R, (ox, oy) => {
-          g.fillStyle = col;
-          if (i % 2) { g.beginPath(); for (let a = 0; a < 10; a++) { const rr = a % 2 ? R * 0.45 : R; const t = -Math.PI / 2 + (a * Math.PI) / 5; g.lineTo(cx + ox + rr * Math.cos(t), cy + oy + rr * Math.sin(t)); } g.closePath(); g.fill(); }
-          else { g.beginPath(); g.arc(cx + ox, cy + oy, R * 0.6, 0, Math.PI * 2); g.fill(); }
-        });
-      }
-      return;
-    }
     case 'wp-fabric': case 'weave': {
       g.strokeStyle = css(shade(x.c1, -0.08), 0.6); g.lineWidth = 1;
       const n = Math.max(6, Math.round(W / 4));
@@ -616,81 +533,6 @@ function wallpaper(x: Ctx) {
       return;
     }
     // ---------------------------------------------------------------- 4.0 wall design: more wallpapers
-    case 'wp-roses': {
-      const leaf = css(mix([96, 140, 92], x.c1, 0.15)), dark = css(shade(x.c2, -0.32));
-      const rose = (cx: number, cy: number, R: number) => wrap(x, cx, cy, R * 2, (ox, oy) => {
-        const X = cx + ox, Y = cy + oy;
-        g.fillStyle = leaf;
-        for (const sg of [-1, 1]) { g.beginPath(); g.ellipse(X + sg * R * 1.05, Y + R * 0.55, R * 0.7, R * 0.28, sg * 0.5, 0, Math.PI * 2); g.fill(); }
-        g.fillStyle = c2; g.beginPath(); g.arc(X, Y, R, 0, Math.PI * 2); g.fill();
-        g.strokeStyle = dark; g.lineWidth = Math.max(1, R * 0.12);
-        g.beginPath(); for (let t = 0; t <= 4 * Math.PI; t += 0.25) { const rr = R * 0.85 * (t / (4 * Math.PI)); g.lineTo(X + Math.cos(t) * rr, Y + Math.sin(t) * rr); } g.stroke();
-      });
-      rose(W * 0.25, H * 0.25, W * 0.075); rose(W * 0.75, H * 0.75, W * 0.075);
-      g.fillStyle = css(shade(x.c2, 0.45));
-      for (const [px, py] of [[0.75, 0.25], [0.25, 0.75]]) { g.beginPath(); g.arc(px * W, py * H, W * 0.016, 0, Math.PI * 2); g.fill(); }
-      return;
-    }
-    case 'wp-blossom': {
-      const r = rng(29);
-      const wood = css(mix([92, 70, 58], x.c1, 0.15)), petal = css(shade(x.c2, 0.25)), heart = css(shade(x.c2, -0.3));
-      const branches = [0, 1, 2].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.3 + r() * 0.1), ang: -0.7 + r() * 0.6 }));
-      for (const b of branches) {
-        wrap(x, b.cx, b.cy, b.len * 1.2, (ox, oy) => {
-          g.save(); g.translate(b.cx + ox, b.cy + oy); g.rotate(b.ang);
-          g.strokeStyle = wood; g.lineCap = 'round'; g.lineWidth = lw * 2.4;
-          g.beginPath(); g.moveTo(-b.len, 0); g.quadraticCurveTo(0, -b.len * 0.25, b.len, 0); g.stroke();
-          for (let j = 0; j < 7; j++) {
-            const u = 0.08 + j * 0.13, bx = b.len * (2 * u - 1), by = 2 * u * (1 - u) * (-b.len * 0.25);
-            const sg = j % 2 ? 1 : -1, fx = bx + b.len * 0.07, fy = by + sg * b.len * 0.12, R = b.len * 0.055;
-            g.lineWidth = lw; g.beginPath(); g.moveTo(bx, by); g.lineTo(fx, fy); g.stroke();
-            g.fillStyle = petal;
-            for (let a = 0; a < 5; a++) { const t = (a * 2 * Math.PI) / 5 + j; g.beginPath(); g.arc(fx + Math.cos(t) * R * 0.6, fy + Math.sin(t) * R * 0.6, R * 0.5, 0, Math.PI * 2); g.fill(); }
-            g.fillStyle = heart; g.beginPath(); g.arc(fx, fy, R * 0.25, 0, Math.PI * 2); g.fill();
-          }
-          g.restore();
-        });
-      }
-      return;
-    }
-    case 'wp-ferns': {
-      const r = rng(41);
-      const fronds = [0, 1, 2, 3, 4].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.16 + r() * 0.06), ang: r() * Math.PI * 2, k: (r() - 0.5) * 0.3 }));
-      for (const f of fronds) {
-        wrap(x, f.cx, f.cy, f.len * 1.3, (ox, oy) => {
-          g.save(); g.translate(f.cx + ox, f.cy + oy); g.rotate(f.ang);
-          g.strokeStyle = css(shade(x.c2, -0.15)); g.lineWidth = lw * 1.2;
-          g.beginPath(); g.moveTo(-f.len, 0); g.quadraticCurveTo(0, f.k * f.len, f.len, 0); g.stroke();
-          g.fillStyle = c2;
-          for (let i = 0; i <= 14; i++) {
-            const t = i / 14, px = -f.len + 2 * f.len * t, py = 2 * t * (1 - t) * f.k * f.len * 0.5, size = f.len * 0.2 * (1 - t * 0.75);
-            for (const sg of [-1, 1]) { g.beginPath(); g.ellipse(px + size * 0.25, py + sg * size * 0.55, size * 0.55, size * 0.17, sg * 0.9, 0, Math.PI * 2); g.fill(); }
-          }
-          g.restore();
-        });
-      }
-      return;
-    }
-    case 'wp-palms': {
-      const r = rng(53);
-      const fans = [0, 1, 2].map(() => ({ cx: r() * W, cy: r() * H, len: W * (0.2 + r() * 0.06), ang: r() * Math.PI * 2 }));
-      for (const f of fans) {
-        wrap(x, f.cx, f.cy, f.len * 1.6, (ox, oy) => {
-          g.save(); g.translate(f.cx + ox, f.cy + oy); g.rotate(f.ang);
-          g.strokeStyle = css(shade(x.c2, -0.2)); g.lineWidth = lw * 1.4;
-          g.beginPath(); g.moveTo(0, 0); g.lineTo(0, f.len * 0.6); g.stroke();
-          for (let i = 0; i < 11; i++) {
-            const t = -Math.PI * 0.85 + (i * Math.PI * 0.7) / 10;
-            g.fillStyle = css(shade(x.c2, ((i % 3) - 1) * 0.12));
-            g.save(); g.rotate(t + Math.PI / 2);
-            g.beginPath(); g.ellipse(0, -f.len * 0.5, f.len * 0.07, f.len * 0.5, 0, 0, Math.PI * 2); g.fill();
-            g.restore();
-          }
-          g.restore();
-        });
-      }
-      return;
-    }
     case 'wp-hexlines': {
       // Flat-topped hexagons: one repeat is 3 r wide and one row (√3 r) high.
       const rx = W / 3, hy = H / 2;
@@ -1005,13 +847,13 @@ function outdoor(x: Ctx) {
 }
 
 /** Draws one repeat of a texture on a canvas (its size is chosen here from the repeat size). */
-export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512): void {
+export function drawTexture(canvas: HTMLCanvasElement | OffscreenCanvas, s: TexSpec, maxPx = 512): void {
   const rep = repeatMM(s);
   // 5.0 seamless textures use the pixel budget of a square on their (long) repeat, so the short side keeps its detail.
   const k = SEAMLESS5.has(s.pattern) ? Math.min(maxPx / Math.sqrt(rep.w * rep.h), 2048 / Math.max(rep.w, rep.h), 4) : Math.min(maxPx / rep.w, maxPx / rep.h, 4);
   const W = Math.max(8, Math.round(rep.w * k)), H = Math.max(8, Math.round(rep.h * k));
   canvas.width = W; canvas.height = H;
-  const g = canvas.getContext('2d');
+  const g = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!g) return;
   const x: Ctx = { g, W, H, k: W / rep.w, s, c1: rgb(s.color), c2: rgb(s.color2), cg: rgb(s.grout), rnd: rng(1 + s.pattern.length * 101 + Math.round(s.tw) % 97) };
   g.fillStyle = s.color;
@@ -1070,6 +912,8 @@ export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512):
       return;
     }
     case 'metal': for (let i = 0; i < H; i += 1) { g.fillStyle = css(shade(x.c1, (hash2(i, 1) - 0.5) * 0.08), 0.8); g.fillRect(0, i, W, 1); } return;
+    case 'roof-marseille': case 'roof-pantile': case 'roof-mission': case 'roof-flat': case 'roof-slate': case 'roof-shingle': case 'roof-seam': roofTiles(x); return;
+    case 'roof-felt': speckle(x, 5000, 1.5, 0.08); g.fillStyle = css(shade(x.c1, -0.25)); for (const y of [0, H / 2]) g.fillRect(0, y, W, Math.max(1, H / 220)); return;
     case 'metal-corrugated': for (let i = 0; i < W; i++) { const t = Math.sin((i / W) * Math.PI * 4); g.fillStyle = css(shade(x.c1, t * 0.15)); g.fillRect(i, 0, 1, H); } return;
     case 'glass-deco': speckle(x, 1500, 1, 0.08); g.fillStyle = css(shade(x.c1, 0.4), 0.7); g.fillRect(0, 0, W, Math.max(1, W / 100)); g.fillRect(0, 0, Math.max(1, W / 100), H); return;
     case 'woodgrain': woodgrain(x); return;
@@ -1081,7 +925,7 @@ export function drawTexture(canvas: HTMLCanvasElement, s: TexSpec, maxPx = 512):
     case 'slab-dekton': slabDekton(x); return;
     case 'sheer': sheer(x); return;
     case 'water': case 'grass': case 'soil': case 'sand': case 'asphalt': case 'gravel': case 'pebbles': case 'woodchips': case 'groundcover': case 'flowerbed': case 'pavers': case 'paving-geo': case 'paving-green': case 'stepping': outdoor(x); return;
-    default: wallpaper(x);
+    default: if (!paper61(x, rep.w, rep.h)) wallpaper(x);
   }
 }
 

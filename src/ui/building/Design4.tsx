@@ -6,16 +6,20 @@ import { create } from 'zustand';
 import type { Project } from '../../document/types';
 import { Check, Seg, confirmDialog, toast } from '../common';
 import { Icons } from '../icons';
+import { LightFields } from '../light';
 import { MField } from '../site/fields';
 import { FinishThumb, MaterialPicker } from '../materials/MaterialPicker';
 import type { FinishLike } from '../../materials/finish';
 import { richFinish } from '../../materials/finish';
 import { mat } from '../../materials/catalog';
-import type { BuildingData, CeilingDesign, Finish, FloorFinish, Furniture, Room, Wall, WallZone } from '../../building/types';
+import type { Vec2 } from '../../geometry/vec';
+import { COVE_LIMITS, coveShape, NEW_COVE } from '../../building/cove61';
+import { withCeiling } from '../../building/place';
+import type { BuildingData, CeilingCove, CeilingDesign, Finish, FloorFinish, Furniture, Room, Wall, WallZone } from '../../building/types';
 import type { BuildingModel } from '../../building/model';
 import { levelOf } from '../../building/model';
 import { wallLength } from '../../building/openings';
-import { furn } from '../../building/furniture';
+import { furn, itemLights } from '../../building/furniture';
 import { ZONE_PRESETS, applyHouseFinish, applyRoomFinish, faceRoomName, faceRooms, houseFaces, pasteWallStyle, roomZones, wallStyle, type HouseScope, type WallStyle } from '../../building/design';
 import { FacePreview } from './FacePreview';
 import { faceArea, faceGeom, zoneArea } from './faceGeom';
@@ -24,6 +28,8 @@ import type { SetB } from './PlanEditor';
 import { useBldUi } from './bldUi';
 import { SurfacePanel } from './Surfaces5';
 import { FamilyCards, FinishSwatches, FurnOptions, quickFor } from './Furn5';
+import { DesignSlots } from './DesignSlots';
+import { designOf } from '../../library/designs';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
@@ -221,13 +227,13 @@ export function FloorsPanel({ project, model, levelId }: { project: BProject; mo
       <span className="small muted">לחיצה על חדר (או ישירות על רצפת החדר בתוכנית או בתלת־ממד) פותחת את בחירת הריצוף שלו.</span>
       <div className="floor-list">
         {lm.rooms.map((rm) => (
-          <button key={rm.room.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([rm.room.id])} aria-label={`ריצוף ${rm.room.name}`}>
+          <button key={rm.room.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([rm.room.id])} aria-label={`ריצוף ${rm.room.name}: ${mat(rm.room.floor.material).label}`}>
             <FinishThumb f={rm.room.floor} size={30} />
             <span className="floor-row-text"><b>{rm.room.name}</b><span className="small muted">{mat(rm.room.floor.material).label}{rm.net ? '' : ' · החדר אינו סגור'}</span></span>
           </button>
         ))}
         {zones.map((z) => (
-          <button key={z.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([z.id])} aria-label={`ריצוף ${z.name}`}>
+          <button key={z.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([z.id])} aria-label={`ריצוף ${z.name}: ${mat(z.floor.material).label}`}>
             <FinishThumb f={z.floor} size={30} />
             <span className="floor-row-text"><b>{z.name}</b><span className="small muted">אזור רצפה · {mat(z.floor.material).label}</span></span>
           </button>
@@ -244,6 +250,8 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
   const [wallF, setWallF] = useState<FinishLike>(richFinish('paint-satin', '#e9e3d6'));
   const [band, setBand] = useState<'face' | 'dado' | 'wet'>('face');
   const c = r.ceiling;
+  /** 6.1: the lamps that hang from the ceiling go with it. */
+  const setCeiling = (v: CeilingDesign | undefined, record = true) => setData((dd) => withCeiling(dd, model, r.id, v), record);
   const apply = async () => {
     const what = band === 'face' ? 'כל הפנים של קירות החדר' : band === 'dado' ? 'חיפוי עד 1.20 מ׳ בכל קירות החדר' : 'חיפוי עד 2.20 מ׳ בכל קירות החדר';
     if (!(await confirmDialog('החלה על קירות החדר', `${what} יקבלו את החומר "${mat(wallF.material).label}". רק החלק של כל קיר שפונה אל "${r.name}" ישתנה. אפשר לבטל עם "בטל".`, 'החלה'))) return;
@@ -254,12 +262,13 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
   return (
     <>
       <h3 style={{ marginTop: 6 }}>תקרה (להמחשה)</h3>
-      <Check checked={!!c} onChange={(v) => upd({ ceiling: v ? DEFAULT_CEILING : undefined })}>עיצוב תקרה לחדר</Check>
+      <Check checked={!!c} onChange={(v) => setCeiling(v ? DEFAULT_CEILING : undefined)}>עיצוב תקרה לחדר</Check>
+      <CoveProps r={r} net={model.levels.flatMap((l) => l.rooms).find((x) => x.room.id === r.id)?.net ?? null} onChange={setCeiling} />
       {c && (
         <>
           <MaterialPicker label="גימור התקרה" value={c.finish} use="ceiling" projectId={project.id} adv={adv} onChange={(f, rec) => upd({ ceiling: { ...c, finish: f as Finish } }, rec)} />
           <div className="grid2">
-            <MField label="תקרה מונמכת – הנמכה" value={c.drop} min={0} max={1500} onChange={(v) => upd({ ceiling: { ...c, drop: v } })} />
+            <MField label="תקרה מונמכת – הנמכה" value={c.drop} min={0} max={1500} onChange={(v) => setCeiling({ ...c, drop: v })} />
             <MField label="קורות דקורטיביות (מספר)" kind="n" integer value={c.beams} min={0} max={40} onChange={(v) => upd({ ceiling: { ...c, beams: v } })} />
             {c.beams > 0 && <MField label="רוחב קורה" value={c.beamW} min={20} onChange={(v) => upd({ ceiling: { ...c, beamW: v } })} />}
             {c.beams > 0 && <MField label="גובה קורה" value={c.beamH} min={20} onChange={(v) => upd({ ceiling: { ...c, beamH: v } })} />}
@@ -279,6 +288,9 @@ export function RoomDesign({ r, project, model, setData, adv }: { r: Room; proje
 
 // ---------------------------------------------------------------- furniture
 
+/** Where a new item of this kind goes. */
+const mountNote = (mount?: string) => mount && mount !== 'floor' && <span className="small muted">{mount === 'wall' ? 'פריט קיר: בהצבה הוא נצמד לקיר הקרוב, גבו אל הקיר.' : mount === 'surface' ? 'פריט משטח: בהצבה הוא מונח על השולחן או המדף שמתחתיו. אפשר לשנות גובה ידנית.' : 'פריט תקרה: בהצבה הוא נתלה מתחת לתקרה.'}</span>;
+
 export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project: BProject; setData: SetB; adv: boolean }) {
   const it = furn(f.kind);
   const upd = (patch: Partial<Furniture>, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, ...patch } : x)) }), record);
@@ -287,6 +299,17 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
   const setColor = (i: number, c: string, rec: boolean) => upd(i === 0 ? { color: c } : i === 1 ? { color2: c } : { color3: c }, rec);
   const mats = f.mats ?? [];
   const [open, setOpen] = useState<number | null>(null);
+  const own = designOf(f);
+  // 6.1: a detailed design has parts of its own.
+  if (own) return (
+    <>
+      {it.note && <div className="note-demo">{it.note}</div>}
+      <FurnOptions f={f} project={project} setData={setData} />
+      <DesignSlots key={`${f.id}|${own.id}`} f={f} x={own} project={project} setData={setData} adv={adv} />
+      {it.light && <LightProps f={f} setData={setData} />}
+      {mountNote(it.mount)}
+    </>
+  );
   return (
     <>
       {it.note && <div className="note-demo">{it.note}</div>}
@@ -295,6 +318,8 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
       <FurnOptions f={f} project={project} setData={setData} />
       <h3 style={{ marginTop: 6 }}>חלקי הפריט</h3>
       {slots.map((name, i) => {
+        // 6.1: water has only a colour.
+        if (it.water === i + 1) return <WaterColour key={i} name={name} value={colors[i]} onChange={(c, rec) => setColor(i, c, rec)} />;
         const m = mats[i] ?? null;
         // 5.0: the slot's full finish (gloss, size, direction) when it was edited for this material.
         const fi = f.fins?.[i];
@@ -328,23 +353,62 @@ export function FurnDesign({ f, project, setData, adv }: { f: Furniture; project
         );
       })}
       {it.light && <LightProps f={f} setData={setData} />}
-      {it.mount && it.mount !== 'floor' && <span className="small muted">{it.mount === 'wall' ? 'פריט קיר: בהצבה הוא נצמד לקיר הקרוב, גבו אל הקיר.' : it.mount === 'surface' ? 'פריט משטח: בהצבה הוא מונח על השולחן או המדף שמתחתיו. אפשר לשנות גובה ידנית.' : 'פריט תקרה: בהצבה הוא נתלה מתחת לתקרה.'}</span>}
+      {mountNote(it.mount)}
     </>
+  );
+}
+
+const WATER_COLOURS: [string, string][] = [['#58b7cf', 'טורקיז'], ['#8fd6de', 'בהיר'], ['#3f8fc9', 'כחול'], ['#2f7f8f', 'כחול־ירוק עמוק'], ['#6fb08f', 'ירקרק']];
+function WaterColour({ name, value, onChange }: { name: string; value: string; onChange: (c: string, record: boolean) => void }) {
+  return (
+    <div className="zone-row" data-testid="water-colour">
+      <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+        <b className="small">{name}</b>
+        {WATER_COLOURS.map(([c, label]) => <button key={c} type="button" className="swatch" aria-label={label} title={label} aria-pressed={value.toLowerCase() === c} style={{ background: c }} onClick={() => onChange(c, true)} />)}
+        <input className="input color-input" style={{ width: 54 }} type="color" value={value} onChange={(e) => onChange(e.target.value, false)} aria-label={`צבע: ${name}`} />
+      </div>
+    </div>
+  );
+}
+
+/** 6.1: light hidden in the ceiling: the ceiling comes down along the walls, or a panel hangs in the middle, by itself as the room's shape asks for. */
+function CoveProps({ r, net, onChange }: { r: Room; net: Vec2[] | null; onChange: (c: CeilingDesign | undefined, record?: boolean) => void }) {
+  const c = r.ceiling, v = c?.cove, now = v && net ? coveShape(net, v) : null;
+  const set = (patch: Partial<CeilingCove>, record = true) => onChange({ ...c!, cove: { ...v!, ...patch } }, record);
+  const pick = (k: 'none' | CeilingCove['kind']) => {
+    if (k !== 'none') { onChange({ ...(c ?? DEFAULT_CEILING), cove: v ? { ...v, kind: k } : NEW_COVE[k] }); return; }
+    if (!c) return;
+    const { cove: _gone, ...rest } = c;
+    // (A ceiling design that was only there for the light goes with it.)
+    onChange(JSON.stringify(rest) === JSON.stringify(DEFAULT_CEILING) ? undefined : rest);
+  };
+  return (
+    <div data-testid="cove" style={{ display: 'grid', gap: 8 }}>
+      <b className="small">תאורה נסתרת בתקרה</b>
+      <Seg value={v?.kind ?? 'none'} options={[{ v: 'none', label: 'ללא' }, { v: 'border', label: 'הנמכה היקפית' }, { v: 'island', label: 'תקרה צפה' }]} onChange={pick} ariaLabel="תאורה נסתרת בתקרה" />
+      {v && (
+        <>
+          <div className="grid2">
+            <MField label={v.kind === 'border' ? 'רוחב ההנמכה' : 'מרחק מהקירות'} value={v.band} min={COVE_LIMITS.band[0]} max={COVE_LIMITS.band[1]} onChange={(x) => set({ band: x })} />
+            <MField label="גובה ההנמכה" value={v.depth} min={COVE_LIMITS.depth[0]} max={COVE_LIMITS.depth[1]} onChange={(x) => set({ depth: x })} />
+          </div>
+          <LightFields l={v} onChange={set} />
+          <span className="small muted">{!net ? 'החדר אינו סגור בקירות, ולכן התקרה לא מוצגת.' : !now ? 'החדר קטן מדי לתקרה עם תאורה נסתרת.' : `פס לד מוסתר מאיר את התקרה לאורך צורת החדר${now.band < v.band - 1 ? ` (בחדר הזה הרוחב הוא ${Math.round(now.band / 10)} ס״מ)` : ''}. רואים אותו היטב במצב לילה.`}</span>
+        </>
+      )}
+    </div>
   );
 }
 
 function LightProps({ f, setData }: { f: Furniture; setData: SetB }) {
   const it = furn(f.kind);
-  const l = f.light ?? { on: true, dim: 1, temp: 'warm' };
-  const upd = (patch: Partial<typeof l>, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, light: { ...l, ...patch } } : x)) }), record);
-  const custom = l.temp !== 'warm' && l.temp !== 'neutral' && l.temp !== 'cold';
+  const l = f.light ?? { on: true, dim: 1, temp: it.light?.temp ?? 'warm' };
+  // (Furniture that could hold light strips, but has none now.)
+  if (it.light?.hidden && !itemLights(f).length) return null;
   return (
     <>
       <h3 style={{ marginTop: 6 }}>תאורה</h3>
-      <Check checked={l.on} onChange={(v) => upd({ on: v })}>התאורה דולקת</Check>
-      <label className="field"><span>עוצמה</span><input type="range" min={0.1} max={1} step={0.05} value={l.dim} onChange={(e) => upd({ dim: Number(e.target.value) }, false)} aria-label="עוצמת התאורה" /></label>
-      <Seg value={custom ? 'custom' : l.temp} options={[{ v: 'warm', label: 'חמה' }, { v: 'neutral', label: 'ניטרלית' }, { v: 'cold', label: 'קרה' }, { v: 'custom', label: 'צבע' }]} onChange={(v) => upd({ temp: v === 'custom' ? '#ffb46b' : v })} ariaLabel="גוון האור" />
-      {custom && <input className="input color-input" type="color" value={l.temp} onChange={(e) => upd({ temp: e.target.value }, false)} aria-label="צבע האור" />}
+      <LightFields l={l} onChange={(patch, record = true) => setData((dd) => ({ ...dd, furniture: dd.furniture.map((x) => (x.id === f.id ? { ...x, light: { ...l, ...patch } } : x)) }), record)} />
       <span className="small muted">{it.light?.decorative ? 'גוף תאורה דקורטיבי: נראה דולק, אך אינו מאיר את הסצנה.' : 'במצב לילה בתלת־ממד גוף התאורה מאיר את סביבתו. להמחשה בלבד – לא חישוב תאורה הנדסי.'}</span>
     </>
   );
@@ -386,7 +450,7 @@ export function patchEls(d: BuildingData, ids: string[], patch: Record<string, u
   return {
     ...d,
     walls: fix(d.walls)!, openings: fix(d.openings)!, rooms: fix(d.rooms)!, furniture: fix(d.furniture)!, stairs: fix(d.stairs)!, columns: fix(d.columns)!,
-    beams: fix(d.beams)!, slabs: fix(d.slabs)!, roofs: fix(d.roofs)!, annotations: fix(d.annotations)!, ...(d.floorZones ? { floorZones: fix(d.floorZones) } : {}),
+    beams: fix(d.beams)!, slabs: fix(d.slabs)!, roofs: fix(d.roofs)!, annotations: fix(d.annotations)!, ...(d.floorZones ? { floorZones: fix(d.floorZones) } : {}), ...(d.measures ? { measures: fix(d.measures) } : {}),
   };
 }
 

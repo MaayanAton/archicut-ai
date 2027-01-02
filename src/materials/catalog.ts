@@ -5,13 +5,17 @@
 //
 // Materials of version 3.0 keep their ids, labels and colours (legacy: true), so stored projects keep their look.
 
-export type MatUse = 'floor' | 'wall' | 'ceiling' | 'object' | 'outdoor';
+import type { RoofKind } from './roofTile';
+
+export type MatUse = 'floor' | 'wall' | 'ceiling' | 'object' | 'outdoor' | 'roof';
 
 export type MatCat =
   | 'paint' | 'wood' | 'tile' | 'stone' | 'floor' | 'wallpaper' | 'cladding' | 'ceiling'
   | 'fabric' | 'metal' | 'glass' | 'counter' | 'outdoor' | 'plant' | 'water'
   /** 5.0 */
-  | 'furnwood' | 'slab' | 'curtain';
+  | 'furnwood' | 'slab' | 'curtain'
+  /** 6.1 */
+  | 'roof';
 
 export const MAT_CATS: { id: MatCat; label: string }[] = [
   { id: 'paint', label: 'צבע וטיח' },
@@ -29,6 +33,7 @@ export const MAT_CATS: { id: MatCat; label: string }[] = [
   { id: 'counter', label: 'משטחים וחזיתות' },
   { id: 'slab', label: 'שיש ומשטחי עבודה' },
   { id: 'curtain', label: 'בדי וילון' },
+  { id: 'roof', label: 'רעפים וכיסויי גג' },
   { id: 'outdoor', label: 'משטחי חוץ' },
   { id: 'plant', label: 'צמחייה וקרקע' },
   { id: 'water', label: 'מים' },
@@ -47,7 +52,9 @@ export type PatternId =
   | 'wp-medallion' | 'wp-pinstripe' | 'wp-lattice' | 'wp-lines' | 'wp-clouds' | 'wp-balloons' | 'wp-night' | 'wp-veneer'
   | 'wp-formwork' | 'wp-ledger' | 'wp-waves' | 'wp-pyramids' | 'wp-fluted'
   /** 5.0: seamless furniture wood and worktop slabs (no joints, large repeat), sheer fabric. */
-  | 'woodgrain' | 'slab-marble' | 'slab-marble-bold' | 'slab-granite' | 'slab-quartz' | 'slab-concrete' | 'slab-dekton' | 'sheer';
+  | 'woodgrain' | 'slab-marble' | 'slab-marble-bold' | 'slab-granite' | 'slab-quartz' | 'slab-concrete' | 'slab-dekton' | 'sheer'
+  /** 6.1: roof tiles (materials/roofTile.ts) and roofing felt. */
+  | `roof-${RoofKind}` | 'roof-felt';
 
 /** Styles of the wallpapers (a second filter inside the wallpaper category). */
 export type WpStyle = 'floral' | 'plants' | 'geo' | 'modern' | 'classic' | 'luxury' | 'minimal' | 'kids' | 'wood' | 'marble' | 'concrete' | 'stone' | '3d' | 'textile';
@@ -139,6 +146,8 @@ const wp = (id: string, label: string, pattern: PatternId, color: string, color2
 const fw = (id: string, label: string, color: string, color2: string, kw: string, o: Opt = {}) => M(id, label, 'furnwood', color, 'woodgrain', 2400, 600, ['object', 'wall'], { color2, rough: 0.55, kw: `עץ לריהוט ארון שולחן מדף פורניר ${kw}`, ...o });
 /** 5.0: a seamless worktop slab (3.2 × 1.6 m repeat, the size of a real slab: no visible tiling on a worktop). */
 const slab = (id: string, label: string, pattern: PatternId, color: string, color2: string, rough: number, kw: string, o: Opt = {}) => M(id, label, 'slab', color, pattern, 3200, 1600, ['object', 'wall'], { color2, rough, kw: `משטח עבודה ${kw}`, ...o });
+/** 6.1: roof tiles; the size is the part of a tile that is seen. */
+const roof = (id: `roof-${RoofKind}`, label: string, color: string, w: number, h: number, kw: string, o: Opt = {}, use: MatUse[] = ['roof']) => M(id, label, 'roof', color, id, w, h, use, { rough: 0.86, kw: `רעפים גג כיסוי ${kw}`, ...o });
 /** 5.0: curtain fabric; opacity below 1 is see-through (chiffon, voile). */
 const curtain = (id: string, label: string, color: string, opacity: number, pattern: PatternId, kw: string, rough = 0.92) => M(id, label, 'curtain', color, pattern, pattern === 'sheer' ? 200 : 60, pattern === 'sheer' ? 200 : 60, OBJ, { opacity, rough, kw: `וילון בד ${kw}` });
 
@@ -406,6 +415,16 @@ export const CATALOG: MatDef[] = [
   M('flowerbed', 'משטח פרחים', 'plant', '#6f9a50', 'flowerbed', 800, 800, OUT, { color2: '#e07a9a', rough: 1, kw: 'פרחים ערוגה' }),
   M('pavers', 'אבנים משתלבות', 'outdoor', '#b9aa95', 'pavers', 200, 100, OUT, { color2: '#a08e78', grout: '#8f8270', groutW: 3, rough: 0.85, kw: 'אבנים משתלבות ריצוף' }),
   M('paving-stone', 'ריצוף אבן', 'outdoor', '#d3c6a8', 'stone', 600, 400, OUT, { layout: 'offset', grout: '#ad9f82', groutW: 6, rough: 0.85, kw: 'ריצוף אבן' }),
+  // ---------------------------------------------------------------- 6.1: roof coverings (one tile: what is seen of it, mm)
+  roof('roof-marseille', 'רעפי חרס (מרסיי)', '#a5614a', 205, 345, 'חרס אדום מרסיי בית פרטי'),
+  roof('roof-pantile', 'רעפי חרס גליים (ספרדי)', '#ad6f50', 210, 340, 'חרס גלי ספרדי ים תיכוני'),
+  roof('roof-mission', 'רעפי חרס חצי עגולים', '#b58767', 230, 330, 'חרס חצי עגול פרובנס טוסקנה עתיק ים תיכוני כפרי'),
+  roof('roof-flat', 'רעפים שטוחים', '#55585c', 300, 345, 'שטוח בטון מודרני אפור גרפיט', { rough: 0.8 }),
+  roof('roof-slate', 'צפחה טבעית', '#4d5560', 250, 210, 'צפחה אבן סלייט אפור', { rough: 0.62 }, ['roof', 'wall']),
+  roof('roof-shingle', 'שינגלס (רעפי ביטומן)', '#665a50', 333, 145, 'שינגל שינגלס ביטומן אמריקאי', { rough: 0.95 }),
+  roof('roof-seam', 'פח בתפר עומד', '#5d646b', 500, 2400, 'פח מתכת תפר עומד אלומיניום אבץ מודרני', { rough: 0.42, metal: 0.55 }, ['roof', 'wall']),
+  M('roof-felt', 'יריעות איטום מולבנות', 'roof', '#dcdad4', 'roof-felt', 6000, 900, ['roof'], { rough: 0.92, kw: 'איטום יריעות ביטומן זיפות גג שטוח לבן סיד' }),
+
   M('paving-concrete', 'ריצוף בטון', 'outdoor', '#bdbbb5', 'tile', 400, 400, OUT, { layout: 'grid', grout: '#9a9892', groutW: 4, rough: 0.85, kw: 'ריצוף בטון מרצפות' }),
   M('asphalt', 'אספלט', 'outdoor', '#5c5e60', 'asphalt', 800, 800, OUT, { rough: 0.95, kw: 'אספלט כביש' }),
   M('stepping', 'אבני מדרך', 'outdoor', '#c9c2b2', 'stepping', 1200, 1200, OUT, { color2: '#83b25e', rough: 0.85, kw: 'אבני מדרך' }),

@@ -135,13 +135,14 @@ export function measures(e: SiteElement): { length?: number; area?: number; peri
 }
 
 /** Area totals by element kind, for the areas table. */
-export function areaTable(d: SiteData, visibleOnly = true): { kind: string; label: string; count: number; area: number }[] {
+/** seen (6.1): areas to count instead of the whole ones, by element. */
+export function areaTable(d: SiteData, visibleOnly = true, seen?: Map<string, number>): { kind: string; label: string; count: number; area: number }[] {
   const hidden = new Set(d.layers.filter((l) => !l.visible).map((l) => l.id));
   const rows = new Map<string, { kind: string; label: string; count: number; area: number }>();
   for (const e of d.elements) {
     if (visibleOnly && hidden.has(e.layer)) continue;
     if (e.geom.type !== 'area' && !(e.geom.type === 'line' && e.kind === 'path')) continue;
-    const a = measures(e).area;
+    const a = seen?.get(e.id) ?? measures(e).area;
     if (a === undefined) continue;
     const r = rows.get(e.kind) ?? { kind: e.kind, label: lib(e.kind).label, count: 0, area: 0 };
     r.count++;

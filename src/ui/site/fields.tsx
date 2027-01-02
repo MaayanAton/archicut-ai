@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { mmToMetersText, parseMetersToMm } from '../../site/units';
+import { lengthText, parseLength, UNIT_LABEL } from '../../site/units';
 import { parseNum } from '../common';
+import { useUnits } from '../units';
 
 interface Props {
   /** Value in millimetres. */
@@ -12,34 +13,36 @@ interface Props {
   max?: number;
   ariaLabel?: string;
   placeholder?: string;
-  /** 'm': typed in metres, stored in mm. 'n': plain number. 'deg': degrees. */
+  /** 'm': a length, typed in the project's unit (metres or centimetres) or with a unit after it, stored in mm.
+   *  'n': plain number. 'deg': degrees. */
   kind?: 'm' | 'n' | 'deg';
   integer?: boolean;
   allowNegative?: boolean;
   onFocus?: () => void;
 }
 
-/** Number field for the site module. Lengths are typed in metres and stored exactly in millimetres. */
+/** Number field. Lengths are typed in metres or centimetres ("2.5", "250 ס״מ") and stored exactly in millimetres. */
 export function MField({ value, onChange, label, unit, min, max, ariaLabel, placeholder, kind = 'm', integer, allowNegative = false, onFocus }: Props) {
-  const toText = (v: number | null) => (kind === 'm' ? mmToMetersText(v) : v === null || !Number.isFinite(v) ? '' : String(Number(v.toFixed(4))));
+  const units = useUnits((s) => s.units);
+  const toText = (v: number | null) => (kind === 'm' ? lengthText(v, units) : v === null || !Number.isFinite(v) ? '' : String(Number(v.toFixed(4))));
   const [text, setText] = useState(toText(value));
   const [bad, setBad] = useState<string | null>(null);
   const focused = useRef(false);
-  useEffect(() => { if (!focused.current) setText(toText(value)); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!focused.current) setText(toText(value)); }, [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
   const commit = (t: string) => {
-    const raw = kind === 'm' ? parseMetersToMm(t) : parseNum(t);
+    const raw = kind === 'm' ? parseLength(t, units) : parseNum(t);
     if (raw === null) { setBad('שדה חובה'); return; }
     if (raw === 'invalid') { setBad('מספר לא תקין'); return; }
     let v = raw;
     if (integer && !Number.isInteger(v)) { setBad('מספר שלם בלבד'); return; }
     if (!allowNegative && v < 0 && (min === undefined || min >= 0)) { setBad('ערך שלילי אינו אפשרי'); return; }
-    if (min !== undefined && v < min) { setBad(`מינימום ${kind === 'm' ? mmToMetersText(min) : min}`); return; }
-    if (max !== undefined && v > max) { setBad(`מקסימום ${kind === 'm' ? mmToMetersText(max) : max}`); return; }
+    if (min !== undefined && v < min) { setBad(`מינימום ${kind === 'm' ? lengthText(min, units) : min}`); return; }
+    if (max !== undefined && v > max) { setBad(`מקסימום ${kind === 'm' ? lengthText(max, units) : max}`); return; }
     setBad(null);
     if (kind === 'deg') v = ((v % 360) + 540) % 360 - 180;
     if (v !== value) onChange(v);
   };
-  const u = unit ?? (kind === 'm' ? 'מ׳' : kind === 'deg' ? '°' : undefined);
+  const u = unit ?? (kind === 'm' ? UNIT_LABEL[units] : kind === 'deg' ? '°' : undefined);
   const input = (
     <div className={u ? 'input-unit' : undefined}>
       <input className={`input numeric ${bad ? 'invalid' : ''}`} inputMode="decimal" value={text} aria-label={ariaLabel ?? label} placeholder={placeholder}

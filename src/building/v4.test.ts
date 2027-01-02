@@ -248,7 +248,7 @@ describe('floors, ceilings, furniture and lights', () => {
     expect(m.solids.find((s) => s.id === 'f1')!.prims.some((p) => !!p.tex)).toBe(true);
   });
   it('lists the lights that are on, and none when they are off', () => {
-    const lamp = FURNITURE.find((f) => f.light && !f.light.decorative)!;
+    const lamp = FURNITURE.find((f) => f.light && !f.light.decorative && !f.light.hidden)!;
     const d = house();
     d.furniture = [newFurniture('l1', 'L0', lamp.kind, v2(5000, 3000))];
     expect(buildModel(d).lights.length).toBe(1);

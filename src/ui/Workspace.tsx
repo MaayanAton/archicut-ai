@@ -3,6 +3,7 @@ import { navigate } from '../App';
 import { canRedo, canUndo, useStore } from '../document/store';
 import { exportProjectsToFile } from '../storage/storage';
 import { Icons } from './icons';
+import { ThemeButton } from './common';
 import { RenameDialog } from './Home';
 import { ProjectionsView } from './projections/ProjectionsView';
 import { SectionView } from './section/SectionView';
@@ -10,6 +11,7 @@ import { DrawingView } from './drawing/DrawingView';
 import { SiteView } from './site/SiteView';
 import { BuildingView } from './building/BuildingView';
 import { useBldUi } from './building/bldUi';
+import { typing } from './keys';
 
 const openBldTab = (tab: 'sheets') => useBldUi.setState({ tab, tool: { t: 'select' } });
 
@@ -22,8 +24,7 @@ export function Workspace({ id }: { id: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      if (typing(e)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) useStore.getState().redo(id);
@@ -58,6 +59,7 @@ export function Workspace({ id }: { id: string }) {
           {saveState === 'saving' ? 'שומר…' : saveState === 'error' ? 'שגיאה בשמירה' : 'נשמר במכשיר'}
         </span>
         <div className="spacer" />
+        <span className="hide-mobile"><ThemeButton /></span>
         <button className="btn ghost icon" aria-label="ביטול פעולה" title="ביטול (Ctrl+Z)" disabled={!undoable} onClick={() => useStore.getState().undo(id)}>{Icons.undo}</button>
         <button className="btn ghost icon" aria-label="שחזור פעולה" title="שחזור (Ctrl+Y)" disabled={!redoable} onClick={() => useStore.getState().redo(id)}>{Icons.redo}</button>
         <button className="btn ghost icon" aria-label="שמירת קובץ פרויקט לגיבוי" title="שמירת קובץ פרויקט לגיבוי" onClick={() => exportProjectsToFile([project], project.name)}>{Icons.download}</button>

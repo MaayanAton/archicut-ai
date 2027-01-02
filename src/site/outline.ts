@@ -26,7 +26,11 @@ export function elementPath(e: SiteElement): Vec2[] {
 /** Size of a point object's footprint (width along local X, depth along local Y). */
 export function pointSize(e: SiteElement): { w: number; d: number; round: boolean } {
   const L = lib(e.kind);
-  if (L.footprint === 'circle') { const dia = prm(e, 'dia'); return { w: dia, d: dia, round: true }; }
+  if (L.footprint === 'circle') {
+    // 6.1: a roundabout includes the sidewalk around it.
+    const dia = prm(e, 'dia') + (e.kind === 'roundabout' ? 2 * prm(e, 'sidewalk') : 0);
+    return { w: dia, d: dia, round: true };
+  }
   if (e.kind === 'text') return { w: 1000, d: 1000, round: false };
   return { w: prm(e, 'w'), d: prm(e, 'd'), round: false };
 }
@@ -39,7 +43,8 @@ export function elementOutline(e: SiteElement): Vec2[] {
     return s.round ? circlePoly(g.p, s.w / 2) : rectAround(g.p, s.w, s.d, g.rot);
   }
   if (g.type === 'line') {
-    const w = prm(e, 'width');
+    // 6.0: a street's footprint includes its sidewalks.
+    const w = prm(e, 'width') + (e.kind === 'road' ? 2 * prm(e, 'sidewalk') : 0);
     const path = elementPath(e);
     return w > 0 ? ribbon(path, w) : path;
   }

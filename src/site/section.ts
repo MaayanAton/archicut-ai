@@ -8,9 +8,11 @@
 //   - every solid seen beyond the plane, up to the chosen depth, as its silhouette projected on the plane.
 // Section coordinates: s = horizontal distance along the drawing (to the viewer's right), z = level. mm.
 
+import { union } from '../geometry/polybool';
 import { type Vec2, v2 } from '../geometry/vec';
 import type { SiteData, SiteElement, SiteSection } from './types';
 import { buildTerrain, terrainBreaks, type TerrainModel, type ZSource } from './terrain';
+import { isStreet } from './streets';
 import { elementSolids, linAt, primTop, visibleElements, type ElementSolids, type Prim, type Role } from './prims';
 import { clipHalfPlane, convexHull, dot, lerp, norm, perpL, segmentInsideIntervals, sub, mul } from './poly';
 import { lib } from './library';
@@ -48,7 +50,7 @@ const solidCache = new WeakMap<SiteElement, { t: TerrainModel; s: ElementSolids 
 
 function terrainKey(d: SiteData) {
   const hidden = d.layers.filter((l) => !l.visible).map((l) => l.id);
-  const rel = d.elements.filter((e) => e.kind === 'lot' || e.kind === 'terrace').map((e) => [e.kind, e.layer, e.geom, e.params.level]);
+  const rel = d.elements.filter((e) => e.kind === 'lot' || e.kind === 'terrace' || isStreet(e.kind)).map((e) => [e.kind, e.layer, e.geom, isStreet(e.kind) ? [e.id, e.params] : e.params.level]);
   const all = d.elements.some((e) => e.kind === 'lot') ? null : d.elements.map((e) => e.geom);
   return JSON.stringify([d.terrain.base, d.terrain.points, d.terrain.mounds, rel, hidden, all]);
 }
@@ -137,6 +139,8 @@ function cutPrim(f: Frame, pr: Prim, kind: string): SecShape[] {
     }
     return out;
   }
+  // The openings of a neighbour's house are only drawn on the walls that are seen, not where it is cut.
+  if (pr.t === 'sheet') return out;
   const dc = dOf(f, pr.c), sc = sOf(f, pr.c);
   // The centre's position along the line, to stay within the drawn length of the section line.
   const along = dot(sub(pr.c, f.a), f.u);
@@ -169,6 +173,18 @@ function beyondPrim(f: Frame, pr: Prim, kind: string, depth: number): SecShape |
     if (hull.length < 3) return null;
     return { ...base, depth: Math.min(...poly.map((q) => dOf(f, q))), poly: hull.map((q) => ({ s: q.x, z: q.y })) };
   }
+  if (pr.t === 'sheet') {
+    // Along the sheet: which part of it lies between the plane and the end of the drawing's depth.
+    const L = Math.hypot(pr.b.x - pr.a.x, pr.b.y - pr.a.y), da = dOf(f, pr.a), db = dOf(f, pr.b), sa = sOf(f, pr.a), sb = sOf(f, pr.b);
+    if (Math.abs(sb - sa) < 1 || Math.max(da, db) <= 0 || Math.min(da, db) > depth) return null;
+    let line = pr.face.map(([u, z]) => v2(u, z));
+    if (Math.abs(db - da) > 1e-6) for (const [at, keep] of [[0, 1], [depth, -1]]) { const u = ((at - da) / (db - da)) * L; line = clipHalfPlane(line, v2(u, 0), v2(Math.sign(db - da) * keep, 0)); }
+    if (line.length < 3) return null;
+    const host = pr.host?.map((q) => dOf(f, q)) ?? [da, db];
+    // From outside only: what is on a wall that turns its back is not seen.
+    if (pr.host && sb < sa) return null;
+    return { ...base, depth: Math.max(0, Math.min(...host.map((d) => Math.max(0, d)))) - 0.5, poly: line.map((q) => ({ s: sa + ((sb - sa) * q.x) / L, z: q.y })) };
+  }
   const dc = dOf(f, pr.c);
   if (dc + pr.r <= 0 || dc - pr.r > depth) return null;
   const sc = sOf(f, pr.c), r = pr.r;
@@ -176,6 +192,29 @@ function beyondPrim(f: Frame, pr: Prim, kind: string, depth: number): SecShape |
   if (pr.t === 'cyl') return { ...base, depth: dep, poly: [{ s: sc - r, z: pr.z0 }, { s: sc + r, z: pr.z0 }, { s: sc + r, z: pr.z1 }, { s: sc - r, z: pr.z1 }] };
   if (pr.t === 'ell') return { ...base, depth: dep, ell: { cs: sc, cz: pr.zc, rs: r, rz: pr.rz } };
   return { ...base, depth: dep, poly: [{ s: sc - r, z: pr.z0 }, { s: sc + r, z: pr.z0 }, { s: sc, z: pr.z1 }] };
+}
+
+/**
+ * 6.1: a car is always shown whole, also where the plane passes through it: the silhouette of its pieces, one outline for
+ * each colour, and over it the windows, wheels and lamps of the sides that are seen.
+ */
+function wholeView(f: Frame, prims: Prim[], kind: string, depth: number): SecShape[] {
+  let near = Infinity, far = -Infinity;
+  for (const p of prims) if (p.t === 'prism') for (const q of p.poly) { const d = dOf(f, q); near = Math.min(near, d); far = Math.max(far, d); }
+  if (far <= 0 || near > depth) return [];
+  const by = new Map<string, Vec2[][]>(), out: SecShape[] = [], d0 = Math.max(0, near);
+  for (const p of prims) if (p.t === 'prism') {
+    const hull = convexHull(p.poly.flatMap((q) => { const s = sOf(f, q); return [v2(s, linAt(p.z0, q)), v2(s, linAt(p.z1, q))]; }));
+    if (hull.length > 2) { if (!by.has(p.color)) by.set(p.color, []); by.get(p.color)!.push(hull); }
+  }
+  let k = 0;
+  for (const [color, list] of by) for (const r of union(list)) out.push({ id: prims[0].id, kind, role: 'solid', color, depth: d0 - 0.01 * k++, poly: r.outer.map((q) => ({ s: q.x, z: q.y })) });
+  for (const p of prims) if (p.t === 'sheet') {
+    const L = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y), sa = sOf(f, p.a), sb = sOf(f, p.b);
+    // Seen from the side, or it would be a mere line.
+    if (sb - sa > 0.06 * L) out.push({ id: p.id, kind, role: p.role, color: p.color, depth: d0 - 0.01 * k++, poly: p.face.map(([u, z]) => ({ s: sa + ((sb - sa) * u) / L, z })) });
+  }
+  return out;
 }
 
 const LEVEL_KINDS = new Set(['building', 'wall', 'deck', 'pergola', 'shed', 'stairs', 'bed', 'ramp', 'play']);
@@ -193,6 +232,11 @@ export function computeSection(model: SiteModel, sec: SiteSection): SectionResul
 
   for (const { e, s } of model.items) {
     const kind = e.kind;
+    if (s.car) {
+      const all = wholeView(f, s.prims, kind, depth);
+      if (all.some((b) => b.poly!.some((q) => q.s >= -1 && q.s <= f.L + 1))) { beyond.push(...all); beyondIds.add(e.id); }
+      continue;
+    }
     for (const pr of s.prims) {
       if (sec.mode === 'section') {
         const c = cutPrim(f, pr, kind);
@@ -205,7 +249,8 @@ export function computeSection(model: SiteModel, sec: SiteSection): SectionResul
     if (sec.mode === 'section') for (const sf of s.surfaces) {
       for (const [t0, t1] of segmentInsideIntervals(f.a, f.b, sf.poly)) {
         const s0 = Math.min(sAtT(f, t0), sAtT(f, t1)), s1 = Math.max(sAtT(f, t0), sAtT(f, t1));
-        const top = [{ s: s0, z: groundAtS(ground, s0) }, ...ground.filter((g) => g.s > s0 && g.s < s1), { s: s1, z: groundAtS(ground, s1) }];
+        // Just inside its edges: a carriageway begins where the ground steps down.
+        const top = [{ s: s0, z: groundAtS(ground, s0 + 0.02) }, ...ground.filter((g) => g.s > s0 + 0.02 && g.s < s1 - 0.02), { s: s1, z: groundAtS(ground, s1 - 0.02) }];
         surfaces.push({ id: e.id, kind, color: sf.color, top, thick: sf.thick });
         cutIds.add(e.id);
       }
@@ -222,11 +267,17 @@ export function computeSection(model: SiteModel, sec: SiteSection): SectionResul
       const ss = shapes.flatMap((c) => (c.poly ? c.poly.map((q) => q.s) : [c.ell!.cs - c.ell!.rs, c.ell!.cs + c.ell!.rs]));
       const zs = shapes.flatMap((c) => (c.poly ? c.poly.map((q) => q.z) : [c.ell!.cz + c.ell!.rz]));
       const sMid = (Math.min(...ss) + Math.max(...ss)) / 2, top = Math.max(...zs);
-      if (LEVEL_KINDS.has(kind)) levels.push({ s: Math.max(...ss), z: top, ground: false });
+      const house = !!it.s.house;
+      if (LEVEL_KINDS.has(kind) || house) levels.push({ s: Math.max(...ss), z: top, ground: false });
       // A tree's height is only dimensioned when the plane passes through its trunk; an off-centre cut is lower than the tree.
       const tree = kind.startsWith('tree-') || kind === 'palm';
-      if (DIM_KINDS.has(kind) && (!tree || shapes.some((c) => c.role === 'trunk'))) vdims.push({ s: Math.max(...ss), z0: groundAtS(ground, sMid), z1: top });
+      if ((DIM_KINDS.has(kind) || house) && (!tree || shapes.some((c) => c.role === 'trunk'))) vdims.push({ s: Math.max(...ss), z0: groundAtS(ground, sMid), z1: top });
       if (kind === 'pond') { const w = shapes.find((c) => c.role === 'water'); if (w?.poly) levels.push({ s: (w.poly[0].s + w.poly[1].s) / 2, z: Math.max(...w.poly.map((q) => q.z)), ground: false }); }
+    }
+    // The level of a street, once for each place where the plane crosses it.
+    for (const g of model.terrain.dug) for (const [t0, t1] of segmentInsideIntervals(f.a, f.b, g.poly)) {
+      const s = (sAtT(f, t0) + sAtT(f, t1)) / 2;
+      if ((t1 - t0) * f.L > 1500) levels.push({ s, z: groundAtS(ground, s), ground: true });
     }
     for (const pad of model.terrain.pads) {
       const iv = segmentInsideIntervals(f.a, f.b, pad.pts);

@@ -1,12 +1,18 @@
 // Creating empty building data and bringing stored or imported building data up to the current schema.
 // Migration only adds missing fields with safe defaults; it never changes a value the user entered.
 
+import { cleanLight } from './light';
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
+import { cleanFilm } from '../film/data';
+import { cleanMeasures } from '../measure/model';
 
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
-import { BUILDING_SCHEMA, type BuildingData, type Level, type SheetInfo, type WallZone } from './types';
+import { BUILD_LABELS, BUILDING_SCHEMA, RAIL_LABELS, YARD, type BuildingData, type Level, type RailDesign, type RailKind, type SheetInfo, type StairRail, type WallZone } from './types';
 import { isOpeningKind } from './openings';
+import { COVE_LIMITS, NEW_COVE } from './cove61';
+import { cleanAround } from './around61';
+import { cleanElements } from '../site/migrate';
 
 export const emptyBInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
 
@@ -37,10 +43,15 @@ export class BuildingDataError extends Error {}
 
 const SHAPES = new Set(['rect', 'arch', 'segment', 'pointed', 'ellipse', 'round', 'oval']);
 const VARIANTS = new Set(['passage', 'barn', 'protected', 'deco', 'grid', 'niche', 'metal', 'pivot']);
+const GLASS_KINDS = new Set(['clear', 'frosted', 'tinted', 'textured', 'colored', 'reflective']);
+const SCREEN_KINDS = new Set(['fixed', 'sliding', 'pleated', 'roller']);
 const isStr = (x: unknown): x is string => typeof x === 'string';
 
 /** A finish with its 4.0 fields checked: fields of the wrong type are dropped, the 3.0 fields are kept as they are. */
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const hex = (x: unknown, fallback: string) => (isStr(x) && HEX.test(x) ? x : fallback);
 
 export function cleanFinish<T extends { material: string; color: string }>(f: unknown, fallback: T): T {
   if (!isObj(f) || !isStr(f.material) || !isStr(f.color)) return fallback;
@@ -61,6 +72,36 @@ function clean4<T extends Record<string, unknown>>(x: T): T {
   if ('hidden' in o && typeof o.hidden !== 'boolean') delete o.hidden;
   if ('layer' in o && !isStr(o.layer)) delete o.layer;
   return x;
+}
+
+const RAILS = new Set(Object.keys(RAIL_LABELS)), BUILDS = new Set(Object.keys(BUILD_LABELS));
+/** Heights a railing may have, mm. */
+export const RAIL_HEIGHT = [200, 2500] as const;
+const within = (x: unknown, lo: number, hi: number) => (isNum(x) ? Math.max(lo, Math.min(hi, x)) : null);
+
+/** 6.1: a railing with only valid values, or null. */
+function cleanRail(r: unknown): RailDesign | null {
+  if (!isObj(r) || !isStr(r.kind) || !RAILS.has(r.kind)) return null;
+  const fin = (k: string, material: string, color: string) => (isObj(r[k]) ? { [k]: cleanFinish(r[k], { material, color }) } : {});
+  return {
+    kind: r.kind as RailKind, h: within(r.h, ...RAIL_HEIGHT) ?? 1050, grip: r.grip === 'flat' || r.grip === 'none' ? r.grip : 'round',
+    ...fin('gripFin', 'fw-oak', '#c8a878'), ...fin('metalFin', 'steel-black', '#2f3134'), ...fin('wallFin', 'plaster', '#f1eee8'), ...(isStr(r.tint) && HEX.test(r.tint) ? { tint: r.tint } : {}),
+  };
+}
+
+/** 6.1 fields of a stair: kept only when valid. */
+function cleanStair(s: BuildingData['stairs'][number]): BuildingData['stairs'][number] {
+  if ('form' in s && s.form !== 'curved' && s.form !== 'spiral') delete s.form;
+  for (const [k, lo, hi] of [['sweep', 20, 1440], ['radius', 20, 20000], ['tread', 10, 400]] as const) if (k in s) { const v = within(s[k], lo, hi); if (v === null) delete s[k]; else s[k] = v; }
+  if ('build' in s && !BUILDS.has(s.build as string)) delete s.build;
+  for (const k of ['closed', 'cutLine'] as const) if (k in s && typeof s[k] !== 'boolean') delete s[k];
+  for (const k of ['treadFin', 'bodyFin'] as const) if (k in s) { if (isObj(s[k])) s[k] = cleanFinish(s[k], { material: 'stone', color: '#cfc8bb' }); else delete s[k]; }
+  if ('led' in s) { if (isObj(s.led)) s.led = cleanLight(s.led); else delete s.led; }
+  if ('rail' in s) {
+    const r = s.rail as unknown as Record<string, unknown>, c = cleanRail(r);
+    if (c) s.rail = { ...c, sides: isStr(r.sides) && ['left', 'right', 'both', 'none'].includes(r.sides) ? (r.sides as StairRail['sides']) : 'auto', top: r.top !== false, ...(r.wall === true ? { wall: true } : {}) }; else delete s.rail;
+  }
+  return s;
 }
 
 /** Accepts building data from storage or a file. Throws BuildingDataError for data from a newer version. */
@@ -109,6 +150,16 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('shape' in o && !SHAPES.has(o.shape as string)) delete o.shape;
       if ('variant' in o && !VARIANTS.has(o.variant as string)) delete o.variant;
       for (const k of ['rise', 'depth'] as const) if (k in o && !isNum(o[k])) delete o[k];
+      // 6.0 fields: kept only when valid.
+      if ('glassType' in o && !GLASS_KINDS.has(o.glassType as string)) delete o.glassType;
+      if ('screen' in o && !SCREEN_KINDS.has(o.screen as string)) delete o.screen;
+      for (const k of ['screenClosed', 'divV', 'divH', 'frameW', 'leaves'] as const) if (k in o && !isNum(o[k])) delete o[k];
+      if ('fold' in o && typeof o.fold !== 'boolean') delete o.fold;
+      // 6.1: pocket doors, how far a door stands open, and the leaf.
+      if ('pocket' in o && o.pocket !== 'single' && o.pocket !== 'double') delete o.pocket;
+      if ('open' in o) { if (isNum(o.open)) o.open = Math.max(0, Math.min(1, o.open)); else delete o.open; }
+      if ('leafGlass' in o && typeof o.leafGlass !== 'boolean') delete o.leafGlass;
+      if ('leafFin' in o) { if (isObj(o.leafFin)) o.leafFin = cleanFinish(o.leafFin, { material: 'paint', color: isStr(o.leaf) ? o.leaf : '#f5f5f2' }); else delete o.leafFin; }
       return o;
     }),
     rooms: keep(raw.rooms, (x) => onLevel(x) && isVec(x.seed), (x) => {
@@ -119,12 +170,21 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
         const c = r.ceiling as unknown;
         if (isObj(c) && isObj(c.finish)) r.ceiling = { drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#8a6a4a', ...c, finish: cleanFinish(c.finish, { material: 'paint', color: '#f7f6f2' }) } as NonNullable<typeof r.ceiling>;
         else delete r.ceiling;
+        // 6.1: hidden light.
+        if (r.ceiling && 'cove' in r.ceiling) {
+          const q = r.ceiling.cove as unknown, lim = (v: unknown, [a, b]: readonly [number, number], or: number) => (isNum(v) ? Math.max(a, Math.min(b, v)) : or);
+          if (isObj(q) && (q.kind === 'border' || q.kind === 'island')) { const n = NEW_COVE[q.kind]; r.ceiling.cove = { kind: q.kind, band: lim(q.band, COVE_LIMITS.band, n.band), depth: lim(q.depth, COVE_LIMITS.depth, n.depth), ...cleanLight(q) }; } else delete r.ceiling.cove;
+        }
       }
       if ('safeRoom' in r && typeof r.safeRoom !== 'boolean') delete r.safeRoom;
       return r;
     }),
-    slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => ({ kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) }) as BuildingData['slabs'][number]),
-    stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => ({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) }) as BuildingData['stairs'][number]),
+    slabs: keep(raw.slabs, (x) => onLevel(x) && isPts(x.pts), (x) => {
+      const s = { kind: 'floor', thickness: 200, top: 0, railing: 0, color: '#d9d6cf', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['slabs'][number];
+      if ('rail' in s) { const r = cleanRail(s.rail); if (r) s.rail = r; else delete s.rail; }
+      return s;
+    }),
+    stairs: keep(raw.stairs, (x) => onLevel(x) && isVec(x.p), (x) => cleanStair({ shape: 'straight', rot: 0, width: 1000, rise: 2950, risers: 17, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', ...(x as object), phase: phase(x.phase) } as BuildingData['stairs'][number])),
     roofs: keep(raw.roofs, (x) => onLevel(x) && isPts(x.pts), (x) => {
       const r = { shape: 'flat', base: 2700, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', ...(x as object), phase: phase(x.phase) } as BuildingData['roofs'][number];
       // 5.0 roof fields: kept only when valid.
@@ -133,6 +193,25 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if ('peaks' in r && !isNum(r.peaks)) delete r.peaks;
       if ('corners' in r && !(Array.isArray(r.corners) && r.corners.length === 4 && r.corners.every(isNum))) delete r.corners;
       if ('finish' in r) { if (isObj(r.finish)) r.finish = cleanFinish(r.finish, { material: 'concrete', color: r.color }); else delete r.finish; }
+      // 6.1: curve, flat sides, open dome, under side, windows and glass.
+      if ('profile' in r && !['round', 'pointed', 'parabola', 'bell'].includes(r.profile as string)) delete r.profile;
+      if ('sides' in r && !isNum(r.sides)) delete r.sides;
+      if ('openBelow' in r && typeof r.openBelow !== 'boolean') delete r.openBelow;
+      if ('walls' in r && typeof r.walls !== 'boolean') delete r.walls;
+      if ('under' in r) { if (isObj(r.under)) r.under = cleanFinish(r.under, { material: 'plaster', color: '#f4f2ec' }); else delete r.under; }
+      if ('windows' in r) {
+        const ws = keep(r.windows, (x) => isNum(x.x) && isNum(x.y) && isNum(x.w) && isNum(x.h) && ['window', 'fixed', 'bubble'].includes(x.kind as string), (x) => ({
+          id: String(x.id), kind: x.kind, x: clamp01(x.x as number), y: clamp01(x.y as number), w: Math.max(200, Math.min(12000, x.w as number)), h: Math.max(200, Math.min(12000, x.h as number)), color: hex(x.color, '#e9eaeb'),
+          ...(x.round === true ? { round: true } : {}), ...(isStr(x.glassType) ? { glassType: x.glassType } : {}), ...(isStr(x.tint) && HEX.test(x.tint) ? { tint: x.tint } : {}), ...(isNum(x.open) ? { open: clamp01(x.open) } : {}),
+        }) as NonNullable<BuildingData['roofs'][number]['windows']>[number]);
+        if (ws.length) r.windows = ws; else delete r.windows;
+      }
+      if ('glass' in r) {
+        const g = r.glass as unknown;
+        if (isObj(g) && ['all', 'middle', 'side1', 'side2', 'end1', 'end2'].includes(g.part as string))
+          r.glass = { part: g.part as 'all', share: isNum(g.share) ? Math.max(0.05, Math.min(1, g.share)) : 0.5, ...(isStr(g.type) ? { type: g.type } : {}), ...(isStr(g.tint) && HEX.test(g.tint) ? { tint: g.tint } : {}), bar: hex(g.bar, '#e9eaeb'), barW: isNum(g.barW) ? Math.max(20, Math.min(300, g.barW)) : 60, stepA: isNum(g.stepA) ? Math.max(300, g.stepA) : 1200, stepB: isNum(g.stepB) ? Math.max(300, g.stepB) : 1500 };
+        else delete r.glass;
+      }
       return r;
     }),
     furniture: keep(raw.furniture, (x) => onLevel(x) && isVec(x.p) && typeof x.kind === 'string', (x) => {
@@ -141,7 +220,10 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
       if (!isStr(f.color) || !HEX.test(f.color)) f.color = '#999999';
       if (!isStr(f.color2) || !HEX.test(f.color2)) f.color2 = '#777777';
       if ('color3' in f && !(isStr(f.color3) && HEX.test(f.color3))) delete f.color3;
-      if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = { on: l.on !== false, dim: isNum(l.dim) ? Math.max(0, Math.min(1, l.dim)) : 1, temp: isStr(l.temp) && (['warm', 'neutral', 'cold'].includes(l.temp) || HEX.test(l.temp)) ? l.temp : 'warm' }; else delete f.light; }
+      if ('light' in f) { const l = f.light as unknown; if (isObj(l)) f.light = cleanLight(l); else delete f.light; }
+      // 6.1: the design of the item. An unknown one is kept (it may come from a later version) and drawn by the item's kind.
+      if ('model' in f && !(isStr(f.model) && /^[a-z0-9-]{1,40}$/.test(f.model))) delete f.model;
+      if ('flip' in f && f.flip !== true) delete f.flip;
       if ('fins' in f) {
         // 5.0: full finishes of the slots (a wrong entry becomes null: the slot keeps its material's defaults).
         const l = f.fins as unknown;
@@ -181,7 +263,62 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
     const im = keep(raw.images, (x) => isStr(x.dataUrl) && /^data:image\/(png|jpeg|webp);base64,/.test(x.dataUrl), (x) => ({ id: String(x.id), name: isStr(x.name) ? x.name : 'תמונה', dataUrl: String(x.dataUrl), w: isNum(x.w) ? x.w : 0, h: isNum(x.h) ? x.h : 0 }));
     if (im.length) data.images = im; else delete data.images;
   }
+  // 6.0: view settings, saved cameras, the plan image under the drawing and design alternatives (all optional).
+  if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
+  if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
+  if ('film' in raw) { const f = cleanFilm(raw.film); if (f) data.film = f; else delete data.film; }
+  if ('underlay' in raw) {
+    const u = raw.underlay;
+    if (isObj(u) && isStr(u.imageId) && isStr(u.levelId) && isNum(u.x) && isNum(u.y) && isNum(u.scale) && u.scale > 0)
+      data.underlay = { imageId: u.imageId, levelId: u.levelId, x: u.x, y: u.y, scale: u.scale, rot: isNum(u.rot) ? u.rot : 0, opacity: isNum(u.opacity) ? Math.max(0.05, Math.min(1, u.opacity)) : 0.5, locked: u.locked === true, visible: u.visible !== false, calibrated: u.calibrated === true };
+    else delete data.underlay;
+  }
+  if ('alternatives' in raw) {
+    const al = keep(raw.alternatives, (x) => isStr(x.name) && isObj(x.data), (x) => x as unknown as NonNullable<BuildingData['alternatives']>[number]);
+    if (al.length) data.alternatives = al; else delete data.alternatives;
+  }
+  // 6.1: the unit of lengths, measurements and which dimensions are shown.
+  if ('units' in raw && raw.units !== 'cm' && raw.units !== 'm') delete data.units;
+  if ('measures' in raw) {
+    const secs = new Set(data.sections.map((x) => x.id));
+    const ms = cleanMeasures(raw.measures, (x) => (x.sectionId !== undefined ? secs.has(x.sectionId) : x.levelId === YARD || lids.has(x.levelId)));
+    if (ms?.length) data.measures = ms; else delete data.measures;
+  }
+  if ('measureView' in raw) {
+    const v = raw.measureView, on = isObj(v) ? (['hide', 'outer', 'chain', 'rooms', 'plot'] as const).filter((k) => v[k] === true) : [];
+    if (on.length) data.measureView = Object.fromEntries(on.map((k) => [k, true])); else delete data.measureView;
+  }
+  // 6.1: the neighbourhood around the house, and what was drawn outside it.
+  if ('around' in raw) { const a = cleanAround(raw.around); if (a) data.around = a; else delete data.around; }
+  if ('yard' in raw) { const y = cleanElements(raw.yard).elements; if (y.length) data.yard = y; else delete data.yard; }
   for (const list of [data.slabs, data.stairs, data.roofs, data.columns, data.beams, data.annotations] as unknown as Record<string, unknown>[][]) for (const x of list) clean4(x);
   repairSinks(data);
   return { data, dropped };
+}
+
+/** 6.0: view settings of a project (building or site): plain values only. */
+export function cleanViz(v: unknown): BuildingData['viz'] | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) if ((isNum(x) || (isStr(x) && x.length <= 40) || typeof x === 'boolean') && k.length <= 30) out[k] = x;
+  return out as BuildingData['viz'];
+}
+
+/** 6.0: saved cameras of a project (building or site): position and target as three numbers, a sane lens. */
+export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']> {
+  const tri = (x: unknown): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(isNum);
+  const out: NonNullable<BuildingData['cameras']> = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !tri(x.pos) || !tri(x.target)) continue;
+    const cam: Record<string, unknown> = { ...x, id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 };
+    // 6.1: what the photo mode keeps with a view.
+    for (const [k, lo, hi] of [['focus', 0.1, 500], ['blur', 0, 2], ['exposure', -3, 3], ['contrast', -1, 1], ['warmth', -1, 1]] as const) if (k in cam) { if (isNum(cam[k])) cam[k] = Math.max(lo, Math.min(hi, cam[k])); else delete cam[k]; }
+    if ('upright' in cam && cam.upright !== true) delete cam.upright;
+    if ('aspect' in cam && !(isStr(cam.aspect) && cam.aspect.length <= 12)) delete cam.aspect;
+    if ('open' in cam && cam.open !== 'open' && cam.open !== 'bare') delete cam.open;
+    if ('upTo' in cam && !(isStr(cam.upTo) && cam.upTo.length <= 60)) delete cam.upTo;
+    if ('pic' in cam && !(isStr(cam.pic) && cam.pic.length <= 40_000 && /^data:image\/(webp|jpeg|png);base64,[\w+/=]+$/.test(cam.pic))) delete cam.pic;
+    out.push(cam as unknown as NonNullable<BuildingData['cameras']>[number]);
+  }
+  return out;
 }

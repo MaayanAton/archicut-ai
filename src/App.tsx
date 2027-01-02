@@ -4,6 +4,7 @@ import { Home } from './ui/Home';
 import { Workspace } from './ui/Workspace';
 import { PrintScreen } from './ui/print/PrintScreen';
 import { UiLayer } from './ui/common';
+import { ProLayer } from './ui/view3d/ProWindow';
 
 export type Route = { name: 'home' } | { name: 'project'; id: string } | { name: 'print'; id: string };
 
@@ -37,6 +38,7 @@ export default function App() {
       {route.name === 'home' && <Home />}
       {route.name === 'project' && <Workspace id={route.id} />}
       {route.name === 'print' && <PrintScreen id={route.id} />}
+      <ProLayer />
       <UiLayer />
     </div>
   );

@@ -3,10 +3,13 @@ import { navigate } from '../App';
 import { useStore } from '../document/store';
 import { PROJECT_TYPE_LABELS, type Project, type ProjectType } from '../document/types';
 import { exportProjectsToFile, ImportError, parseProjectFile } from '../storage/storage';
-import { confirmDialog, Dialog, fmtDate, NumberField, toast } from './common';
+import { APP_VERSION } from '../version';
+import { CreditsDialog, PrivacyDialog } from '../credits/Credits';
+import { confirmDialog, Dialog, fmtDate, NumberField, ThemeButton, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
 import { ProjectThumb } from './thumbs';
+import { TemplatesDialog } from './Templates6';
 
 export const ACCEPT_UPLOAD = '.jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf';
 
@@ -46,6 +49,8 @@ export function Home() {
   const storageError = useStore((s) => s.storageError);
   const [newOpen, setNewOpen] = useState(false);
   const [openOpen, setOpenOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
+  const [info, setInfo] = useState<'credits' | 'privacy' | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -113,6 +118,7 @@ export function Home() {
       <header className="topbar">
         <div className="brand"><Logo /> ArchiCut AI</div>
         <div className="spacer" />
+        <ThemeButton />
         <button className="btn ghost" onClick={() => projects.length ? exportProjectsToFile(projects, `ArchiCut-גיבוי-${new Date().toISOString().slice(0, 10)}`) : toast('אין פרויקטים לגיבוי')}>
           {Icons.download}<span className="hide-mobile">גיבוי כל הפרויקטים</span>
         </button>
@@ -138,6 +144,10 @@ export function Home() {
               <div className="ic">{Icons.folder}</div>
               <div><strong>פתיחת פרויקט קיים</strong><span>מהרשימה או מקובץ גיבוי</span></div>
             </button>
+            <button className="action-card" onClick={() => setTplOpen(true)}>
+              <div className="ic">{Icons.photo}</div>
+              <div><strong>תבניות והשראה</strong><span>בתים, דירה, חדרים, גינה, פארק, משעול ושכונה: פרויקטים מלאים שאפשר לשנות</span></div>
+            </button>
           </div>
           <input ref={uploadRef} type="file" accept={ACCEPT_UPLOAD} hidden onChange={(e) => { onUpload(e.target.files?.[0]); e.target.value = ''; }} />
           <input ref={importRef} type="file" accept=".archicut,application/json" hidden onChange={(e) => { onImport(e.target.files?.[0]); e.target.value = ''; }} />
@@ -154,9 +164,12 @@ export function Home() {
           ) : (
             <ProjectGrid projects={projects} onRename={setRenaming} onRemove={remove} />
           )}
+          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה · <button className="linkish" onClick={() => setInfo('privacy')}>פרטיות</button> · <button className="linkish" onClick={() => setInfo('credits')}>קרדיטים ורישיונות</button></p>
         </div>
       </main>
 
+      {info === 'credits' && <CreditsDialog onClose={() => setInfo(null)} />}
+      {info === 'privacy' && <PrivacyDialog onClose={() => setInfo(null)} />}
       {newOpen && (
         <Dialog title="שרטוט חדש" onClose={() => setNewOpen(false)}>
           <div className="choice-list">
@@ -167,8 +180,11 @@ export function Home() {
               </button>
             ))}
           </div>
+          <button className="btn" onClick={() => { setNewOpen(false); setTplOpen(true); }}>{Icons.photo} או התחלה מתבנית מוכנה…</button>
         </Dialog>
       )}
+
+      {tplOpen && <TemplatesDialog onClose={() => setTplOpen(false)} />}
 
       {openOpen && (
         <Dialog title="פתיחת פרויקט קיים" onClose={() => setOpenOpen(false)}>
@@ -210,11 +226,11 @@ function ProjectGrid({ projects, onRename, onRemove }: { projects: Project[]; on
     <div className="proj-grid">
       {projects.map((p) => (
         <article key={p.id} className="proj-card">
-          <div className="thumb" onClick={() => navigate({ name: 'project', id: p.id })} role="button" aria-label={`פתיחת ${p.name}`}>
+          <div className="thumb" onClick={() => navigate({ name: 'project', id: p.id })} aria-hidden="true">
             <ProjectThumb project={p} />
           </div>
           <div className="body">
-            <div className="name" onClick={() => navigate({ name: 'project', id: p.id })} title={p.name}>{p.name}</div>
+            <button type="button" className="name" onClick={() => navigate({ name: 'project', id: p.id })} title={p.name}>{p.name}</button>
             <div className="meta">
               <span>{PROJECT_TYPE_LABELS[p.type]}</span>·<span>{fmtDate(p.updatedAt)}</span>
               {p.demo && <span className="badge">הדגמה</span>}

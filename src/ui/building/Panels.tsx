@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
@@ -13,22 +13,33 @@ import { ACCEPT_UPLOAD } from '../Home';
 import { ImageEditDialog } from '../drawing/ImageEditDialog';
 import { MField } from '../site/fields';
 import {
-  LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, STAIR_SHAPE_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
-  OPENING_SHAPE_LABELS, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
+  LEVEL_KIND_LABELS, PHASE_LABELS, ROOF_SHAPE_LABELS, SLAB_KIND_LABELS, VIEW_STATE_LABELS, WALL_KIND_LABELS,
+  OPENING_SHAPE_LABELS, GLASS_KIND_LABELS, SCREEN_LABELS, type GlassKind, type ScreenKind, type BuildingData, type Furniture, type Level, type LevelKind, type Opening, type OpeningKind, type OpeningShape, type OpeningVariant, type Phase, type Roof, type Room, type Wall,
 } from '../../building/types';
 import { levelOf, sortedLevels, type BuildingModel } from '../../building/model';
+import { duplicateLevel, MIN_CEILING, raiseCeiling } from '../../building/levels';
 import { EL_LABELS, deleteUnlocked, duplicateIds, findEl, floorAt, rectWalls, rotateIds, selectionCenter, setPhase, type ElType } from '../../building/edit';
 import { checkWallOpenings, OPENINGS, OPENING_PRESETS, openingDef, openingLabel, wallLength } from '../../building/openings';
 import { ElCommon, FurnDesign, RoomDesign, RoomFloor, WallDesign } from './Design4';
+import { DetectSection } from './Detect6';
+import { SmartDesignPanel } from './Design6';
 import { SurfacePanel } from './Surfaces5';
 import { IsoLibraryPicture } from './Iso5';
 import { RoofProps5 } from './Roofs5';
+import { DoorProps61, OpenState } from './Door61';
+import { SlabRail, StairPanel } from './Stairs61';
+import { UnitsToggle } from '../measure/MeasurePanel';
+import { BldMeasureProps } from './measureHost';
+import type { Measure } from '../../measure/model';
+import { bakeMeasures, buildingLook, levelMeasures } from '../../building/measures';
 import { isCurved, openingRise } from '../../building/wall4';
 import { furn, type FurnItem } from '../../building/furniture';
+import { hasOutside, withAround } from '../../building/around61';
+import { designOf } from '../../library/designs';
+import { DesignPicker, UpgradeOffer } from './Designs';
 import { MATERIALS, PALETTE, material, materialsFor } from '../../building/materials';
-import { stairCheck, stairGeom } from '../../building/stairs';
 import { newLevel } from '../../building/migrate';
-import { newRoom, newWall, WALL_DEFAULTS } from '../../building/factories';
+import { newRoom, newWall, presetDoor, WALL_DEFAULTS } from '../../building/factories';
 import { roofFrame } from '../../building/roofs';
 import { furnitureSymbol } from '../../building/render/plan';
 import { AREA_EXPLAIN } from '../../building/quantities';
@@ -107,28 +118,25 @@ export function LevelsPanel({ project, setData }: { project: BProject; setData: 
     setData((dd) => ({ ...dd, levels: [...dd.levels, lv] }));
     useBldUi.setState({ levelId: id, sel: [] });
   };
+  // 6.1: what stands on this ceiling goes along: the levels above, the roof, and the stairs that lead up.
+  const setCeiling = (v: number) => {
+    const by = v - cur.ceilingHeight, r = raiseCeiling(d, cur.id, by), moved = [r.levels.some((l, i) => l.elevation !== d.levels[i].elevation) ? 'הקומות שמעל' : '', r.roofs.some((q, i) => q.base !== d.roofs[i].base) ? 'הגג' : ''].filter(Boolean);
+    setData((dd) => raiseCeiling(dd, cur.id, by));
+    if (moved.length) toast(`${moved.join(' ו')} ${by > 0 ? 'עלו' : 'ירדו'} ב־${fmtM(Math.abs(by))}.`);
+  };
   const duplicate = () => {
-    const s = sortedLevels(d);
-    const top = s[s.length - 1];
-    const id = uid();
-    const elevation = top.elevation + top.ceilingHeight + cur.slabThickness;
-    const ids = [...d.walls, ...d.rooms, ...d.furniture, ...d.columns, ...d.beams, ...d.slabs].filter((x) => (x as { levelId: string }).levelId === cur.id).map((x) => x.id);
-    setData((dd) => {
-      const r = duplicateIds(dd, ids, v2(0, 0), uid);
-      const newIds = new Set(r.ids);
-      const fix = <T extends { id: string; levelId: string }>(l: T[]) => l.map((x) => (newIds.has(x.id) ? { ...x, levelId: id } : x));
-      const rooms = fix(r.data.rooms).map((x) => (newIds.has(x.id) ? { ...x, name: x.name.replace(/ \(עותק\)$/, '') } : x));
-      return { ...r.data, levels: [...r.data.levels, { ...cur, id, name: `${cur.name} (עותק)`, elevation, background: null }], walls: fix(r.data.walls), rooms, furniture: fix(r.data.furniture), columns: fix(r.data.columns), beams: fix(r.data.beams), slabs: fix(r.data.slabs) };
-    });
+    const id = uid(), r = duplicateLevel(d, cur.id, id, uid);
+    setData(() => r.data);
     useBldUi.setState({ levelId: id, sel: [] });
-    toast('הקומה שוכפלה מעל הקומה העליונה.');
+    const also = [r.roofs ? 'הגג עלה איתה' : '', r.stairs ? 'המדרגות ממשיכות אליה' : ''].filter(Boolean).join(', ו');
+    toast(`הקומה שוכפלה מעל הקומה העליונה${also ? `. ${also}` : ''}.`);
   };
   const remove = async () => {
     if (d.levels.length < 2) { toast('אי אפשר למחוק את הקומה היחידה.'); return; }
     if (!(await confirmDialog('מחיקת קומה', `למחוק את "${cur.name}" ואת כל האלמנטים שבה?`, 'מחיקה', true))) return;
     const wallIds = new Set(d.walls.filter((w) => w.levelId === cur.id).map((w) => w.id));
     const keep = <T extends { levelId: string }>(l: T[]) => l.filter((x) => x.levelId !== cur.id);
-    setData((dd) => ({ ...dd, levels: dd.levels.filter((l) => l.id !== cur.id), walls: keep(dd.walls), openings: dd.openings.filter((o) => !wallIds.has(o.wallId)), rooms: keep(dd.rooms), furniture: keep(dd.furniture), stairs: keep(dd.stairs), columns: keep(dd.columns), beams: keep(dd.beams), slabs: keep(dd.slabs), roofs: keep(dd.roofs), annotations: keep(dd.annotations), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'plan' && it.levelId === cur.id)) })) }));
+    setData((dd) => ({ ...dd, levels: dd.levels.filter((l) => l.id !== cur.id), walls: keep(dd.walls), openings: dd.openings.filter((o) => !wallIds.has(o.wallId)), rooms: keep(dd.rooms), furniture: keep(dd.furniture), stairs: keep(dd.stairs), columns: keep(dd.columns), beams: keep(dd.beams), slabs: keep(dd.slabs), roofs: keep(dd.roofs), annotations: keep(dd.annotations), ...(dd.measures ? { measures: keep(dd.measures) } : {}), sheets: dd.sheets.map((sh) => ({ ...sh, items: sh.items.filter((it) => !(it.type === 'plan' && it.levelId === cur.id)) })) }));
     useBldUi.setState({ levelId: sortedLevels(d).find((l) => l.id !== cur.id)!.id, sel: [] });
   };
   const swap = (dir: 1 | -1) => {
@@ -153,7 +161,7 @@ export function LevelsPanel({ project, setData }: { project: BProject; setData: 
         <label className="field"><span>שם הקומה</span><input className="input" value={cur.name} onChange={(e) => setLevel({ name: e.target.value })} aria-label="שם הקומה" /></label>
         <label className="field"><span>סוג</span><select className="input" value={cur.kind} onChange={(e) => setLevel({ kind: e.target.value as LevelKind })} aria-label="סוג הקומה">{Object.entries(LEVEL_KIND_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <MField label="גובה מפלס (±0.00)" value={cur.elevation} allowNegative onChange={(v) => setLevel({ elevation: v })} />
-        <MField label="גובה תקרה (נטו)" value={cur.ceilingHeight} min={500} onChange={(v) => setLevel({ ceilingHeight: v })} />
+        <MField label="גובה תקרה (נטו)" value={cur.ceilingHeight} min={MIN_CEILING} onChange={setCeiling} />
         <MField label="עובי רצפה" value={cur.slabThickness} min={0} onChange={(v) => setLevel({ slabThickness: v })} />
       </div>
       <Check checked={cur.autoFloor} onChange={(v) => setLevel({ autoFloor: v })}>רצפה אוטומטית לפי קו המעטפת</Check>
@@ -230,7 +238,8 @@ export function FurnPreview({ item }: { item: FurnItem }) {
 export function OpeningPalette() {
   const tool = useBldUi((s) => s.tool);
   const presets = useBldUi((s) => s.presets);
-  const cur = tool.t === 'opening' ? openingDef(tool.kind) : null;
+  const pocket = tool.t === 'opening' && tool.preset ? OPENING_PRESETS.find((x) => x.id === tool.preset && x.pocket) : undefined;
+  const cur = pocket ? { ...openingDef(pocket.kind), w: pocket.w, h: pocket.h } : tool.t === 'opening' ? openingDef(tool.kind) : null;
   const setP = (patch: Partial<typeof presets>) => useBldUi.setState({ presets: { ...presets, ...patch } });
   return (
     <div className="panel-section">
@@ -239,6 +248,12 @@ export function OpeningPalette() {
         {OPENINGS.map((o) => {
           const on = tool.t === 'opening' && tool.kind === o.kind;
           return <button key={o.kind} className={`lib-item ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => { useBldUi.getState().setTool({ t: 'opening', kind: o.kind }); setP({ openW: null, openH: null, openSill: null }); }}><OpeningIcon kind={o.kind} /><span>{o.label}</span></button>;
+        })}
+        {/* 6.1: pocket doors, next to the basic kinds because they are used often. */}
+        {POCKET_TILES.map(({ id, label }) => {
+          const pr = OPENING_PRESETS.find((x) => x.id === id)!;
+          const on = tool.t === 'opening' && tool.preset === id;
+          return <button key={id} className={`lib-item ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => { useBldUi.getState().setTool({ t: 'opening', kind: pr.kind, preset: id }); setP({ openW: null, openH: null, openSill: null }); }}><PocketIcon two={pr.pocket === 'double'} /><span>{label}</span></button>;
         })}
       </div>
       {cur && (
@@ -249,6 +264,20 @@ export function OpeningPalette() {
         </div>
       )}
     </div>
+  );
+}
+
+const POCKET_TILES = [{ id: 'door-pocket', label: 'דלת כיס' }, { id: 'door-pocket-double', label: 'דלת כיס כפולה' }];
+
+/** 6.1: plan symbol of a pocket door: the leaf half inside its pocket in the wall. */
+export function PocketIcon({ two }: { two: boolean }) {
+  return (
+    <svg viewBox="0 0 60 46" width={60} height={46} aria-hidden="true">
+      <rect x={2} y={18} width={two ? 16 : 22} height={11} fill="#353b43" /><rect x={two ? 42 : 46} y={18} width={two ? 16 : 12} height={11} fill="#353b43" />
+      <rect x={4} y={21} width={two ? 14 : 20} height={5} fill="#fff" /><rect x={8} y={22} width={two ? 16 : 26} height={3} fill="#b98d5f" stroke="#222" strokeWidth={0.8} />
+      {two && <><rect x={42} y={21} width={14} height={5} fill="#fff" /><rect x={36} y={22} width={16} height={3} fill="#b98d5f" stroke="#222" strokeWidth={0.8} /></>}
+      <path d={two ? 'M24 38L10 38M13 35.5L10 38L13 40.5M36 38L50 38M47 35.5L50 38L47 40.5' : 'M34 38L14 38M17 35.5L14 38L17 40.5'} fill="none" stroke="#555" />
+    </svg>
   );
 }
 
@@ -337,7 +366,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
       {!bg ? (
         <>
           <button className="btn sm" disabled={busy} onClick={() => ref.current?.click()}>{Icons.upload} {busy ? 'טוען…' : 'העלאת תוכנית (PDF, JPG, PNG)'}</button>
-          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אין זיהוי אוטומטי של קירות: השרטוט נעשה ידנית.</span>
+          <span className="small muted">התוכנית מוצגת כשכבת רקע שמעליה משרטטים קירות, פתחים וריהוט. אחרי כיול קנה המידה אפשר גם לנסות זיהוי אוטומטי של טיוטת קירות, פתחים וחדרים, ולתקן אותה.</span>
         </>
       ) : (
         <>
@@ -350,6 +379,7 @@ export function BackgroundPanel({ project, setData }: { project: BProject; setDa
           <Check checked={bg.visible} onChange={(v) => setL({ background: { ...bg, visible: v } })}>הצגת הרקע</Check>
           <Check checked={level.bgLocked} onChange={(v) => setL({ bgLocked: v })}>נעילת שכבת המקור</Check>
           {adv && <div className="grid2"><MField label="מיקום X" value={level.bgOrigin.x} allowNegative onChange={(x) => !level.bgLocked && setL({ bgOrigin: v2(x, level.bgOrigin.y) })} /><MField label="מיקום Y" value={level.bgOrigin.y} allowNegative onChange={(y) => !level.bgLocked && setL({ bgOrigin: v2(level.bgOrigin.x, y) })} /></div>}
+          <DetectSection level={level} setData={setData} />
           <button className="btn sm ghost danger" disabled={level.bgLocked} onClick={async () => { if (await confirmDialog('הסרת הרקע', 'להסיר את תוכנית הרקע מהקומה? הקירות שנשרטטו נשארים.', 'הסרה', true)) setL({ background: null }); }}>{Icons.trash} הסרת הרקע</button>
         </>
       )}
@@ -401,6 +431,7 @@ export function SettingsPanel({ project, setData }: { project: BProject; setData
   return (
     <div className="panel-section">
       <h3>{Icons.settings} הגדרות</h3>
+      <div className="field"><span>יחידות מידה בפרויקט</span><UnitsToggle d={d} setData={setData} /></div>
       <div className="grid2">
         <MField label="גודל משבצת" value={d.grid.size} min={10} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, size: v } }))} />
         <MField label="מפלס הקרקע סביב המבנה" value={d.groundLevel} allowNegative onChange={(v) => setData((dd) => ({ ...dd, groundLevel: v }))} />
@@ -408,6 +439,7 @@ export function SettingsPanel({ project, setData }: { project: BProject; setData
       </div>
       <Check checked={d.grid.show} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, show: v } }))}>הצגת רשת</Check>
       <Check checked={d.grid.snap} onChange={(v) => setData((dd) => ({ ...dd, grid: { ...dd.grid, snap: v } }))}>הצמדה לרשת</Check>
+      {hasOutside(d) && <Check checked={d.around?.plan !== false} onChange={(v) => setData((dd) => withAround(dd, { plan: v ? undefined : false }))}>הגינה והשכונה מסביב לקומת הקרקע</Check>}
       <div className="row">
         <button className="btn sm" onClick={() => useBldUi.getState().setTool({ t: 'lot' })}>{Icons.polygon} {d.lot.length ? 'שרטוט מחדש של גבול המגרש' : 'גבול מגרש'}</button>
         {d.lot.length > 0 && <button className="btn sm ghost" onClick={() => setData((dd) => ({ ...dd, lot: [] }))}>הסרת גבול המגרש</button>}
@@ -436,7 +468,7 @@ export function WarningsPanel({ project, model }: { project: BProject; model: Bu
 
 // ------------------------------------------------------------------ properties
 
-function Measures({ items }: { items: [string, string][] }) {
+export function Measures({ items }: { items: [string, string][] }) {
   return <div className="measures">{items.map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}</div>;
 }
 
@@ -449,12 +481,13 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
   if (!els.length) return null;
   const pid = project.id;
   const del = () => { const r = deleteUnlocked(d, sel); setData(() => r.data); useBldUi.getState().select(r.kept); if (r.note) toast(r.note); };
-  const dup = () => { const r = duplicateIds(d, sel, v2(500, -500), uid); setData(() => r.data); useBldUi.getState().select(r.ids); };
-  const rot = (deg: number) => setData((dd) => rotateIds(dd, sel, deg, selectionCenter(dd, sel)));
+  const base = els.some((e) => e.type === 'measure') ? bakeMeasures(d, model) : d;
+  const dup = () => { const r = duplicateIds(base, sel, v2(500, -500), uid); setData(() => r.data); useBldUi.getState().select(r.ids); };
+  const rot = (deg: number) => setData((dd) => { const x = base === d ? dd : base; return rotateIds(x, sel, deg, selectionCenter(x, sel)); });
   const actions = (
     <div className="row">
       <button className="btn sm" onClick={dup}>{Icons.copy} שכפול</button>
-      {els.some((e) => e.type !== 'opening' && e.type !== 'room') && <button className="btn sm" onClick={() => rot(90)}>{Icons.rotate} סיבוב 90°</button>}
+      {els.some((e) => e.type !== 'opening' && e.type !== 'room' && e.type !== 'measure') && <button className="btn sm" onClick={() => rot(90)}>{Icons.rotate} סיבוב 90°</button>}
       <button className="btn sm ghost danger" onClick={del}>{Icons.trash} מחיקה</button>
     </div>
   );
@@ -464,6 +497,7 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
         <h3>{els.length} אלמנטים נבחרו</h3>
         {surfN > 0 && els.every((e) => e.type === 'wall') && <SurfacePanel w={els[0].el as Wall} project={project} model={model} setData={setData} adv={adv} />}
         <ElCommon ids={sel} project={project} setData={setData} />
+        {els.some((e) => e.type === 'furniture') && <UpgradeOffer d={d} setData={setData} projectId={project.id} only={sel} />}
         <MultiColor els={els.map((e) => e.el as { id: string; color?: string })} setData={setData} projectId={project.id} />
         {d.renovation && <PhaseSelect value={'existing'} onChange={(p) => setData((dd) => setPhase(dd, sel, p))} />}
         {actions}
@@ -481,14 +515,15 @@ export function PropertiesPanel({ project, model, setData }: { project: BProject
       case 'furniture': return <FurnProps f={el as Furniture} project={project} setData={setData} adv={adv} />;
       case 'floorZone': return <FloorZoneProps id={el.id} project={project} setData={setData} adv={adv} />;
       case 'roof': return <RoofProps5 r={el as Roof} project={project} model={model} setData={setData} adv={adv} />;
-      default: return <OtherProps id={el.id} type={type} project={project} setData={setData} />;
+      case 'measure': { const m = levelMeasures(d, model, (el as Measure).levelId).find((x) => x.m.id === el.id); return m ? <BldMeasureProps key={el.id} d={d} model={model} setData={setData} drawn={m} look={buildingLook(d, model)} projectId={project.id} /> : null; }
+      default: return <OtherProps id={el.id} type={type} project={project} setData={setData} adv={adv} />;
     }
   })();
   const phaseOf = (el as { phase?: Phase }).phase;
   return (
     <div className="panel-section">
       <h3>{title}{type === 'furniture' ? `: ${furn((el as Furniture).kind).label}` : type === 'opening' ? `: ${openingLabel(el as Opening)}` : ''}</h3>
-      <ElCommon ids={sel} project={project} setData={setData} />
+      {type !== 'measure' && <ElCommon ids={sel} project={project} setData={setData} />}
       {(el as { locked?: boolean }).locked && <span className="small muted">האלמנט נעול: אי אפשר להזיז, לסובב או למחוק אותו עד ששוחררה הנעילה. אפשר לשנות מאפיינים.</span>}
       {body}
       {(type === 'furniture' || type === 'column' || type === 'stair' || type === 'floorZone') && <FloorBelow d={d} model={model} el={el} type={type} />}
@@ -583,12 +618,13 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
   const change = (patch: Partial<Opening>, record = true) => {
     const no = { ...o, ...patch };
     const probs = checkWallOpenings(w, d.openings.map((x) => (x.id === o.id ? no : x)), wh).filter((p) => p.id === o.id && p.severe);
-    if (probs.length) { toast(`לא ניתן: ${probs[0].msg}`); return; }
+    if (probs.length) { toast(`לא ניתן: ${probs[0].msg}`); return false; }
     setData((dd) => ({ ...dd, openings: dd.openings.map((x) => (x.id === o.id ? no : x)) }), record);
+    return true;
   };
   return (
     <>
-      <label className="field"><span>סוג</span><select className="input" value={o.kind} onChange={(e) => { const nd = openingDef(e.target.value); change({ kind: nd.kind, sill: nd.door ? 0 : o.sill || nd.sill, color: nd.color, material: nd.material }); }} aria-label="סוג פתח">{OPENINGS.map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}</select></label>
+      <label className="field"><span>סוג</span><select className="input" value={o.kind} onChange={(e) => { const nd = openingDef(e.target.value); change({ kind: nd.kind, sill: nd.door ? 0 : o.sill || nd.sill, color: nd.color, material: nd.material, pocket: undefined, open: undefined, ...(nd.door ? {} : { leafFin: undefined, leafGlass: undefined }) }); }} aria-label="סוג פתח">{OPENINGS.map((x) => <option key={x.kind} value={x.kind}>{x.label}</option>)}</select></label>
       <div className="grid2">
         <MField label="רוחב" value={o.width} min={200} onChange={(v) => change({ width: v })} />
         <MField label="גובה" value={o.height} min={200} onChange={(v) => change({ height: v })} />
@@ -600,28 +636,34 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
       {def.door && (
         <>
           <label className="field"><span>כיוון פתיחה</span><Seg value={o.side} options={[{ v: 'L', label: 'לצד שמאל של הקיר' }, { v: 'R', label: 'לצד ימין' }]} onChange={(v) => change({ side: v })} ariaLabel="כיוון פתיחה" /></label>
-          {def.style === 'swing' && <label className="field"><span>צד הצירים</span><Seg value={o.hinge} options={[{ v: 'start', label: 'ליד תחילת הקיר' }, { v: 'end', label: 'ליד סוף הקיר' }]} onChange={(v) => change({ hinge: v })} ariaLabel="צד הצירים" /></label>}
+          {def.style === 'swing' && !o.pocket && <label className="field"><span>צד הצירים</span><Seg value={o.hinge} options={[{ v: 'start', label: 'ליד תחילת הקיר' }, { v: 'end', label: 'ליד סוף הקיר' }]} onChange={(v) => change({ hinge: v })} ariaLabel="צד הצירים" /></label>}
         </>
       )}
+      <OpenState o={o} def={def} projectId={project.id} change={change} />
+      <DoorProps61 o={o} def={def} project={project} adv={adv} change={change} />
       <h3 style={{ marginTop: 6 }}>צורה ועיצוב (4.0)</h3>
       <label className="field"><span>עיצוב מוכן</span>
         <select className="input" value={o.preset ?? ''} aria-label="עיצוב מוכן לפתח" onChange={(e) => {
           const pr = OPENING_PRESETS.find((x) => x.id === e.target.value);
           if (!pr) return;
-          change({ kind: pr.kind, preset: pr.id, shape: pr.shape && pr.shape !== 'rect' ? pr.shape : undefined, variant: pr.variant, rise: pr.rise, depth: pr.depth, width: pr.w, height: pr.h, sill: pr.sill, color: pr.color ?? o.color, leaf: pr.leaf, glass: pr.glass });
+          change({ kind: pr.kind, preset: pr.id, shape: pr.shape && pr.shape !== 'rect' ? pr.shape : undefined, variant: pr.variant, rise: pr.rise, depth: pr.depth, width: pr.w, height: pr.h, sill: pr.sill, color: pr.color ?? o.color, leaf: pr.leaf, glass: pr.glass,
+            // 6.0: glass, screen, leaves and divisions of the design (cleared when the design has none).
+            glassType: pr.glassType, screen: pr.screen, screenClosed: pr.screenClosed, divV: pr.divV, divH: pr.divH, leaves: pr.leaves, frameW: pr.frameW, fold: pr.fold,
+            // 6.1: the pocket and the leaf of the design.
+            pocket: undefined, open: undefined, leafGlass: undefined, leafFin: undefined, ...presetDoor(pr) });
         }}>
           <option value="">{o.preset ? '' : 'בחרי עיצוב…'}</option>
           {(['דלתות', 'חלונות', 'מעברים ונישות'] as const).map((g) => <optgroup key={g} label={g}>{OPENING_PRESETS.filter((x) => x.group === g).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</optgroup>)}
         </select>
       </label>
       <label className="field"><span>צורת הפתח</span>
-        <select className="input" value={o.shape ?? 'rect'} aria-label="צורת הפתח" onChange={(e) => { const sh = e.target.value as OpeningShape; change({ shape: sh === 'rect' ? undefined : sh, ...(sh === 'round' ? { height: o.width } : {}) }); }}>
+        <select className="input" value={o.shape ?? 'rect'} aria-label="צורת הפתח" onChange={(e) => { const sh = e.target.value as OpeningShape; change({ shape: sh === 'rect' ? undefined : sh, ...(sh === 'round' ? { height: o.width } : {}), ...(sh === 'rect' ? {} : { pocket: undefined }) }); }}>
           {(Object.keys(OPENING_SHAPE_LABELS) as OpeningShape[]).map((k) => <option key={k} value={k}>{OPENING_SHAPE_LABELS[k]}</option>)}
         </select>
       </label>
       {(o.shape === 'segment' || o.shape === 'pointed' || o.shape === 'ellipse') && <MField label="גובה הקשת (מעל קו הזינוק)" value={openingRise(o)} min={20} max={o.height - 10} onChange={(v) => change({ rise: v })} />}
       <label className="field"><span>סוג מיוחד</span>
-        <select className="input" value={o.variant ?? ''} aria-label="סוג מיוחד של פתח" onChange={(e) => change({ variant: (e.target.value || undefined) as OpeningVariant | undefined })}>
+        <select className="input" value={o.variant ?? ''} aria-label="סוג מיוחד של פתח" onChange={(e) => change({ variant: (e.target.value || undefined) as OpeningVariant | undefined, ...(e.target.value && e.target.value !== 'metal' ? { pocket: undefined } : {}) })}>
           <option value="">רגיל</option>
           <option value="passage">מעבר פתוח (בלי דלת ומשקוף)</option>
           <option value="niche">נישה (לא עוברת את הקיר)</option>
@@ -638,9 +680,74 @@ function OpeningProps({ o, project, setData, adv }: { o: Opening; project: BProj
       {isCurved(o) && <span className="small muted">הפתח הקשתי נחתך בקיר באמת: הוא נראה זהה בתוכנית, בתלת־ממד, בחתכים ובחזיתות.</span>}
       <div className="grid2"><MatSelect label="חומר מסגרת" use="object" value={o.material} onChange={(m) => change({ material: m })} /></div>
       <ColorField label="צבע המסגרת" value={o.color} projectId={project.id} onChange={(c, r) => change({ color: c }, r)} />
-      {o.variant !== 'passage' && o.variant !== 'niche' && (adv || o.leaf) && <ColorField label={def.glass || !def.door ? 'צבע הכנף / הזכוכית' : 'צבע הכנף'} value={(def.glass || !def.door ? o.glass : o.leaf) ?? (def.glass || !def.door ? '#a9cde0' : o.color)} projectId={project.id} onChange={(c, r) => change(def.glass || !def.door ? { glass: c } : { leaf: c }, r)} />}
+      {o.variant !== 'passage' && o.variant !== 'niche' && (def.glass || !def.door) && (adv || o.glass) && <ColorField label={def.glass || !def.door ? 'צבע הכנף / הזכוכית' : 'צבע הכנף'} value={(def.glass || !def.door ? o.glass : o.leaf) ?? (def.glass || !def.door ? '#a9cde0' : o.color)} projectId={project.id} onChange={(c, r) => change(def.glass || !def.door ? { glass: c } : { leaf: c }, r)} />}
+      {def.glass && o.variant !== 'passage' && o.variant !== 'niche' && <Glazing6 o={o} def={def} change={change} />}
       <Measures items={[['ראש הפתח', fmtM(o.sill + o.height)], ['גובה הקיר', fmtM(wh)], ['אורך הקיר', fmtM(L)]]} />
     </>
+  );
+}
+
+/** 6.0: glass type, profile width, leaves (sliding or folding), glazing bars and the insect screen of a glazed opening. */
+function Glazing6({ o, def, change }: { o: Opening; def: ReturnType<typeof openingDef>; change: (p: Partial<Opening>, record?: boolean) => void }) {
+  const [demo, setDemo] = useState(false);
+  const multi = def.style === 'window-sliding';
+  const closed = o.screenClosed ?? 1;
+  // Opening and closing demonstration of the screen: it runs once (about 4 seconds) and ends where it began.
+  useEffect(() => {
+    if (!demo) return;
+    const start = performance.now(), from = closed;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / 4000);
+      const v = k < 0.5 ? 1 - k * 2 : (k - 0.5) * 2;
+      change({ screenClosed: Math.round((k >= 1 ? from : v * (from || 1)) * 100) / 100 }, false);
+      if (k < 1) raf = requestAnimationFrame(step); else setDemo(false);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [demo]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="glazing6" data-testid="glazing6">
+      <h3 style={{ marginTop: 6 }}>זכוכית, כנפות ורשת (6.0)</h3>
+      <label className="field"><span>סוג הזכוכית</span>
+        <select className="input" value={o.glassType ?? 'clear'} aria-label="סוג הזכוכית" onChange={(e) => change({ glassType: e.target.value === 'clear' ? undefined : (e.target.value as GlassKind) })}>
+          {(Object.keys(GLASS_KIND_LABELS) as GlassKind[]).map((k) => <option key={k} value={k}>{GLASS_KIND_LABELS[k]}</option>)}
+        </select>
+      </label>
+      <div className="grid2">
+        <MField label="רוחב הפרופיל" value={o.frameW ?? 50} min={20} max={150} onChange={(v) => change({ frameW: v === 50 ? undefined : v })} />
+        {multi && <label className="field"><span>מספר כנפות</span>
+          <select className="input" value={o.leaves ?? (def.style === 'window-sliding' ? 2 : 1)} aria-label="מספר כנפות" onChange={(e) => change({ leaves: Number(e.target.value) })}>
+            {[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>}
+        <label className="field"><span>חלוקות אנכיות</span>
+          <select className="input" value={o.divV ?? 0} aria-label="חלוקות אנכיות" onChange={(e) => change({ divV: Number(e.target.value) || undefined })}>{[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+        </label>
+        <label className="field"><span>חלוקות אופקיות</span>
+          <select className="input" value={o.divH ?? 0} aria-label="חלוקות אופקיות" onChange={(e) => change({ divH: Number(e.target.value) || undefined })}>{[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+        </label>
+      </div>
+      {o.kind === 'vitrine' && <Check checked={!!o.fold} onChange={(v) => change({ fold: v || undefined, leaves: v ? Math.max(3, o.leaves ?? 4) : o.leaves })}>כנפות מתקפלות (קיר זכוכית מתקפל)</Check>}
+      <label className="field"><span>רשת נגד יתושים</span>
+        <select className="input" value={o.screen ?? ''} aria-label="רשת נגד יתושים" onChange={(e) => change({ screen: (e.target.value || undefined) as ScreenKind | undefined })}>
+          <option value="">ללא רשת</option>
+          {(Object.keys(SCREEN_LABELS) as ScreenKind[]).map((k) => <option key={k} value={k}>{SCREEN_LABELS[k]}</option>)}
+        </select>
+      </label>
+      {o.screen && o.screen !== 'fixed' && (
+        <>
+          <label className="field"><span>הרשת סגורה</span>
+            <div className="row" style={{ gap: 8 }}>
+              <input type="range" min={0} max={100} step={5} value={Math.round(closed * 100)} aria-label="כמה הרשת סגורה" onChange={(e) => change({ screenClosed: Number(e.target.value) / 100 }, false)} style={{ flex: 1 }} />
+              <output style={{ minWidth: '3em' }}>{Math.round(closed * 100)}%</output>
+            </div>
+          </label>
+          <button className="btn sm" disabled={demo} onClick={() => setDemo(true)}>הדגמת פתיחה וסגירה של הרשת</button>
+        </>
+      )}
+      <span className="small muted">הזכוכית, הכנפות והרשת מופיעות בתוכנית, בתלת־ממד, בחתכים ובחזיתות. רשת נגללת או מוזזת נפתחת מתחילת הפתח (גלילה: מלמעלה).</span>
+    </div>
   );
 }
 
@@ -658,6 +765,7 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
       <Check checked={r.showArea} onChange={(v) => upd(r.id, { showArea: v })}>הצגת השטח בתוכנית</Check>
       {r.safeRoom && <div className="note-demo" data-testid="safe-note">{SAFE_ROOM_NOTE}</div>}
       <RoomDesign r={r} project={project} model={model} setData={setData} adv={adv} />
+      {rm?.net && <SmartDesignPanel project={project} model={model} setData={setData} levelId={r.levelId} roomId={r.id} />}
       {d.renovation && <label className="field"><span>קיים במצב</span><Seg value={r.state} options={[{ v: 'all', label: 'בשניהם' }, { v: 'existing', label: 'קיים בלבד' }, { v: 'proposed', label: 'מוצע בלבד' }]} onChange={(v) => upd(r.id, { state: v })} ariaLabel="מצב החדר" /></label>}
     </>
   );
@@ -665,9 +773,10 @@ function RoomProps({ r, project, model, setData, adv }: { r: Room; project: BPro
 
 function FurnProps({ f, project, setData, adv }: { f: Furniture; project: BProject; setData: SetB; adv: boolean }) {
   const upd = useUpd<Furniture>(setData, 'furniture');
-  const item = furn(f.kind);
+  const item = furn(f.kind), own = designOf(f);
   return (
     <>
+      <DesignPicker key={f.id} f={f} setData={setData} />
       <div className="grid3">
         <MField label="רוחב" value={f.w} min={10} onChange={(v) => upd(f.id, { w: v })} />
         <MField label="עומק" value={f.d} min={10} onChange={(v) => upd(f.id, { d: v })} />
@@ -676,7 +785,7 @@ function FurnProps({ f, project, setData, adv }: { f: Furniture; project: BProje
         <MField label="סיבוב" kind="deg" value={f.rot} allowNegative onChange={(v) => upd(f.id, { rot: v })} />
       </div>
       {adv && <div className="grid2"><MField label="מרכז X" value={f.p.x} allowNegative onChange={(x) => upd(f.id, { p: v2(x, f.p.y) })} /><MField label="מרכז Y" value={f.p.y} allowNegative onChange={(y) => upd(f.id, { p: v2(f.p.x, y) })} /></div>}
-      <button className="btn sm ghost" onClick={() => upd(f.id, { w: item.w, d: item.d, h: item.h, elev: item.elev })}>חזרה למידות ברירת המחדל</button>
+      {!own && <button className="btn sm ghost" onClick={() => upd(f.id, { w: item.w, d: item.d, h: item.h, elev: item.elev })}>חזרה למידות ברירת המחדל</button>}
       <FurnDesign f={f} project={project} setData={setData} adv={adv} />
     </>
   );
@@ -708,34 +817,10 @@ function MultiColor({ els, setData, projectId }: { els: { id: string; color?: st
   }} />;
 }
 
-function OtherProps({ id, type, project, setData }: { id: string; type: ElType; project: BProject; setData: SetB }) {
+function OtherProps({ id, type, project, setData, adv }: { id: string; type: ElType; project: BProject; setData: SetB; adv: boolean }) {
   const d = project.data;
   if (type === 'stair') {
-    const s = d.stairs.find((x) => x.id === id)!;
-    const upd = (p: Partial<typeof s>) => setData((dd) => ({ ...dd, stairs: dd.stairs.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
-    const chk = stairCheck(s);
-    const g = stairGeom(s);
-    return (
-      <>
-        <Seg value={s.shape} options={(['straight', 'L', 'U'] as const).map((k) => ({ v: k, label: STAIR_SHAPE_LABELS[k] }))} onChange={(v) => upd({ shape: v })} ariaLabel="צורת המדרגות" />
-        <div className="grid2">
-          <MField label="רוחב" value={s.width} min={300} onChange={(v) => upd({ width: v })} />
-          <MField label="הפרש גובה" value={s.rise} min={100} onChange={(v) => upd({ rise: v })} />
-          <MField label="מספר רומים" kind="n" integer value={s.risers} min={2} max={60} onChange={(v) => upd({ risers: v })} />
-          <MField label="עומק שלח" value={s.going} min={100} onChange={(v) => upd({ going: v })} />
-          {s.shape === 'U' && <MField label="עומק משטח ביניים" value={s.landing} min={300} onChange={(v) => upd({ landing: v })} />}
-          {s.shape === 'U' && <MField label="מרווח בין המהלכים" value={s.gap} min={0} onChange={(v) => upd({ gap: v })} />}
-          <MField label="כיוון העלייה" kind="deg" value={s.rot} allowNegative onChange={(v) => upd({ rot: v })} />
-        </div>
-        {s.shape !== 'straight' && <Seg value={s.turn} options={[{ v: 'left', label: 'פנייה שמאלה' }, { v: 'right', label: 'פנייה ימינה' }]} onChange={(v) => upd({ turn: v })} ariaLabel="כיוון הפנייה" />}
-        <Check checked={s.cutUpper} onChange={(v) => upd({ cutUpper: v })}>פתח ברצפת הקומה העליונה</Check>
-        {!chk.errors.length && <Measures items={[['גובה רום', `${chk.riser.toFixed(1)} מ״מ`], ['2×רום+שלח', `${chk.blondel.toFixed(0)} מ״מ`], ['אורך מהלך', fmtM(g.run)]]} />}
-        {chk.errors.map((e, i) => <div key={i} className="notice warn">{Icons.warn}<span>{e}</span></div>)}
-        {chk.notes.map((e, i) => <div key={i} className="notice info">{Icons.info}<span>{e}</span></div>)}
-        <span className="small muted">החישוב גאומטרי בלבד. המדרגות אינן מאושרות מבחינת תקנים או בטיחות ללא בדיקה של איש מקצוע מוסמך.</span>
-        <ColorField label="צבע" value={s.color} projectId={project.id} onChange={(c) => upd({ color: c })} />
-      </>
-    );
+    return <StairPanel s={d.stairs.find((x) => x.id === id)!} project={project} setData={setData} adv={adv} />;
   }
   if (type === 'roof') {
     const r = d.roofs.find((x) => x.id === id)!;
@@ -767,9 +852,9 @@ function OtherProps({ id, type, project, setData }: { id: string; type: ElType; 
         {s.kind !== 'void' && <div className="grid2">
           <MField label="עובי" value={s.thickness} min={10} onChange={(v) => upd({ thickness: v })} />
           <MField label={s.kind === 'ceiling' ? 'גובה תחתית מהרצפה' : 'גובה עליון מהרצפה'} value={s.top} allowNegative onChange={(v) => upd({ top: v })} />
-          {s.kind === 'balcony' && <MField label="גובה מעקה (0 = ללא)" value={s.railing} min={0} onChange={(v) => upd({ railing: v })} />}
         </div>}
         <Measures items={[['שטח', fmtArea(polyArea(s.pts))]]} />
+        <SlabRail s={s} project={project} setData={setData} adv={adv} />
         {s.kind !== 'void' && <ColorField label="צבע" value={s.color} projectId={project.id} onChange={(c) => upd({ color: c })} />}
       </>
     );

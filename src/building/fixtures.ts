@@ -26,7 +26,7 @@ export function ellipse(cx: number, cy: number, rx: number, ry: number, n = 24):
 }
 
 /** The same shape moved inwards by t (for the rounded rectangles and ellipses above: scaled about its centre). */
-function inset(pts: P2[], t: number): P2[] {
+export function inset(pts: P2[], t: number): P2[] {
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const hw = (Math.max(...xs) - Math.min(...xs)) / 2, hh = (Math.max(...ys) - Math.min(...ys)) / 2;
@@ -55,17 +55,17 @@ export interface SinkSpec {
   inner?: PartColor;
 }
 
-/** Bowl outlines of a sink (local coordinates): also the cut-out of the worktop under it. */
-export function sinkBowls(s: SinkSpec): P2[][] {
+/** Bowl outlines of a sink (local coordinates): also the cut-out of the worktop under it. n = pieces per corner. */
+export function sinkBowls(s: SinkSpec, n = 4): P2[][] {
   const m = 30, deck = s.deck ?? 90;
   const x0 = s.cx - s.w / 2 + m, x1 = s.cx + s.w / 2 - m, y0 = s.cy - s.d / 2 + m, y1 = s.cy + s.d / 2 - deck;
   if (y1 - y0 < 60 || x1 - x0 < 60) return [];
   const r = Math.min(45, (y1 - y0) / 4);
   const bowls = s.bowls ?? 'single';
-  if (bowls === 'single') return [rrect(x0, y0, x1, y1, r)];
+  if (bowls === 'single') return [rrect(x0, y0, x1, y1, r, n)];
   const gap = 40;
   const split = bowls === 'double' ? (x0 + x1) / 2 : x0 + (x1 - x0) * 0.62;
-  return [rrect(x0, y0, split - gap / 2, y1, r), rrect(split + gap / 2, y0, x1, y1, r)];
+  return [rrect(x0, y0, split - gap / 2, y1, r, n), rrect(split + gap / 2, y0, x1, y1, r, n)];
 }
 
 /** Parts of a sink: the deck around the bowls, bowl walls, bowl bottoms and drains. */
@@ -81,6 +81,27 @@ export function sinkParts(s: SinkSpec): Part[] {
     out.push(cyl((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 32, s.z - depth, s.z - depth + 1.5, 'dark'));
   }
   return out;
+}
+
+// ---------------------------------------------------------------- wash basins (6.0)
+
+/** Outline of a wash-basin bowl in a top: an oval, or a rounded rectangle (counter-clockwise). */
+export function basinOutline(cx: number, cy: number, rx: number, ry: number, shape: 'oval' | 'rect' = 'oval'): P2[] {
+  return shape === 'oval' ? ellipse(cx, cy, rx, ry, 32) : rrect(cx - rx, cy - ry, cx + rx, cy + ry, Math.min(rx, ry) * 0.35, 5);
+}
+
+/**
+ * 6.0: a ceramic bowl going down from the top surface z: its wall, its bottom and a drain. The top it sits in must
+ * have the outline as a hole (the basin items do it themselves; a basin set into a worktop cuts it out).
+ */
+export function basinParts(outline: P2[], z: number, depth = 150, c: PartColor = 1): Part[] {
+  const t = 8, ins = inset(outline, t);
+  const xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1]);
+  return [
+    { t: 'poly', pts: outline, holes: [ins], z0: z - depth, z1: z, c },
+    { t: 'poly', pts: ins, z0: z - depth - t, z1: z - depth, c },
+    cyl((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 22, z - depth, z - depth + 1.5, 'metal'),
+  ];
 }
 
 // ---------------------------------------------------------------- taps

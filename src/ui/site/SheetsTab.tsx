@@ -1,8 +1,10 @@
+import { STUDIO_KEY } from '../view3d/studioSheet';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../../document/store';
 import { uid } from '../../document/factory';
 import type { Project } from '../../document/types';
-import { exportPdf, exportSvg, printSheet, sheetToCanvas } from '../../drawing/exporters';
+import { planTiles } from '../../drawing/tiles6';
+import { exportPdf, exportSvg, exportTiledPdf, printSheet, sheetToCanvas } from '../../drawing/exporters';
 import { downloadBlob, safeFileName } from '../../storage/storage';
 import { scaleLabel } from '../../drawing/page';
 import { Check, Seg, toast, confirmDialog } from '../common';
@@ -12,8 +14,10 @@ import type { SiteModel } from '../../site/section';
 import { autoSheet, buildSiteSheet, itemLabel, itemSize, sheetArea, sheetPaper, SHEET_SCALES, fitScale } from '../../site/render/sheet';
 import { renderSnapshot } from '../../site/three';
 import { MField } from './fields';
+import { setMeasureView } from '../measure/host';
 import { ModeToggle, SitePanelAside } from './SitePanels';
 import { sectionTitle } from './SectionsTab';
+import { keepMiddle } from '../sheetPlace';
 
 type SProject = Extract<Project, { type: 'site' }>;
 type SetData = (fn: (d: SiteData) => SiteData, record?: boolean) => void;
@@ -133,13 +137,14 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
   const onUp = () => { dragRef.current = null; };
 
   const baseName = `${project.name} - ${sheet?.name ?? 'גיליון'}`;
-  const doExport = async (kind: 'pdf' | 'svg' | 'png' | 'print') => {
+  const doExport = async (kind: 'pdf' | 'svg' | 'png' | 'print' | 'tiles') => {
     if (!sheet) return;
     const clean = buildSiteSheet(d, model, sheet, { demo: project.demo });
     if (clean.problems.length && !(await confirmDialog('יש בעיות בגיליון', `${clean.problems.length} פריטים חורגים מהגיליון או חופפים. השרטוטים לא יוקטנו. להמשיך בכל זאת?`, 'המשך'))) return;
     setBusy(kind);
     try {
       if (kind === 'pdf') await exportPdf(clean.svg, clean.paper, baseName);
+      else if (kind === 'tiles') { const n = await exportTiledPdf(clean.svg, clean.paper, baseName); toast(`נוצר PDF של ${n} דפי A4 ועוד דף הרכבה. מדפיסים בגודל אמיתי (100%).`); }
       else if (kind === 'svg') exportSvg(clean.svg, baseName);
       else if (kind === 'print') printSheet(clean.svg, clean.paper);
       else {
@@ -220,16 +225,34 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
                 {(item.type === 'plan' || item.type === 'section' || item.type === 'view3d' || item.type === 'legend' || item.type === 'areas') && (
                   <label className="field"><span>כותרת</span><input className="input" value={item.title} placeholder={itemLabel(d, { ...item, title: '' } as SheetItem)} onChange={(e) => setItem(item.id, { title: e.target.value })} /></label>
                 )}
+                {(item.type === 'plan' || item.type === 'section') && (!!d.measures?.length || item.type === 'section') && (d.measureView?.hide
+                  ? <div className="notice info">{Icons.info}<span>המידות מוסתרות כרגע בכל הפרויקט. <button className="btn sm" onClick={() => setData((dd) => setMeasureView(dd, { hide: false }))}>הצגת המידות</button></span></div>
+                  : <Check checked={item.measures !== false} onChange={(v) => setItem(item.id, { measures: v ? undefined : false })}>מידות ומדידות</Check>)}
                 {item.type === 'plan' && <Check checked={item.contours} onChange={(v) => setItem(item.id, { contours: v })}>קווי גובה בתוכנית</Check>}
+                {item.type === 'plan' && d.around?.on && (
+                  <label className="field"><span>השכונה מסביב</span>
+                    <select className="input" value={item.reach ?? 0} onChange={(e) => { const reach = Number(e.target.value) || undefined; setItem(item.id, { reach, ...keepMiddle(item, itemSize(d, model, item), itemSize(d, model, { ...item, reach }), sheetArea(sheet!)) }); }} aria-label="כמה מהשכונה מראים">
+                      <option value={0}>בלי השכונה</option>
+                      {[5, 10, 20, 40, 80].map((m) => <option key={m} value={m * 1000}>עד {m} מ׳ מסביב לשטח</option>)}
+                    </select>
+                  </label>
+                )}
                 {item.type === 'view3d' && (
                   <>
                     <div className="grid2">
                       <MField label="רוחב" kind="n" unit="מ״מ" value={item.w} min={20} onChange={(v) => setItem(item.id, { w: v })} />
                       <MField label="גובה" kind="n" unit="מ״מ" value={item.h} min={20} onChange={(v) => setItem(item.id, { h: v })} />
                     </div>
-                    <Seg value={item.view} options={[{ v: 'iso', label: 'איזומטרי' }, { v: 'persp', label: 'פרספקטיבה' }]} onChange={(v) => setItem(item.id, { view: v })} />
-                    {item.imageKey !== key && <div className="notice warn">{Icons.warn}<span>המודל השתנה מאז הצילום.</span></div>}
-                    <button className="btn sm" onClick={() => { const img = snapshotFor(d, model, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
+                    {item.imageKey === STUDIO_KEY ? (
+                      <div className="notice info" data-testid="studio-image-note">{Icons.photo}<span>תמונת הדמיה מהסטודיו, מתוך הפרויקט. כדי לעדכן אותה אחרי שינוי, יוצרים תמונה חדשה בסטודיו (לשונית תלת־ממד) ומוסיפים אותה לגיליון.</span></div>
+                    ) : (
+                      <>
+                        <Seg value={item.view} options={[{ v: 'iso', label: 'איזומטרי' }, { v: 'persp', label: 'פרספקטיבה' }]} onChange={(v) => setItem(item.id, { view: v })} />
+                        {item.imageKey !== key && <div className="notice warn">{Icons.warn}<span>המודל השתנה מאז הצילום.</span></div>}
+                        <button className="btn sm" onClick={() => { const img = snapshotFor(d, model, item); if (!img) toast('אין תמיכה בתלת־ממד במכשיר הזה.'); setItem(item.id, { image: img, imageKey: key }); }}>{Icons.camera} צילום מחדש מהמודל</button>
+                        <span className="small muted">לתמונה ריאליסטית עם נוף, שמיים ותאורת שעה: סטודיו להדמיה בלשונית תלת־ממד, ואז "הוספה לגיליון ההגשה".</span>
+                      </>
+                    )}
                   </>
                 )}
                 {item.type === 'text' && (
@@ -263,14 +286,15 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
                 <button className="btn" disabled={!!busy} onClick={() => doExport('png')}>{busy === 'png' ? '…' : 'PNG'}</button>
                 <button className="btn" disabled={!!busy} onClick={() => doExport('print')}>{Icons.print}</button>
               </div>
-              <span className="small muted">הגיליון יוצא בגודל {sheet.paper} מדויק. בהדפסה בחרי "גודל בפועל / 100%". PNG נשמר ב-{PNG_DPI[sheet.paper]} DPI.</span>
+              {sheet.paper !== 'A4' && <button className="btn" disabled={!!busy} onClick={() => doExport('tiles')} data-testid="export-tiles">{Icons.print} {busy === 'tiles' ? 'מכין דפים…' : `הדפסה על דפי A4 להדבקה (${planTiles(paper).tiles.length} דפים)`}</button>}
+              <span className="small muted">הגיליון יוצא בגודל {sheet.paper} מדויק. בהדפסה בחרי "גודל בפועל / 100%". PNG נשמר ב-{PNG_DPI[sheet.paper]} DPI.{sheet.paper !== 'A4' ? ' בלי מדפסת גדולה: דפי A4 בגודל אמיתי עם רצועות הדבקה, קווי חיתוך, צלבי התאמה ודף הרכבה.' : ''}</span>
             </div>
           </>
         )}
       </SitePanelAside>
       <section className="stage">
         {sheet && build ? (
-          <div className="preview-wrap" ref={wrap}>
+          <div className="preview-wrap" ref={wrap} tabIndex={0} role="region" aria-label="תצוגה מקדימה של הדף">
             <div className="preview-page sheet-page" style={{ width: paper.w * pk, height: paper.h * pk }} data-testid="sheet-preview"
               onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>{build.svg}</div>
           </div>

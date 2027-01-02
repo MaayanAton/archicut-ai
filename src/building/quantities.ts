@@ -1,12 +1,14 @@
 // Tables and quantities computed from the model's geometry. They are geometric estimates for study and planning,
 // not a verified bill of quantities for construction.
 
+import { designOf } from '../library/designs';
 import type { BuildingData } from './types';
 import type { BuildingModel } from './model';
 import { openingDef } from './openings';
 import { furn } from './furniture';
 import { mat } from '../materials/catalog';
 import { WALL_KIND_LABELS } from './types';
+import { STAIR_TYPES, typeOf } from './stairTools';
 
 export interface RoomRow { id: string; level: string; name: string; area: number; perimeter: number; floor: string; closed: boolean }
 export interface LevelRow { id: string; name: string; elevation: number; gross: number; net: number; rooms: number }
@@ -41,24 +43,30 @@ export function quantities(d: BuildingData, m: BuildingModel) {
       row.count++;
       row.length += wm.length;
       // One face: length × height minus the openings.
-      row.faceArea += wm.length * wm.height - wm.openings.reduce((a, om) => a + (om.s1 - om.s0) * om.o.height, 0);
+      row.faceArea += wm.length * wm.height + (wm.over ?? 0) - wm.openings.reduce((a, om) => a + (om.s1 - om.s0) * om.o.height, 0);
       wallMap.set(k, row);
       for (const om of wm.openings) openings.push({ id: om.o.id, level: lm.level.name, type: openingDef(om.o.kind).label, door: om.def.door, width: om.o.width, height: om.o.height, sill: om.o.sill, wallLen: wm.length });
     }
   }
   const fmap = new Map<string, CountRow>();
   for (const f of d.furniture) {
-    const k = `${f.kind}|${f.w}|${f.d}|${f.h}`;
-    const row = fmap.get(k) ?? { key: k, label: furn(f.kind).label, count: 0, detail: `${f.w}×${f.d}×${f.h} מ״מ` };
+    // 6.1: items with a detailed design are counted by it.
+    const x = designOf(f), k = `${f.kind}|${f.w}|${f.d}|${f.h}${x ? `|${x.id}` : ''}`;
+    const row = fmap.get(k) ?? { key: k, label: x ? `${furn(f.kind).label}: ${x.label}` : furn(f.kind).label, count: 0, detail: `${f.w}×${f.d}×${f.h} מ״מ` };
     row.count++;
     fmap.set(k, row);
   }
+  // 6.1: which stairs, and how much railing (its length along the slope).
+  const kinds = new Map<string, number>(), rails = m.levels.flatMap((lm) => lm.rails);
+  for (const s of d.stairs) { const k = `${STAIR_TYPES.find((t) => t.id === typeOf(s))!.label} (${s.risers} רומים)`; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  const railLen = rails.reduce((a, l) => a + l.pts.slice(1).reduce((b, p, i) => b + Math.hypot(p.x - l.pts[i].x, p.y - l.pts[i].y, l.z[i + 1] - l.z[i]), 0), 0);
   const counts: CountRow[] = [
     { key: 'walls', label: 'קירות', count: d.walls.length, detail: '' },
     { key: 'doors', label: 'דלתות', count: openings.filter((o) => o.door).length, detail: '' },
     { key: 'windows', label: 'חלונות', count: openings.filter((o) => !o.door).length, detail: '' },
     { key: 'rooms', label: 'חדרים', count: rooms.length, detail: '' },
-    { key: 'stairs', label: 'מדרגות', count: d.stairs.length, detail: '' },
+    { key: 'stairs', label: 'מדרגות', count: d.stairs.length, detail: [...kinds].map(([k, n]) => (n > 1 ? `${n} × ${k}` : k)).join(', ') },
+    ...(rails.length ? [{ key: 'rails', label: 'מעקות', count: rails.length, detail: `אורך כולל ${(railLen / 1000).toFixed(2)} מ׳` }] : []),
     { key: 'furniture', label: 'פריטי ריהוט', count: d.furniture.length, detail: '' },
     { key: 'columns', label: 'עמודים', count: d.columns.length, detail: '' },
     { key: 'beams', label: 'קורות', count: d.beams.length, detail: '' },

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Icons } from './icons';
+import { getTheme, setTheme, type Theme } from './theme6';
 
 /** Parses user input. Accepts comma as decimal separator. Empty -> null. */
 export function parseNum(s: string): number | null | 'invalid' {
@@ -93,7 +94,17 @@ export function Check({ checked, onChange, children }: { checked: boolean; onCha
   );
 }
 
+/** When a window closes, the keyboard goes back to where it was before (the button that opened it), unless something else has it. */
+export function useWayBack() {
+  const [from] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => { if (from?.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus({ preventScroll: true }); }, [from]);
+}
+
 export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useWayBack();
+  // The keyboard goes on inside the window (unless one of its fields has it already).
+  useEffect(() => { if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -101,7 +112,7 @@ export function Dialog({ title, children, onClose }: { title: string; children: 
   }, [onClose]);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>{title}</h2>
           <button className="btn ghost icon" onClick={onClose} aria-label="סגירה">{Icons.close}</button>
@@ -124,11 +135,15 @@ export function confirmDialog(title: string, text: string, ok = 'אישור', da
   return new Promise((resolve) => useUi.setState({ confirm: { title, text, ok, danger, resolve } }));
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null, toastNo = 0;
 export function toast(msg: string) {
   useUi.setState({ toast: msg });
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => useUi.setState({ toast: null }), 3500);
+  toastTimer = null;
+  const mine = ++toastNo;
+  // Its time counts from when it can be seen: a page that is busy drawing (or hidden) would otherwise use it up.
+  const seen = () => { if (mine === toastNo) toastTimer = setTimeout(() => useUi.setState({ toast: null }), 3500); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(seen)); else seen();
 }
 
 export function UiLayer() {
@@ -155,3 +170,15 @@ export function UiLayer() {
 
 export const fmtDate = (ms: number) =>
   new Date(ms).toLocaleDateString('he-IL', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** 6.0: switch between the light and the dark look of the app (drawings stay on white paper). */
+export function ThemeButton() {
+  const [t, setT] = useState<Theme>(getTheme);
+  const next: Theme = t === 'dark' ? 'light' : 'dark';
+  const label = next === 'dark' ? 'מעבר למצב כהה' : 'מעבר למצב בהיר';
+  return (
+    <button className="btn ghost icon" aria-label={label} title={label} aria-pressed={t === 'dark'} data-testid="theme-toggle" onClick={() => { setTheme(next); setT(next); }}>
+      {t === 'dark' ? Icons.sun : Icons.moon}
+    </button>
+  );
+}

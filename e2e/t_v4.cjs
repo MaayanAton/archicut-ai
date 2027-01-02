@@ -71,7 +71,8 @@ async function pickMaterial(scope, query, label) {
   check(segCount(lines) > 20, `the plan draws the parquet planks inside the room (${segCount(lines)} lines)`);
   const thumb1 = await fp.locator('.mat-current img').getAttribute('src');
   await fp.locator('.swatch').nth(4).click();
-  await page.waitForTimeout(300);
+  // 6.1: the sample in the new colour is made in the background.
+  await page.waitForFunction((a) => document.querySelector('.mat-current img')?.getAttribute('src') !== a, thumb1, { timeout: 5000 }).catch(() => {});
   const thumb2 = await fp.locator('.mat-current img').getAttribute('src');
   check(thumb1 && thumb2 && thumb1 !== thumb2, 'changing the parquet colour changes its texture');
   await pickMaterial(fp, 'פורצלן', 'גרניט פורצלן');
@@ -156,7 +157,7 @@ async function pickMaterial(scope, query, label) {
   await search.fill('כורסה');
   const a2 = await page.locator('.lib-item').count();
   check(a1 > 0 && a1 === a2, `Hebrew search finds armchairs with both spellings (${a1} / ${a2})`);
-  await page.locator('.lib-star').first().click();
+  await page.locator('.lib-item + .lib-star').first().click();
   await search.fill('');
   await aside(page).getByRole('button', { name: /מועדפים \(1\)/ }).click();
   check(await page.locator('.lib-item').count() === 1, 'a starred item appears under favourites');
@@ -164,18 +165,26 @@ async function pickMaterial(scope, query, label) {
 
   // a coffee table, a vase on it, a clock snapped to a wall
   await search.fill('שולחן סלון');
-  await page.locator('.lib-item', { hasText: /^שולחן סלון$/ }).first().click();
+  // 6.1: an item with detailed designs opens its shelf; the simple shape of the earlier versions is there too.
+  const simple = async () => { await page.getByTestId('design-shelf').locator('[data-design="basic"]').click(); };
+  const library = async () => { const b = page.getByRole('button', { name: 'חזרה לספרייה' }); if (await b.count()) await b.click(); };
+  await page.locator('.lib-item', { hasText: /^שולחן סלון\s*\d+ דגמים$/ }).first().click();
+  await simple();
   await clickWorld(page, 2500, 3000, P);
+  await library();
   await search.fill('אגרטל');
-  await page.locator('.lib-item', { hasText: /^אגרטל$/ }).first().click();
+  await page.locator('.lib-item', { hasText: /^אגרטל\s*\d+ דגמים$/ }).first().click();
   await clickWorld(page, 2500, 3000, P);
   await page.waitForTimeout(250);
   check(/הונח על "שולחן סלון"/.test(await toastText(page)), 'the vase is placed on the coffee table');
+  await library();
   await search.fill('שעון קיר');
   await page.locator('.lib-item', { hasText: 'שעון קיר' }).first().click();
   await clickWorld(page, 500, 5000, P);
+  await library();
   await search.fill('ספה תלת');
   await page.locator('.lib-item', { hasText: 'ספה תלת' }).first().click();
+  await simple();
   await clickWorld(page, 2500, 1500, P);
   await esc(page);
   await clickWorld(page, 2500, 3000, P);
@@ -263,15 +272,17 @@ async function pickMaterial(scope, query, label) {
   await page.waitForTimeout(2000);
   const ink = await canvasInk(page, '[data-testid="bld-3d"]');
   check(ink > 0.05, `3D draws the designed house (${(ink * 100).toFixed(0)}% of the canvas)`);
-  await page.getByText('מצב לילה (תאורה)').click();
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
   await page.waitForTimeout(1200);
   const inkN = await canvasInk(page, '[data-testid="bld-3d"]');
   check(inkN > 0.05, `night mode draws the scene with its lights (${(inkN * 100).toFixed(0)}%)`);
   await page.screenshot({ path: 'shots/t-v4-night.png' });
-  await page.getByText('מצב לילה (תאורה)').click();
-  await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('basic');
+  await page.getByRole('button', { name: 'לילה', exact: true }).click();
+  await page.getByRole('button', { name: 'תצוגה', exact: true }).click();
+  await page.getByRole('combobox', { name: 'איכות תלת־ממד' }).selectOption('performance');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(1500);
-  check(await canvasInk(page, '[data-testid="bld-3d"]') > 0.05, 'basic 3D quality still draws the model');
+  check(await canvasInk(page, '[data-testid="bld-3d"]') > 0.05, 'the performance 3D quality (5.0 look) still draws the model');
   await page.screenshot({ path: 'shots/t-v4-3d.png' });
 
   // ---- sections: the arch and the cladding ----

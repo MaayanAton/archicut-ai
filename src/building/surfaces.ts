@@ -69,13 +69,13 @@ export function wallSurfaces(m: BuildingModel, w: Wall): WallSurface[] {
     const rooms = (lm?.rooms ?? []).filter((r) => r.net).map((r) => ({ r, parts: clipTo(faceInRoom(w, side, r.net!), face) })).filter((x) => x.parts.length)
       .map((x) => ({ ...x, len: x.parts.reduce((s, [a, b]) => s + b - a, 0) })).sort((a, b) => b.len - a.len);
     if (rooms.length <= 1) {
-      const own = rooms[0] ? (w.zones ?? []).find((z) => z.seg && z.room === rooms[0].r.room.id && z.side === side) : undefined;
+      const own = rooms[0] ? (w.zones ?? []).find((z) => fullSeg(z) && z.room === rooms[0].r.room.id && z.side === side) : undefined;
       out.push({ wallId: w.id, side, room: rooms[0]?.r.room.id ?? null, parts: [face], len: face[1] - face[0], roomName: rooms[0]?.r.room.name ?? null, finish: own?.finish ?? base, zoneId: own?.id ?? null, whole: !own });
       continue;
     }
     // Several rooms: the stretch between them (inside crossing walls) stays with the side's own finish.
     for (const { r, parts, len } of rooms) {
-      const own = (w.zones ?? []).find((z) => z.seg && z.room === r.room.id && z.side === side);
+      const own = (w.zones ?? []).find((z) => fullSeg(z) && z.room === r.room.id && z.side === side);
       out.push({ wallId: w.id, side, room: r.room.id, parts, len, roomName: r.room.name, finish: own?.finish ?? base, zoneId: own?.id ?? null, whole: false });
     }
     // What is left of the side outside every room (not the short stretches hidden inside crossing walls).
@@ -105,7 +105,41 @@ export function findSurface(m: BuildingModel, w: Wall, ref: SurfRef): WallSurfac
  * Applies a finish to surfaces. A whole side gets it as its own finish; a room's part of a shared side gets (or
  * updates) its room zone, placed before the side's partial zones so that a dado or a band stays on top of it.
  */
-export function applySurfaceFinish(d: BuildingData, m: BuildingModel, refs: SurfRef[], finish: FinishLike): BuildingData {
+/** A room's own finish over the full height of its part of a wall side (5.0), as opposed to a 6.0 height band. */
+const fullSeg = (z: WallZone) => !!z.seg && z.z0 <= 0 && z.z1 === null;
+
+/** 6.0: a height band for the wall design: from z0 up to z1 (null = up to the top of the wall). */
+export interface SurfBand { z0: number; z1: number | null }
+export const isFullBand = (b?: SurfBand | null) => !b || (b.z0 <= 0 && b.z1 === null);
+
+/**
+ * 6.0: the finish over a height band only (a dado, a band, the part above a height) of the chosen surfaces. A room's
+ * band follows the room like its full-height finish; applying the same band again replaces it (nothing piles up).
+ * Nothing else changes: not another room, not the other side of the wall.
+ */
+function applyBand(d: BuildingData, m: BuildingModel, refs: SurfRef[], finish: FinishLike, band: SurfBand): BuildingData {
+  const z0 = Math.max(0, Math.round(band.z0)), z1 = band.z1 === null ? null : Math.round(band.z1);
+  const label = z1 === null ? `מגובה ${z0}` : z0 <= 0 ? `עד גובה ${z1}` : `${z0}–${z1}`;
+  return { ...d, walls: d.walls.map((w) => {
+    const rs = refs.filter((r) => r.wallId === w.id);
+    if (!rs.length) return w;
+    const zones = [...(w.zones ?? [])];
+    for (const ref of rs) {
+      const sf = findSurface(m, w, ref);
+      if (!sf) continue;
+      const f = structuredClone(finish) as Finish;
+      const s0 = sf.whole ? null : Math.round(Math.min(...sf.parts.map((p) => p[0]))), s1 = sf.whole ? null : Math.round(Math.max(...sf.parts.map((p) => p[1])));
+      const same = (z: WallZone) => z.side === sf.side && z.z0 === z0 && z.z1 === z1 && (sf.room && !sf.whole ? !!z.seg && z.room === sf.room : !z.seg && z.s0 === s0 && z.s1 === s1);
+      const i = zones.findIndex(same);
+      const zone: WallZone = { id: i >= 0 ? zones[i].id : sid(), side: sf.side, s0, s1, z0, z1, finish: f, name: `${sf.roomName ?? 'קיר'} – ${label}`, ...(sf.room && !sf.whole ? { room: sf.room, seg: true as const } : {}) };
+      if (i >= 0) zones[i] = zone; else zones.push(zone);
+    }
+    return { ...w, zones };
+  }) };
+}
+
+export function applySurfaceFinish(d: BuildingData, m: BuildingModel, refs: SurfRef[], finish: FinishLike, band?: SurfBand | null): BuildingData {
+  if (!isFullBand(band)) return applyBand(d, m, refs, finish, band!);
   const byWall = new Map<string, SurfRef[]>();
   for (const r of refs) { if (!byWall.has(r.wallId)) byWall.set(r.wallId, []); byWall.get(r.wallId)!.push(r); }
   const walls = d.walls.map((w) => {
@@ -127,7 +161,7 @@ export function applySurfaceFinish(d: BuildingData, m: BuildingModel, refs: Surf
         continue;
       }
       const zones = [...(nw.zones ?? [])];
-      const i = zones.findIndex((z) => z.seg && z.room === s.room && z.side === s.side);
+      const i = zones.findIndex((z) => fullSeg(z) && z.room === s.room && z.side === s.side);
       const s0 = Math.round(Math.min(...s.parts.map((p) => p[0]))), s1 = Math.round(Math.max(...s.parts.map((p) => p[1])));
       if (i >= 0) zones[i] = { ...zones[i], finish: f, s0, s1 };
       else zones.unshift({ id: sid(), side: s.side, s0, s1, z0: 0, z1: null, finish: f, name: s.roomName ?? undefined, room: s.room, seg: true });

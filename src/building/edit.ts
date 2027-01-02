@@ -8,17 +8,20 @@ import type { BuildingModel } from './model';
 import { columnOutline, furnitureOutline, shownEl } from './model';
 import { stairGeom } from './stairs';
 import { fitOpening, wallLength } from './openings';
+import { pocketReach } from './doors61';
 import { furn } from './furniture';
+import { mapMeasure, measureHit } from '../measure/model';
+import { levelMeasures } from './measures';
 
-export type ElType = 'wall' | 'opening' | 'room' | 'furniture' | 'stair' | 'column' | 'beam' | 'slab' | 'roof' | 'annotation' | 'floorZone';
+export type ElType = 'wall' | 'opening' | 'room' | 'furniture' | 'stair' | 'column' | 'beam' | 'slab' | 'roof' | 'annotation' | 'floorZone' | 'measure';
 
 export const EL_LABELS: Record<ElType, string> = {
-  wall: 'קיר', opening: 'פתח', room: 'חדר', furniture: 'ריהוט', stair: 'מדרגות', column: 'עמוד', beam: 'קורה', slab: 'רצפה / מרפסת', roof: 'גג', annotation: 'הערה', floorZone: 'אזור רצפה',
+  wall: 'קיר', opening: 'פתח', room: 'חדר', furniture: 'ריהוט', stair: 'מדרגות', column: 'עמוד', beam: 'קורה', slab: 'רצפה / מרפסת', roof: 'גג', annotation: 'הערה', floorZone: 'אזור רצפה', measure: 'מדידה',
 };
 
 const LISTS: [ElType, keyof BuildingData][] = [
   ['wall', 'walls'], ['opening', 'openings'], ['room', 'rooms'], ['furniture', 'furniture'], ['stair', 'stairs'], ['column', 'columns'],
-  ['beam', 'beams'], ['slab', 'slabs'], ['roof', 'roofs'], ['annotation', 'annotations'], ['floorZone', 'floorZones'],
+  ['beam', 'beams'], ['slab', 'slabs'], ['roof', 'roofs'], ['annotation', 'annotations'], ['floorZone', 'floorZones'], ['measure', 'measures'],
 ];
 
 export function findEl(d: BuildingData, id: string): { type: ElType; el: { id: string } } | null {
@@ -59,6 +62,9 @@ export const unlockedIds = (d: BuildingData, ids: string[]) => ids.filter((id) =
 const mv = (p: Vec2, dv: Vec2) => v2(p.x + dv.x, p.y + dv.y);
 const mvPts = (pts: Vec2[], dv: Vec2) => pts.map((p) => mv(p, dv));
 
+/** 6.1: does an element move with these (itself, or its wall)? A measurement moved together with what it measures stays attached. */
+const movesWith = (d: BuildingData, set: Set<string>) => (id: string) => set.has(id) || d.openings.some((o) => o.id === id && set.has(o.wallId));
+
 /** Moves elements. Walls that touch a moved wall stretch with it, so joints stay closed. */
 export function translateIds(d: BuildingData, ids: string[], dv: Vec2): BuildingData {
   const set = new Set(unlockedIds(d, ids));
@@ -66,6 +72,7 @@ export function translateIds(d: BuildingData, ids: string[], dv: Vec2): Building
   const movedEnds: Vec2[] = [];
   for (const w of d.walls) if (set.has(w.id)) movedEnds.push(w.a, w.b);
   const near = (p: Vec2) => movedEnds.some((q) => dist(p, q) < 5);
+  const moves = movesWith(d, set);
   return {
     ...d,
     walls: d.walls.map((w) => {
@@ -84,6 +91,7 @@ export function translateIds(d: BuildingData, ids: string[], dv: Vec2): Building
     roofs: d.roofs.map((r) => (set.has(r.id) ? { ...r, pts: mvPts(r.pts, dv) } : r)),
     annotations: d.annotations.map((a) => (set.has(a.id) ? (a.type === 'dim' ? { ...a, a: mv(a.a, dv), b: mv(a.b, dv) } : { ...a, p: mv(a.p, dv) }) : a)),
     ...(d.floorZones ? { floorZones: d.floorZones.map((z) => (set.has(z.id) ? { ...z, pts: mvPts(z.pts, dv) } : z)) } : {}),
+    ...(d.measures ? { measures: d.measures.map((x) => (set.has(x.id) ? mapMeasure(x, (p) => mv(p, dv), moves) : x)) } : {}),
   };
 }
 
@@ -118,6 +126,7 @@ export function rotateIds(d: BuildingData, ids: string[], deg: number, c: Vec2):
   const set = new Set(unlockedIds(d, ids));
   if (!set.size) return d;
   const R = (p: Vec2) => rotatePt(p, deg, c);
+  const moves = movesWith(d, set);
   return {
     ...d,
     walls: d.walls.map((w) => (set.has(w.id) ? { ...w, a: R(w.a), b: R(w.b) } : w)),
@@ -130,6 +139,7 @@ export function rotateIds(d: BuildingData, ids: string[], deg: number, c: Vec2):
     roofs: d.roofs.map((r) => (set.has(r.id) ? { ...r, pts: r.pts.map(R) } : r)),
     annotations: d.annotations.map((a) => (set.has(a.id) ? (a.type === 'dim' ? { ...a, a: R(a.a), b: R(a.b) } : { ...a, p: R(a.p) }) : a)),
     ...(d.floorZones ? { floorZones: d.floorZones.map((z) => (set.has(z.id) ? { ...z, pts: z.pts.map(R) } : z)) } : {}),
+    ...(d.measures ? { measures: d.measures.map((x) => (set.has(x.id) ? mapMeasure(x, R, moves) : x)) } : {}),
   };
 }
 
@@ -156,9 +166,11 @@ export function duplicateIds(d: BuildingData, ids: string[], dv: Vec2, newId: ()
     roofs: [...d.roofs, ...copy(d.roofs).map((r) => ({ ...r, pts: mvPts(r.pts, dv) }))],
     annotations: [...d.annotations, ...copy(d.annotations).map((a) => (a.type === 'dim' ? { ...a, a: mv(a.a, dv), b: mv(a.b, dv) } : { ...a, p: mv(a.p, dv) }) as Annotation)],
     ...(d.floorZones ? { floorZones: [...d.floorZones, ...copy(d.floorZones).map((z) => ({ ...z, name: `${z.name} (עותק)`, pts: mvPts(z.pts, dv) }))] } : {}),
+    // 6.1: a copied measurement of a copied room or item measures the copy.
+    ...(d.measures ? { measures: [...d.measures, ...copy(d.measures).map((x) => ({ ...mapMeasure(x, (p) => mv(p, dv)), ...(x.ref ? { ref: map.get(x.ref) ?? x.ref } : {}) }))] } : {}),
   };
   // Copies are never locked (the original may be).
-  for (const k of ['walls', 'rooms', 'furniture', 'stairs', 'columns', 'beams', 'slabs', 'roofs', 'annotations', 'floorZones'] as const) {
+  for (const k of ['walls', 'rooms', 'furniture', 'stairs', 'columns', 'beams', 'slabs', 'roofs', 'annotations', 'floorZones', 'measures'] as const) {
     const list = data[k] as { id: string; locked?: boolean }[] | undefined;
     if (list) for (const x of list) if (x.locked && [...map.values()].includes(x.id)) delete x.locked;
   }
@@ -175,6 +187,8 @@ export function deleteIds(d: BuildingData, ids: string[]): BuildingData {
     walls: f(d.walls), openings: d.openings.filter((o) => !set.has(o.id) && !set.has(o.wallId)), rooms: f(d.rooms), furniture: f(d.furniture),
     stairs: f(d.stairs), columns: f(d.columns), beams: f(d.beams), slabs: f(d.slabs), roofs: f(d.roofs), annotations: f(d.annotations),
     ...(d.floorZones ? { floorZones: f(d.floorZones) } : {}),
+    // 6.1: a measurement of a deleted room, item or opening goes with it.
+    ...(d.measures ? { measures: f(d.measures).filter((x) => !x.ref || !(set.has(x.ref) || d.openings.some((o) => o.id === x.ref && set.has(o.wallId)))) } : {}),
   };
 }
 
@@ -210,6 +224,8 @@ export function hitTestAll(d: BuildingData, m: BuildingModel, levelId: string, p
   const out: string[] = [];
   const push = (id: string) => { if (!out.includes(id)) out.push(id); };
   const vis = <T extends { levelId: string; hidden?: boolean; layer?: string }>(x: T) => x.levelId === levelId && shownEl(d, x);
+  // 6.1: measurements are drawn over everything; they are picked by their lines and their text, not by the area inside.
+  if (!d.measureView?.hide) for (const x of levelMeasures(d, m, levelId)) if (x.geo && !x.m.hidden && measureHit(x.geo, p, tol * 1.6) < tol * 0.75) push(x.m.id);
   for (const a of d.annotations.filter(vis)) {
     if (a.type === 'text' && dist(a.p, p) < Math.max(tol * 2, a.size * 60)) push(a.id);
     if (a.type === 'dim' && closestOnSegment(p, a.a, a.b).d < tol + Math.abs(a.offset)) {
@@ -315,9 +331,18 @@ export function nearestWall(d: BuildingData, levelId: string, p: Vec2, tol: numb
 
 /** Places an opening on a wall near s (snapped to 10 mm), or returns a reason why it cannot be placed. */
 export function placeOpening(d: BuildingData, wall: Wall, base: Omit<Opening, 'pos' | 'wallId'>, s: number): { o: Opening } | { error: string } {
-  const pos = fitOpening(wall, d.openings, base.width, Math.round(s / 10) * 10, base.id, base.phase);
-  if (pos === null) return { error: `אין בקיר מקום פנוי לפתח ברוחב ${(base.width / 1000).toFixed(2)} מ׳.` };
-  return { o: { ...base, wallId: wall.id, pos } };
+  const at = Math.round(s / 10) * 10;
+  // 6.1: a pocket door also needs free wall for its pocket; when one side has no room, the other side is tried.
+  const tries = [base, ...(base.pocket === 'single' ? [{ ...base, hinge: base.hinge === 'start' ? 'end' as const : 'start' as const }] : [])];
+  let best: Opening | null = null;
+  for (const b of tries) {
+    const pos = fitOpening(wall, d.openings, b.width, at, b.id, b.phase, pocketReach(b));
+    if (pos !== null && (!best || Math.abs(pos - at) < Math.abs(best.pos - at) - 1)) best = { ...b, wallId: wall.id, pos };
+  }
+  if (best) return { o: best };
+  const [l, r] = pocketReach(base);
+  if (l || r) return { error: `אין בקיר מקום לדלת כיס: נדרש אורך פנוי של ${((base.width + l + r) / 1000).toFixed(2)} מ׳ (הדלת והכיס שלה).` };
+  return { error: `אין בקיר מקום פנוי לפתח ברוחב ${(base.width / 1000).toFixed(2)} מ׳.` };
 }
 
 /** Four walls around a rectangle. Dimensions are measured on the outside faces (outside = true) or on the centre lines. */
@@ -339,6 +364,7 @@ export function selectionCenter(d: BuildingData, ids: string[]): Vec2 {
     else if (f.type === 'room') pts.push((e as unknown as Room).seed);
     else if (f.type === 'slab' || f.type === 'roof' || f.type === 'floorZone') pts.push(...(e.pts as Vec2[]));
     else if (f.type === 'annotation') { const a = e as unknown as Annotation; if (a.type === 'dim') pts.push(a.a, a.b); else pts.push(a.p); }
+    else if (f.type === 'measure') pts.push(...(e.pts as Vec2[]));
   }
   if (!pts.length) return v2(0, 0);
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);

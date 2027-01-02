@@ -4,10 +4,11 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { closestOnSegment, dot, norm, pointInPoly, sub } from '../site/poly';
-import type { BuildingData, Level } from './types';
+import type { BuildingData, CeilingDesign, Level } from './types';
 import type { BuildingModel } from './model';
 import { furnitureOutline, shownEl } from './model';
 import { furn, itemParts, partBottom, partTop, type Mount } from './furniture';
+import { ceilingDown } from './cove61';
 
 export interface Placement { p: Vec2; rot: number; elev: number; mount: Mount; on?: string; note?: string }
 
@@ -73,13 +74,28 @@ export function placeItem(d: BuildingData, m: BuildingModel | null, level: Level
     return { p, rot, elev: Math.round(surfaceTop(under, p)), mount, on: under.id };
   }
   if (mount === 'ceiling') {
-    let top = level.ceilingHeight;
     const room = m?.levels.find((l) => l.level.id === level.id)?.rooms.find((r) => r.net && pointInPoly(p, r.net));
-    const cd = room?.room.ceiling;
-    if (cd) top -= cd.drop > 0 ? cd.drop + 40 : 8;
+    const top = level.ceilingHeight - (room ? ceilingDown(room.room.ceiling, room.net!, p) : 0);
     return { p, rot, elev: Math.max(0, top - H), mount };
   }
   return { p, rot, elev: it.elev, mount };
+}
+
+/** 6.1: a room's ceiling changes: the lamps that touch it go up or down with the part they hang from. */
+export function withCeiling(d: BuildingData, m: BuildingModel, roomId: string, ceiling: CeilingDesign | undefined): BuildingData {
+  const lm = m.levels.find((l) => l.rooms.some((r) => r.room.id === roomId)), rm = lm?.rooms.find((r) => r.room.id === roomId), room = d.rooms.find((r) => r.id === roomId);
+  const rooms = d.rooms.map((r) => { if (r.id !== roomId) return r; const { ceiling: _old, ...rest } = r; return ceiling ? { ...rest, ceiling } : rest; });
+  if (!rm?.net || !lm || !room) return { ...d, rooms };
+  const net = rm.net, H = lm.level.ceilingHeight;
+  return {
+    ...d, rooms,
+    furniture: d.furniture.map((f) => {
+      if (f.levelId !== lm.level.id || (furn(f.kind).mount ?? 'floor') !== 'ceiling' || !pointInPoly(f.p, net)) return f;
+      const was = ceilingDown(room.ceiling, net, f.p), by = was - ceilingDown(ceiling, net, f.p);
+      // (Older projects may have lamps that hang from the bare ceiling, just above its finish.)
+      return by && Math.abs(H - was - f.elev - f.h) < 60 ? { ...f, elev: Math.max(0, f.elev + by) } : f;
+    }),
+  };
 }
 
 /**

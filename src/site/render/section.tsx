@@ -7,7 +7,7 @@ import { type Vec2, v2 } from '../../geometry/vec';
 import { Dimension } from '../../drawing/dimension';
 import type { Box, ViewCtx } from '../../drawing/viewport';
 import type { SecPt, SecShape, SectionResult } from '../section';
-import { fmtLevel, mToStr } from '../units';
+import { dimText, fmtLevel, type Units } from '../units';
 import { tone } from './plan';
 
 const P = (q: SecPt): Vec2 => v2(q.s, q.z);
@@ -20,7 +20,7 @@ export function sectionBox(r: SectionResult): Box {
 
 let clipSeq = 0;
 
-export function renderSiteSection(r: SectionResult, ctx: ViewCtx, opts: { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string> }): ReactNode {
+export function renderSiteSection(r: SectionResult, ctx: ViewCtx, opts: { mode: 'section' | 'elevation'; showDims: boolean; showLevels: boolean; highlight?: Set<string>; units?: Units }): ReactNode {
   const T = ctx.T, pu = ctx.pu, bw = ctx.bw;
   const lw = (mm: number) => mm * pu;
   const wpu = pu / ctx.k; // world mm per paper mm
@@ -129,9 +129,9 @@ export function renderSiteSection(r: SectionResult, ctx: ViewCtx, opts: { mode: 
       // Skip a height dimension that would sit on top of the previous one.
       if (used.some((s0) => Math.abs(s0 - vd.s) < 6 * wpu)) return;
       used.push(vd.s);
-      dims.push(<Dimension key={`vd${i}`} a={v2(vd.s + 1.5 * wpu, vd.z0)} b={v2(vd.s + 1.5 * wpu, vd.z1)} offset={-2.5 * wpu} ctx={ctx} color="#222" width={0.15} text={mToStr(vd.z1 - vd.z0, 2)} />);
+      dims.push(<Dimension key={`vd${i}`} a={v2(vd.s + 1.5 * wpu, vd.z0)} b={v2(vd.s + 1.5 * wpu, vd.z1)} offset={-2.5 * wpu} ctx={ctx} color="#222" width={0.15} text={dimText(vd.z1 - vd.z0, opts.units)} />);
     });
-    dims.push(<Dimension key="hd" a={v2(0, zDatum)} b={v2(r.L, zDatum)} offset={-6 * wpu} ctx={ctx} color="#222" width={0.15} text={mToStr(r.L, 2)} />);
+    dims.push(<Dimension key="hd" a={v2(0, zDatum)} b={v2(r.L, zDatum)} offset={-6 * wpu} ctx={ctx} color="#222" width={0.15} text={dimText(r.L, opts.units)} />);
   }
 
   return (

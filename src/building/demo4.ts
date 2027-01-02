@@ -11,6 +11,8 @@ import { OPENING_PRESETS } from './openings';
 import { applyRoomFinish } from './design';
 import { buildModel } from './model';
 import { B } from './demo';
+import { richFinish } from '../materials/finish';
+import { STAIR_LOOKS } from './stairTools';
 
 export const DEMO4_APARTMENT_NAME = 'הדגמה 4.0: דירה מודרנית עם ממ״ד';
 export const DEMO4_HOUSE_NAME = 'הדגמה 4.0: בית יוקרה עם כניסה מקושתת';
@@ -23,7 +25,7 @@ const floor = (m: string, o: Partial<FloorFinish> = {}): FloorFinish => ({ ...ri
 const ceiling = (m: string, o: Partial<CeilingDesign> = {}): CeilingDesign => ({ finish: richWall(m), drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#7a5233', ...o });
 
 /** The 4.0 builder: designed openings, wall zones, floor zones and finishes of whole rooms. */
-class B4 extends B {
+export class B4 extends B {
   /** An opening of a designed preset centred at p on the nearest wall; doors swing towards `toward`. */
   preset(p: Vec2, presetId: string, o: { toward?: Vec2; hinge?: 'start' | 'end'; level?: string } & Partial<Opening> = {}): Opening {
     const { toward, hinge, level, ...rest } = o;
@@ -147,9 +149,9 @@ export function demoModernApartment(id: Id): BuildingData {
   b.item('towel-rail', 7145, 5600, 90);
   // Children's room.
   b.item('bed-kids', 9550, 6795, 0);
-  b.item('desk-computer', 11395, 5600, -90);
-  b.item('office-chair', 10700, 5600, 90);
-  b.item('wardrobe', 10890, 7445, 0, { w: 1700 });
+  b.item('desk-computer', 11395, 6250, -90);
+  b.item('office-chair', 10700, 6250, 90);
+  b.item('wardrobe', 10930, 4665, 180, { w: 1600 });
   b.item('ceiling-flush', 10400, 6000);
 
   b.section('A', v2(5500, -1500), v2(5500, 9500), 1, 15000);
@@ -197,7 +199,7 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.preset(v2(12000, 9850), 'win-rect', { width: 1600, height: 1300, sill: 1000 });
   b.preset(v2(13850, 7000), 'win-rect', { width: 1200 });
 
-  const stair = { ...newStair(id(), b.d, g, v2(12900, 3900), 180), risers: 20, going: 260, width: 1000, color: '#e2dccf', material: 'travertine' };
+  const stair = { ...newStair(id(), b.d, g, v2(12900, 3900), 180), risers: 20, going: 260, width: 1000, color: '#e2dccf', material: 'travertine', ...STAIR_LOOKS.find((l) => l.id === 'marble')!.look(), treadFin: richFinish('travertine') };
   b.d.stairs.push(stair);
 
   b.manual('סלון', R(300, 300, 6925, 5400), 'parquet', { floor: floor('oak-natural', { layout: 'herringbone' }), ceiling: ceiling('gypsum', { beams: 5, beamW: 180, beamH: 250, beamDir: 90 }) });
@@ -257,7 +259,8 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.item('toilet-wall', 13425, 1300, -90);
   b.item('basin', 13000, 1920, 0);
   b.item('mirror-round', 13000, 2130, 0);
-  b.item('kitchen-l', 8680, 8495, 0);
+  // (Two windows over the worktop: no wall cabinets in front of them.)
+  b.item('kitchen-l', 8680, 8495, 0, { opt: { upper: 'none' } });
   b.item('fridge-double', 13335, 9100, -90);
   b.item('kitchen-tall', 13395, 8300, -90);
   b.item('island', 10300, 6600, 0);
@@ -302,7 +305,7 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.roomFaces(mbath, richWall('marble-white'));
 
   b.d.slabs.push(newSlab(id(), U, 'balcony', R(7800, -2200, 11200, 0), upper));
-  b.d.roofs.push({ ...newRoof(id(), U, R(0, 0, 14000, 10000), upper), shape: 'gable', slope: 25, overhang: 600, color: '#7a3f2e', material: 'concrete' });
+  b.d.roofs.push({ ...newRoof(id(), U, R(0, 0, 14000, 10000), upper), shape: 'gable', slope: 25, overhang: 600, color: '#7a3f2e', material: 'concrete', finish: richFinish('roof-pantile') });
 
   const L = { level: U };
   b.item('bed-king', 3500, 8680, 0, { ...L, mats: ['velvet', 'oak-dark'], color: '#4d5a6b' });
@@ -322,9 +325,6 @@ export function demoLuxuryHouse(id: Id): BuildingData {
   b.item('wardrobe-sliding', 3880, 2100, 90, L);
   b.item('wardrobe-sliding', 6595, 2100, -90, L);
   b.item('ottoman', 5200, 2100, 0, L);
-  b.item('railing-glass', 9195, 3370, 0, { ...L, w: 2470 });
-  b.item('railing-glass', 11665, 3370, 0, { ...L, w: 2470 });
-  b.item('railing-glass', 12930, 3900, 90, { ...L, w: 1000 });
   b.item('armchair-swivel', 12000, 1200, 0, L);
   b.item('armchair-swivel', 13000, 1200, 0, L);
   b.item('chandelier', 10400, 2000, 0, L);
@@ -363,7 +363,7 @@ export function demoShowroom(id: Id): BuildingData {
   for (const [x, p] of [[3000, 'win-arched'], [6500, 'win-round'], [10000, 'win-pointed'], [13000, 'win-oval']] as const) b.preset(v2(x, 150), p);
   for (const [x, p] of [[3000, 'win-arched-grid'], [9000, 'win-grid'], [15000, 'win-segment']] as const) b.preset(v2(x, 11850), p);
   b.preset(v2(17850, 6000), 'niche-arch');
-  b.preset(v2(17850, 7200), 'niche-rect');
+  b.preset(v2(17850, 7200), 'niche-rect', { sill: 1000, height: 420 });
 
   // Inner faces of the outside walls.
   ext[3].left = richWall('wp-dots');

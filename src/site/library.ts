@@ -3,25 +3,29 @@
 // nothing is a flat picture. Default sizes are common, editable starting values, not data from a course.
 
 import type { MaterialId, SiteElement, SiteGeom, SiteLayer } from './types';
+import { GARDEN_LIBRARY } from './gardenLib';
 import { LIBRARY4 } from './library4';
+import { URBAN_LIBRARY } from './urbanLib';
+import { TOWN_LIBRARY } from './townLib';
 import { matchesQuery, rankByLabel } from '../materials/catalog';
 import { richFinish } from '../materials/finish';
 
-export type CategoryId = 'site' | 'surface' | 'plants' | 'furniture' | 'built' | 'play' | 'leisure' | 'annot';
+export type CategoryId = 'site' | 'surface' | 'plants' | 'furniture' | 'built' | 'play' | 'leisure' | 'urban' | 'annot';
 
 export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'site', label: 'מגרש ואזורים' },
   { id: 'surface', label: 'שבילים, משטחים וחניה' },
   { id: 'plants', label: 'עצים, שיחים וכיסוי קרקע' },
-  { id: 'furniture', label: 'ריהוט רחוב ותאורה' },
+  { id: 'furniture', label: 'ריהוט גן ורחוב, תאורה' },
   { id: 'play', label: 'משחק וספורט' },
   { id: 'leisure', label: 'מים, הצללה ופנאי' },
   { id: 'built', label: 'מבנים, גדרות ושערים' },
+  { id: 'urban', label: 'תכנון עירוני: רחובות, בתים, ייעודים ובינוי' },
   { id: 'annot', label: 'מידות וטקסט' },
 ];
 
 /** 4.0: colour slot of a part: 1 = the element's colour (and material), 2 = its second colour, or a fixed one. */
-export type Slot = 1 | 2 | 'foliage' | 'trunk' | 'water' | 'metal' | 'wood' | 'stone' | 'concrete' | 'rubber' | 'glass' | 'lamp' | 'soil' | 'sand' | 'dark' | 'white' | 'orange' | 'pink' | 'green' | 'blue' | 'bamboo';
+export type Slot = 1 | 2 | 'foliage' | 'trunk' | 'water' | 'metal' | 'wood' | 'stone' | 'concrete' | 'rubber' | 'glass' | 'lamp' | 'soil' | 'sand' | 'dark' | 'white' | 'orange' | 'pink' | 'green' | 'blue' | 'bamboo' | `#${string}`;
 
 /** 4.0: a solid of a library item in its own frame (x across, y along the depth, z up from the base), mm. */
 export type SPart =
@@ -103,6 +107,8 @@ export interface LibItem {
   /** Catalogue material id given to new elements (texture in 3D, colour in the plan). */
   finish?: string;
   note?: string;
+  /** 6.1: the detailed design of the house library that it shows (library/designs.ts). */
+  design?: string;
 }
 
 const m = (label: string, key: string, min = 0, max?: number): ParamDef => ({ key, label, unit: 'm', min, max });
@@ -164,6 +170,11 @@ export const LIBRARY: LibItem[] = [
   { kind: 'text', label: 'טקסט', category: 'annot', geom: 'point', layer: 'annot', material: 'none', footprint: 'rect', params: { size: 3.5 }, fields: [{ key: 'size', label: 'גובה אותיות בדף (מ״מ)', unit: 'n', min: 1, max: 40 }], desc: 'כיתוב בתוכנית.', solid: false },
   // ----- 4.0 -----
   ...LIBRARY4,
+  ...GARDEN_LIBRARY,
+  // ----- 6.0 -----
+  ...URBAN_LIBRARY,
+  // ----- 6.1 -----
+  ...TOWN_LIBRARY,
 ];
 
 const BY_KIND = new Map(LIBRARY.map((l) => [l.kind, l]));

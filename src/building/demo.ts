@@ -5,6 +5,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingData, Furniture, Opening, OpeningKind, Phase, Room, Wall, WallKind } from './types';
 import { emptyBuilding, newLevel } from './migrate';
 import { floorFinish, newFurniture, newOpening, newRoom, newRoof, newSlab, newStair, newWall } from './factories';
+import { richFinish } from '../materials/finish';
 import { rectWalls } from './edit';
 import { elevationLine } from './section';
 import { buildModel } from './model';
@@ -134,11 +135,12 @@ export function demoApartment(id: Id): BuildingData {
   b.wallFinish(w7600, 'right', 'tile-wall', '#dfe7ea');
   b.wallFinish(w9900, 'left', 'tile-wall', '#dfe7ea');
   // Furniture: living and dining.
-  b.furn('rug', 2700, 2400, 0);
-  b.furn('sofa-3', 2700, 3480, 0, { color: '#6f7d8c' });
-  b.furn('coffee-table', 2700, 2350, 0);
-  b.furn('armchair', 1000, 2250, 90, { color: '#b0773f' });
-  b.furn('tv-unit', 2875, 500, 180);
+  // (The sofa stands between the entrance and the bedroom door, and blocks neither.)
+  b.furn('rug', 2150, 2350, 0);
+  b.furn('sofa-3', 2130, 3480, 0, { color: '#6f7d8c', w: 2000 });
+  b.furn('coffee-table', 2150, 2300, 0);
+  b.furn('armchair', 3700, 1900, -105, { color: '#b0773f' });
+  b.furn('tv-unit', 2300, 500, 180);
   b.furn('plant', 650, 650, 0);
   b.furn('dining-table', 6700, 2100, 0);
   b.furn('dining-chair', 6250, 1430, 180); b.furn('dining-chair', 7150, 1430, 180);
@@ -232,7 +234,7 @@ export function demoHouse(id: Id): BuildingData {
   b.room('מבואה ומדרגות', v2(4800, 5900), 'parquet', { levelId: U });
   const upper = b.d.levels[1];
   b.d.slabs.push(newSlab(id(), U, 'balcony', [v2(2000, -1500), v2(8000, -1500), v2(8000, 0), v2(2000, 0)], upper));
-  b.d.roofs.push({ ...newRoof(id(), U, [v2(0, 0), v2(10000, 0), v2(10000, 8000), v2(0, 8000)], upper), shape: 'gable', slope: 30, overhang: 500, color: '#9a4f3a', material: 'concrete' });
+  b.d.roofs.push({ ...newRoof(id(), U, [v2(0, 0), v2(10000, 0), v2(10000, 8000), v2(0, 8000)], upper), shape: 'gable', slope: 30, overhang: 500, color: '#9a4f3a', material: 'concrete', finish: richFinish('roof-marseille') });
   b.furn('bed-double', 1500, 4150, 0, { level: U });
   b.furn('nightstand', 475, 4950, 0, { level: U });
   b.furn('wardrobe', 4600, 1500, -90, { level: U });

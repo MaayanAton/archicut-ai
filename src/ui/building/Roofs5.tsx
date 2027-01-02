@@ -15,13 +15,14 @@ import { richFinish } from '../../materials/finish';
 import { fmtM } from '../../site/units';
 import { v2, type Vec2 } from '../../geometry/vec';
 import type { SetB } from './PlanEditor';
+import { RoofCover, RoofCurve, RoofGlassPanel, RoofUnder, RoofWindows } from './Roofs61';
 
 type BProject = Extract<Project, { type: 'building' }>;
 
 /** Sensible starting values when a form is chosen (the user changes them freely afterwards). */
 const FORM_DEFAULTS: Partial<Record<RoofForm, Partial<Roof>>> = {
   shed: { slope: 15, rise: null }, gable: { slope: 30, rise: null }, hip: { slope: 30, rise: null }, pyramid: { slope: 35, rise: null },
-  spire: { rise: null }, cone: { slope: 40, rise: null }, dome: { rise: null, radius: null }, vault: { rise: null, radius: null },
+  spire: { rise: null }, cone: { slope: 40, rise: null, radius: null, profile: undefined }, dome: { rise: null, radius: null, profile: undefined }, vault: { rise: null, radius: null, profile: undefined },
   multi: { slope: 30, rise: null, peaks: 3 }, butterfly: { slope: 12, rise: null }, free: { corners: [0, 0, 1500, 1500] },
 };
 
@@ -57,7 +58,7 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
   const g = roofGeom(r, level.elevation);
   const length = f ? f.u1 - f.u0 : 0, width = f ? f.v1 - f.v0 : 0;
   const peak = Math.round(g.top - level.elevation - r.base - r.thickness);
-  const setForm = (k: RoofForm) => upd({ form: k, shape: ROOF_FORMS.find((x) => x.id === k)!.shape, ...(FORM_DEFAULTS[k] ?? {}) });
+  const setForm = (k: RoofForm) => upd({ form: k, shape: ROOF_FORMS.find((x) => x.id === k)!.shape, ...(FORM_DEFAULTS[k] ?? {}), ...(k === 'dome' && r.glass && r.openBelow === undefined ? { openBelow: true } : {}) });
   /** The roof as a rectangle of the given size, on the same corner and direction. */
   const setSize = (L: number, W: number) => {
     if (!f) return;
@@ -96,17 +97,21 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
         {SLOPED.has(form) && <MField label="זווית שיפוע" kind="deg" value={r.slope} min={0} max={80} onChange={(v) => upd({ slope: v, rise: null, ...(r.form ? {} : { form }) })} />}
         <MField label="בליטה (כרכוב)" value={r.overhang} min={0} onChange={(v) => upd({ overhang: v })} />
       </div>
+      <RoofCurve r={r} form={form} project={project} upd={upd} />
       <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
         <button type="button" className="btn sm" onClick={fit} data-testid="roof-fit">{Icons.grid} התאמה למידות המבנה</button>
         {form !== 'flat' && <button type="button" className="btn sm ghost" onClick={() => upd({ pts: [...r.pts.slice(1), r.pts[0]] })}>{Icons.rotate} סיבוב כיוון הרכס / השיפוע</button>}
       </div>
       {g.notes.map((n, i) => <div key={i} className="notice info">{Icons.info}<span>{n}</span></div>)}
+      <RoofCover r={r} form={form} project={project} upd={upd} />
+      <RoofWindows r={r} project={project} elevation={level.elevation} upd={upd} />
+      <RoofGlassPanel r={r} form={form} project={project} adv={adv} upd={upd} />
       <details className="adv-box" data-testid="roof-advanced">
         <summary>הגדרות מתקדמות</summary>
         <div className="grid2">
           <MField label="עובי" value={r.thickness} min={20} onChange={(v) => upd({ thickness: v })} />
           {form === 'flat' && <MField label="גובה מעקה גג" value={r.parapet} min={0} onChange={(v) => upd({ parapet: v })} />}
-          {(form === 'vault' || form === 'dome') && <MField label={form === 'vault' ? 'רדיוס הקשת (ריק = חצי עיגול)' : 'רדיוס הכיפה (ריק = הגדולה ביותר)'} value={r.radius ?? null} min={500} max={50000} placeholder="אוטומטי" onChange={(v) => upd({ radius: v })} />}
+          {(form === 'vault' || form === 'dome' || form === 'cone') && <MField label={form === 'vault' ? 'רדיוס הקשת (ריק = חצי עיגול)' : form === 'cone' ? 'רדיוס הגג (ריק = מכסה את כל הפינות)' : 'רדיוס הכיפה (ריק = הגדולה ביותר)'} value={r.radius ?? null} min={500} max={50000} placeholder="אוטומטי" onChange={(v) => upd({ radius: v })} />}
           {form === 'multi' && <MField label="מספר שיאים" kind="n" value={r.peaks ?? 3} min={2} max={8} onChange={(v) => upd({ peaks: Math.round(v) })} />}
         </div>
         {form === 'free' && (
@@ -116,12 +121,18 @@ export function RoofProps5({ r, project, model, setData, adv }: { r: Roof; proje
             ))}
           </div>
         )}
+        {form !== 'flat' && <Check checked={!!r.walls} onChange={(v) => upd({ walls: v })}>הקירות מגיעים עד הגג, גם בין החדרים</Check>}
         {form !== 'flat' && form !== 'hip' && form !== 'pyramid' && form !== 'spire' && form !== 'cone' && form !== 'dome' && <Check checked={r.gableWalls} onChange={(v) => upd({ gableWalls: v })}>מילוי גמלונים (הקירות עולים עד הגג בקצוות)</Check>}
-        <MaterialPicker label="חומר כיסוי הגג" value={r.finish ?? richFinish(r.material || 'concrete', r.color)} use={['outdoor', 'wall']} projectId={project.id} adv={adv}
+        <MaterialPicker label="חומר אחר לכיסוי הגג" value={r.finish ?? richFinish(r.material || 'concrete', r.color)} use={['roof', 'outdoor', 'wall']} projectId={project.id} adv={adv}
           onChange={(fin, rec) => upd({ finish: fin as Finish }, rec)} testId="picker-roof" />
         {r.finish && <button type="button" className="btn sm ghost" onClick={() => upd({ finish: undefined })}>חזרה לצבע אחיד</button>}
         <ColorField label="צבע" value={r.color} projectId={project.id} onChange={(c) => upd({ color: c })} />
+        <RoofUnder r={r} project={project} adv={adv} upd={upd} />
       </details>
+      {form !== 'flat' && !r.walls && (
+        <div className="notice info" data-testid="roof-walls">{Icons.info}<span>הקירות נגמרים בגובה תחתית הגג, ומעליהם נשאר רווח בין החדרים.</span>
+          <button type="button" className="btn sm" onClick={() => upd({ walls: true })}>להעלות אותם עד הגג</button></div>
+      )}
       {f && !f.isRect && form !== 'flat' && <div className="notice info">{Icons.info}<span>קו המתאר אינו מלבן; הגג נבנה על המלבן החוסם.</span></div>}
     </>
   );

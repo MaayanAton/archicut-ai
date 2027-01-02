@@ -64,7 +64,7 @@ export function IsoPicture({ item, o }: { item: FurnItem; o: IsoOpts }): ReactNo
     const slot = typeof c === 'number' ? o.mats?.[c - 1] : null;
     const def = slot ? mat(slot) : null;
     const color = c === 'lamp' ? '#fff3c8' : partColor(c, o.color, o.color2, o.color3);
-    return { color, alpha: c === 'glass' ? 0.4 : def && def.opacity < 0.99 ? Math.max(0.35, def.opacity) : 1, metal: !!def && def.metal >= 0.5 };
+    return { color, alpha: c === 'glass' || c === 'mirror' ? 0.4 : def && def.opacity < 0.99 ? Math.max(0.35, def.opacity) : 1, metal: !!def && def.metal >= 0.5 };
   });
   const proj = (q: V3): [number, number] => [dot(q, R), -dot(q, U)];
   const depth = (f: Face) => f.pts.reduce((s, q) => s + dot(q, V), 0) / f.pts.length;

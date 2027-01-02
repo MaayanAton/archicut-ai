@@ -7,6 +7,8 @@ import { richFinish } from '../materials/finish';
 import { defaultMats, furn } from './furniture';
 import { material } from './materials';
 import { sortedLevels } from './model';
+import { newRail } from './railings';
+import { STAIR_LOOKS } from './stairTools';
 
 export const WALL_DEFAULTS: Record<WallKind, { thickness: number; core: string }> = {
   exterior: { thickness: 250, core: '#d9d6cf' },
@@ -45,7 +47,8 @@ export function newFurniture(id: string, levelId: string, kind: string, p: Vec2,
   const extra: Partial<Furniture> = {
     ...(f.color3 ? { color3: f.color3 } : {}),
     ...(f.mats ? { mats: defaultMats(f) } : {}),
-    ...(f.light ? { light: { on: true, dim: 1, temp: 'warm' } } : {}),
+    ...(f.start ? { opt: { ...f.start } } : {}),
+    ...(f.light && !f.light.hidden ? { light: { on: true, dim: 1, temp: f.light.temp ?? 'warm' } } : {}),
   };
   return { id, levelId, kind, name: '', p, rot, w: f.w, d: f.d, h: f.h, elev: f.elev, color: f.color, color2: f.color2, material: f.material, phase, ...extra, ...o };
 }
@@ -70,6 +73,18 @@ export function presetOpening(id: string, wallId: string, pr: OpeningPreset, pos
     ...base, color: pr.color ?? base.color, preset: pr.id,
     ...(pr.shape && pr.shape !== 'rect' ? { shape: pr.shape } : {}), ...(pr.variant ? { variant: pr.variant } : {}), ...(pr.rise ? { rise: pr.rise } : {}),
     ...(pr.leaf ? { leaf: pr.leaf } : {}), ...(pr.glass ? { glass: pr.glass } : {}), ...(pr.depth ? { depth: pr.depth } : {}),
+    // 6.0 options (glass type, screen, divisions, leaves, frame width).
+    ...(pr.glassType ? { glassType: pr.glassType } : {}), ...(pr.screen ? { screen: pr.screen } : {}), ...(pr.screenClosed !== undefined ? { screenClosed: pr.screenClosed } : {}),
+    ...(pr.divV ? { divV: pr.divV } : {}), ...(pr.divH ? { divH: pr.divH } : {}), ...(pr.leaves ? { leaves: pr.leaves } : {}), ...(pr.frameW ? { frameW: pr.frameW } : {}), ...(pr.fold ? { fold: true } : {}),
+    ...presetDoor(pr),
+  };
+}
+
+/** 6.1: the pocket, the open amount and the leaf of a designed door. */
+export function presetDoor(pr: OpeningPreset): Partial<Opening> {
+  return {
+    ...(pr.pocket ? { pocket: pr.pocket } : {}), ...(pr.open !== undefined ? { open: pr.open } : {}), ...(pr.leafGlass ? { leafGlass: true } : {}),
+    ...(pr.leafMat ? { leafFin: richFinish(pr.leafMat, pr.leaf) } : {}),
   };
 }
 
@@ -82,7 +97,8 @@ export function riseToNext(d: BuildingData, level: Level): number {
 export function newStair(id: string, d: BuildingData, level: Level, p: Vec2, rot = 0, phase: Phase = 'new'): Stair {
   const rise = riseToNext(d, level);
   const risers = Math.max(2, Math.ceil(rise / 175));
-  return { id, levelId: level.id, shape: 'straight', p, rot, width: 1000, rise, risers, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', phase };
+  // 6.1: cast, with oak steps and a railing of bars; the plan shows the usual cut line.
+  return { id, levelId: level.id, shape: 'straight', p, rot, width: 1000, rise, risers, going: 280, landing: 1000, gap: 100, turn: 'left', cutUpper: true, color: '#cfc8bb', material: 'stone', phase, ...STAIR_LOOKS[0].look(), cutLine: true };
 }
 
 export const newColumn = (id: string, levelId: string, p: Vec2, phase: Phase = 'new'): Column => ({ id, levelId, p, w: 300, d: 300, round: false, rot: 0, height: null, color: '#cfcac0', phase });
@@ -93,11 +109,12 @@ export function newSlab(id: string, levelId: string, kind: SlabKind, pts: Vec2[]
     id, levelId, kind, pts, thickness: kind === 'ceiling' ? 200 : kind === 'balcony' ? 200 : level.slabThickness,
     top: kind === 'ceiling' ? level.ceilingHeight : 0, railing: kind === 'balcony' ? 1050 : 0,
     color: kind === 'balcony' ? '#cfc8bb' : '#d9d6cf', material: kind === 'balcony' ? 'stone' : 'concrete', phase,
+    ...(kind === 'balcony' ? { rail: newRail('glass') } : {}),
   };
 }
 
 export function newRoof(id: string, levelId: string, pts: Vec2[], level: Level, phase: Phase = 'new'): Roof {
-  return { id, levelId, shape: 'flat', pts, base: level.ceilingHeight, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', phase };
+  return { id, levelId, shape: 'flat', pts, base: level.ceilingHeight, thickness: 250, slope: 25, overhang: 0, parapet: 0, gableWalls: true, color: '#8f8a83', material: 'concrete', phase, under: { material: 'plaster', color: '#f4f2ec' }, walls: true };
 }
 
 export const rectPts = (a: Vec2, b: Vec2): Vec2[] => {
