@@ -95,6 +95,9 @@ export function Check({ checked, onChange, children }: { checked: boolean; onCha
 }
 
 export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  // The keyboard goes on inside the window (unless one of its fields has it already).
+  useEffect(() => { if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -102,7 +105,7 @@ export function Dialog({ title, children, onClose }: { title: string; children: 
   }, [onClose]);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>{title}</h2>
           <button className="btn ghost icon" onClick={onClose} aria-label="סגירה">{Icons.close}</button>

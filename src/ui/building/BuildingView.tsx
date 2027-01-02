@@ -227,10 +227,12 @@ export function BuildingView({ project }: { project: BProject }) {
 
   return (
     <div className="site-root">
-      <div className="site-tabs" role="tablist" aria-label="אזורי עבודה">
-        {TABS.map((t) => (
-          <button key={t.v} role="tab" aria-selected={tab === t.v} className={`site-tab ${tab === t.v ? 'on' : ''}`} onClick={() => setTab(t.v)}>{Icons[t.icon]}<span>{t.label}</span></button>
-        ))}
+      <div className="site-tabs">
+        <div role="tablist" aria-label="אזורי עבודה">
+          {TABS.map((t) => (
+            <button key={t.v} role="tab" aria-selected={tab === t.v} className={`site-tab ${tab === t.v ? 'on' : ''}`} onClick={() => setTab(t.v)}>{Icons[t.icon]}<span>{t.label}</span></button>
+          ))}
+        </div>
         {(tab === 'plan' || tab === 'yard') && <label className="check split-toggle hide-mobile"><input type="checkbox" checked={ui.split} onChange={(e) => useBldUi.setState({ split: e.target.checked })} /><span>תוכנית ותלת־ממד זה לצד זה</span></label>}
       </div>
       {(tab === 'plan' || tab === '3d') && (

@@ -150,7 +150,7 @@ function PrintInner({ project }: { project: Project }) {
           )}
         </aside>
         <section className="stage">
-          <div className="preview-wrap" ref={wrap}>
+          <div className="preview-wrap" ref={wrap} tabIndex={0} role="region" aria-label="תצוגה מקדימה של הדף">
             <div className="preview-page" style={{ width: sheet.paper.w * pk, height: sheet.paper.h * pk }} data-testid="print-preview">{sheet.svg}</div>
           </div>
         </section>

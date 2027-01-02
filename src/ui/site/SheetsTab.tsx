@@ -294,7 +294,7 @@ export function SheetsTab({ project, model, setData }: { project: SProject; mode
       </SitePanelAside>
       <section className="stage">
         {sheet && build ? (
-          <div className="preview-wrap" ref={wrap}>
+          <div className="preview-wrap" ref={wrap} tabIndex={0} role="region" aria-label="תצוגה מקדימה של הדף">
             <div className="preview-page sheet-page" style={{ width: paper.w * pk, height: paper.h * pk }} data-testid="sheet-preview"
               onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>{build.svg}</div>
           </div>

@@ -192,6 +192,10 @@ Nothing here is merged or published without the owner's explicit approval.
 - [x] The light meter of the studio works with the light the picture was drawn with, also while the light of the rooms is
       worked out again (`shownAt` in `render6/light/rooms.ts`); before, a room that was chosen first was far too bright for
       some seconds. Guarded by `t_v61_photo_back`.
+- [x] Reading and keyboard: a scan with axe-core (WCAG 2.1 A and AA, 15 screens, both themes) found one grey that was too
+      light for small text (`--ink-3`), project cards that only a mouse could open, and lists of tabs with a tick box inside.
+      All three repaired and guarded by `t_v61_access`. This is not a certificate of accessibility: drawing itself needs a
+      pointer. The home screen has a window about privacy (`PrivacyDialog`): what is kept, where, and what the host logs.
 - [x] A pocket door that is dragged along its wall stops where its pocket ends, and before a click the plan shows where the
       door and its pocket will be. The label of a measured room stands clear of the room's name (`clearOfName`).
 

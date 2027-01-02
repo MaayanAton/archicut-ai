@@ -227,13 +227,13 @@ export function FloorsPanel({ project, model, levelId }: { project: BProject; mo
       <span className="small muted">לחיצה על חדר (או ישירות על רצפת החדר בתוכנית או בתלת־ממד) פותחת את בחירת הריצוף שלו.</span>
       <div className="floor-list">
         {lm.rooms.map((rm) => (
-          <button key={rm.room.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([rm.room.id])} aria-label={`ריצוף ${rm.room.name}`}>
+          <button key={rm.room.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([rm.room.id])} aria-label={`ריצוף ${rm.room.name}: ${mat(rm.room.floor.material).label}`}>
             <FinishThumb f={rm.room.floor} size={30} />
             <span className="floor-row-text"><b>{rm.room.name}</b><span className="small muted">{mat(rm.room.floor.material).label}{rm.net ? '' : ' · החדר אינו סגור'}</span></span>
           </button>
         ))}
         {zones.map((z) => (
-          <button key={z.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([z.id])} aria-label={`ריצוף ${z.name}`}>
+          <button key={z.id} type="button" className="floor-row" data-testid="floor-row" onClick={() => selectInPlan([z.id])} aria-label={`ריצוף ${z.name}: ${mat(z.floor.material).label}`}>
             <FinishThumb f={z.floor} size={30} />
             <span className="floor-row-text"><b>{z.name}</b><span className="small muted">אזור רצפה · {mat(z.floor.material).label}</span></span>
           </button>

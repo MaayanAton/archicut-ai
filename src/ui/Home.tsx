@@ -4,7 +4,7 @@ import { useStore } from '../document/store';
 import { PROJECT_TYPE_LABELS, type Project, type ProjectType } from '../document/types';
 import { exportProjectsToFile, ImportError, parseProjectFile } from '../storage/storage';
 import { APP_VERSION } from '../version';
-import { CreditsDialog } from '../credits/Credits';
+import { CreditsDialog, PrivacyDialog } from '../credits/Credits';
 import { confirmDialog, Dialog, fmtDate, NumberField, ThemeButton, toast } from './common';
 import { Icons, Logo } from './icons';
 import { fileToImages, UploadError, type LoadedImage } from './imageTools';
@@ -50,7 +50,7 @@ export function Home() {
   const [newOpen, setNewOpen] = useState(false);
   const [openOpen, setOpenOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
-  const [credits, setCredits] = useState(false);
+  const [info, setInfo] = useState<'credits' | 'privacy' | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -164,11 +164,12 @@ export function Home() {
           ) : (
             <ProjectGrid projects={projects} onRename={setRenaming} onRemove={remove} />
           )}
-          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה · <button className="linkish" onClick={() => setCredits(true)}>קרדיטים ורישיונות</button></p>
+          <p className="home-foot" data-testid="app-version">ArchiCut AI · גרסה {APP_VERSION} · הפרויקטים נשמרים בדפדפן של המכשיר הזה · <button className="linkish" onClick={() => setInfo('privacy')}>פרטיות</button> · <button className="linkish" onClick={() => setInfo('credits')}>קרדיטים ורישיונות</button></p>
         </div>
       </main>
 
-      {credits && <CreditsDialog onClose={() => setCredits(false)} />}
+      {info === 'credits' && <CreditsDialog onClose={() => setInfo(null)} />}
+      {info === 'privacy' && <PrivacyDialog onClose={() => setInfo(null)} />}
       {newOpen && (
         <Dialog title="שרטוט חדש" onClose={() => setNewOpen(false)}>
           <div className="choice-list">
@@ -225,11 +226,11 @@ function ProjectGrid({ projects, onRename, onRemove }: { projects: Project[]; on
     <div className="proj-grid">
       {projects.map((p) => (
         <article key={p.id} className="proj-card">
-          <div className="thumb" onClick={() => navigate({ name: 'project', id: p.id })} role="button" aria-label={`פתיחת ${p.name}`}>
+          <div className="thumb" onClick={() => navigate({ name: 'project', id: p.id })} aria-hidden="true">
             <ProjectThumb project={p} />
           </div>
           <div className="body">
-            <div className="name" onClick={() => navigate({ name: 'project', id: p.id })} title={p.name}>{p.name}</div>
+            <button type="button" className="name" onClick={() => navigate({ name: 'project', id: p.id })} title={p.name}>{p.name}</button>
             <div className="meta">
               <span>{PROJECT_TYPE_LABELS[p.type]}</span>·<span>{fmtDate(p.updatedAt)}</span>
               {p.demo && <span className="badge">הדגמה</span>}
