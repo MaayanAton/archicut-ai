@@ -149,6 +149,26 @@ describe('light simulation', () => {
     expect(Math.abs(dull.l[2] / same.l[2] - 1)).toBeGreaterThan(0.06);
   });
 
+  it('cuts a leaf out of its card, and lets light shine through it warmer and greener than it comes back', async () => {
+    // The left half of the card is leaf, the right half is empty; the sun stands straight above, the eye above or below.
+    const n = 16, px = new Uint8Array(n * n * 4).fill(255), base: P3 = [0.2, 0.4, 0.1], trans = 0.36, E = 3, up = 1;
+    for (let i = 0; i < n * n; i++) px[i * 4 + 3] = i % n < n / 2 ? 255 : 0;
+    const at = (x: number, side: number) => {
+      const card = side === up ? quad([-1000, -1000, 0], [1000, -1000, 0], [1000, 1000, 0], [-1000, 1000, 0], 0) : quad([-1000, -1000, 0], [-1000, 1000, 0], [1000, 1000, 0], [1000, -1000, 0], 0);
+      const s = sceneOf(card, { mats: [{ base, spec: 0, trans, tex: 0, flags: MAT.LEAF | MAT.CUT }], sun: { dir: [0, 0, 1], e: [E, E, E] } });
+      s.uv.set(side === up ? [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1] : [0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0]);
+      s.texInfo = new Int32Array([0, n, n, 0]); s.texPx = px;
+      return shoot(s, look([x, 0, side * 2000], [x, 0, 0], 8, 0.02), 16, 3);
+    };
+    const empty = await at(500, up), lit = await at(-500, up), through = await at(-500, -up);
+    expect(empty.back[0]).toBeCloseTo(1, 3); expect(empty.l[1]).toBe(0);
+    expect(lit.back[0]).toBe(0);
+    base.forEach((c, i) => {
+      expect(lit.l[i]).toBeCloseTo((c * (1 - trans) * E) / Math.PI, 3);
+      expect(through.l[i]).toBeCloseTo((c * [1.25, 1.15, 0.55][i] * trans * E) / Math.PI, 3);
+    });
+  });
+
   describe('light at points in space', () => {
     /** Mean light and its first moment (per colour x y z) at each point. */
     const bake = async (s: TraceScene, pts: number[][], n = 256, cell = 200) => {

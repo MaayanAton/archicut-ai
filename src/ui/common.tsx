@@ -125,11 +125,15 @@ export function confirmDialog(title: string, text: string, ok = 'אישור', da
   return new Promise((resolve) => useUi.setState({ confirm: { title, text, ok, danger, resolve } }));
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null, toastNo = 0;
 export function toast(msg: string) {
   useUi.setState({ toast: msg });
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => useUi.setState({ toast: null }), 3500);
+  toastTimer = null;
+  const mine = ++toastNo;
+  // Its time counts from when it can be seen: a page that is busy drawing (or hidden) would otherwise use it up.
+  const seen = () => { if (mine === toastNo) toastTimer = setTimeout(() => useUi.setState({ toast: null }), 3500); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(seen)); else seen();
 }
 
 export function UiLayer() {

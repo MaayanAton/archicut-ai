@@ -41,6 +41,7 @@ import { Balance } from './balance';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { pause } from './breath';
 import { Programs } from './programs';
+import { takeApart, viewOpened } from './release';
 
 export interface EnvSettings {
   landscape: LandscapeId;
@@ -150,6 +151,7 @@ export type LitLamp = LampDef & { rgb: [number, number, number] };
 
 export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
+  private readonly closed: () => void;
   readonly scene = new THREE.Scene();
   readonly far = new THREE.Scene();
   readonly farCam = new LensCamera(45, 1, 1000, 6e7);
@@ -228,6 +230,7 @@ export class VizEngine {
 
   constructor(opts: { preserve?: boolean } = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: opts.preserve ?? true, powerPreference: 'high-performance' });
+    this.closed = viewOpened();
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -1402,6 +1405,8 @@ export class VizEngine {
     setGlow(1, 1, [1, 1, 1]);
     for (const l of this.windowLights) l.dispose();
     this.wide.dispose();
+    this.closed();
+    takeApart(this.scene); takeApart(this.far);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }

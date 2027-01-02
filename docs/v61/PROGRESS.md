@@ -163,6 +163,27 @@ Nothing here is merged or published without the owner's explicit approval.
       dropped frames on a slow computer. Works in the offline file too.
 - [x] The strip of the hour keeps to the part of the view that no panel covers (`.hud-area`).
 
+## Stage 8: documents, review, checks
+- [x] Guide (`docs/guide-he.md`): chapters for 6.1, questions and answers, lists of everything new in 6.0 and 6.1, lesson 13 that
+      the suite `t_v61_lesson` follows step by step in the app, the demo house of 6.1, limits as they are now.
+- [x] Demo and template "בית משפחה עם גג מעוגל וכיפת זכוכית" (`building/demo61.ts`): added once (meta `seeded-v61-demos`), by
+      the app's own functions. Sample values only.
+- [x] Pictures of all demos and templates looked at, by day and by night, in the view and in the render; what was found was
+      repaired: cover of made beds, twelve wallpapers drawn anew, cushions, hedges, kerbs, arches, garden furniture in
+      detail, pictures on walls, green light beside lawns (`calm()` in the tracer and in the light of rooms), light through
+      thick curtains (`render6/light/cloth.ts`).
+- [x] Buildings of a site can be shown as houses in detail (`town/dress.ts`, `DressPanel`): only their look; size, height and
+      place stay, and a building of an older project stays a plain body until it is asked for.
+- [x] Automatic furnishing: no cupboard before a window, nothing in the way of a door, curtains that stand open, and bathrooms
+      with free space before every fitting (`furnish6.ts`, `baths61.test.ts`: 67 of 70 sizes are complete).
+- [x] Angles to take pictures from: small rooms from their door, halls that show their stair, no wall or door at the edge, a
+      raised camera where a hedge hides the garden (`building/{framing,viewpoints}.ts`, `photo/angles.ts`).
+- [x] Depth: what lies on the ground is moved by a fixed step only (`ON_GROUND` in `site/three.ts`, `NEARER` in
+      `render6/land/view.ts`). A factor of the slope drew upright sides of beds through walls, and lawns over doorsteps.
+      Guarded by `site/covered.test.ts`. Pieces of a wall overlap by half a millimetre (`LAP`), the end bars of a glass roof
+      stand before the wall (`PROUD`).
+- [x] The plan opens on the house itself, at a size that can be read; Esc ends the walk and gives the former view back.
+
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
 It is not part of the build.

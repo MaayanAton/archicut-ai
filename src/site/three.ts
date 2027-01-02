@@ -32,6 +32,7 @@ import { hiddenStrip, inYard, stonesOf, yardMesh } from '../town/yardMesh';
 import { loadModels, modelNow, viewLook } from '../library/store';
 import type { QualityMode } from '../render6/quality';
 import { breathe } from '../render6/breath';
+import { stays, viewOpened } from '../render6/release';
 import { detailGroup } from '../render6/models';
 import { designsIn, homeOf, NO_SOLID } from './homeItems';
 
@@ -453,6 +454,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   }
   if (s.surfaces.length) addSurfaces(g, id, s, t, step, layer, !!veg);
   if (veg?.fresh) return g;
+  stays(g);
   if (veg) groupCache6.set(s, { key: vkey, g });
   else groupCache.set(s, g);
   return g;
@@ -612,9 +614,10 @@ export function setupLights(scene: THREE.Scene, c: THREE.Vector3, R: number, sun
 
 /** Renders a still image of the site (for submission sheets). Returns a PNG data URL, or null without WebGL. */
 export function renderSnapshot(d: SiteData, model: SiteModel, view: 'iso' | 'persp', pxW: number, pxH: number): string | null {
-  let renderer: THREE.WebGLRenderer;
+  let renderer: THREE.WebGLRenderer, closed = () => {};
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    closed = viewOpened();
   } catch {
     return null;
   }
@@ -653,6 +656,7 @@ export function renderSnapshot(d: SiteData, model: SiteModel, view: 'iso' | 'per
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL('image/png');
   } finally {
+    closed();
     renderer.dispose();
     renderer.forceContextLoss();
   }

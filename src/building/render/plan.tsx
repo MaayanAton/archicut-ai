@@ -381,7 +381,9 @@ export function renderBuildingPlan(dd: BuildingData, m: BuildingModel, levelId: 
     // Labels shrink to fit narrow rooms (down to a readable minimum), so neighbouring names do not run together.
     const xs = r.net.map((q) => q.x);
     const roomW = ((Math.max(...xs) - Math.min(...xs)) * ctx.k) / ctx.pu - 1.5;
-    const f = Math.max(0.5, Math.min(1, roomW / Math.max(r.room.name.length * 2.6 * 0.56, fmtArea(r.area).length * 2.1 * 0.55)));
+    const fits = roomW / Math.max(r.room.name.length * 2.6 * 0.56, fmtArea(r.area).length * 2.1 * 0.55), f = Math.max(0.5, Math.min(1, fits));
+    // 6.1: a plan seen from far away on the screen would be one dark heap of names.
+    if (ctx.screen && fits < 0.3 && !sel.has(r.room.id)) continue;
     nodes.push(<Txt key={`rl${r.room.id}`} p={r.center} ctx={ctx} size={2.6 * f} bold color={sel.has(r.room.id) ? SEL : '#1f2328'}>{r.room.name}</Txt>);
     if (r.room.showArea) nodes.push(<Txt key={`ra${r.room.id}`} p={v2(r.center.x, r.center.y - (3.6 * f * ctx.pu) / ctx.k)} ctx={ctx} size={2.1 * f} color="#3d4248">{fmtArea(r.area)}</Txt>);
   }

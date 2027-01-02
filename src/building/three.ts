@@ -19,6 +19,7 @@ import { waterMaterial } from '../render6/water';
 import { lampGlow } from '../render6/light/glow';
 import { lawnOf, type Lawn } from '../render6/land/lawn';
 import { roofTiles, tileDetail } from '../render6/roof';
+import { stays, viewOpened } from '../render6/release';
 
 // ---------------------------------------------------------------- 6.0 look
 
@@ -448,7 +449,7 @@ export function solidGroup(s: BSolid): THREE.Group {
   if (tiles) { tiles.mesh.userData.id = s.id; tiles.mesh.castShadow = tiles.mesh.receiveShadow = true; group.add(tiles.mesh); }
   if (bV6.fresh) return group;
   if (groupCache.size > 4000) { for (const [k, g] of groupCache) { groupCache.delete(k); g.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); if (groupCache.size < 2500) break; } }
-  groupCache.set(key, group);
+  groupCache.set(key, stays(group));
   return group;
 }
 
@@ -591,9 +592,10 @@ export function snapshotCamera(c: THREE.Vector3, R: number, aspect: number, orth
 
 /** Renders a still image of the building (for submission sheets). Returns a PNG data URL, or null without WebGL. */
 export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: ViewPreset, pxW: number, pxH: number, o: View3DOpts, ortho = view !== 'persp', extra: { rich?: boolean; jpeg?: number; focus?: { minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }; dir?: [number, number, number]; /** 6.1: another drawing of some solids (null: the usual one). */ solid?: (s: BSolid) => THREE.Object3D | null; /** 6.1: what stands around the house, with its own ground (missing: plain ground). */ around?: THREE.Object3D[]; sun?: { az: number; alt: number } } = {}): string | null {
-  let renderer: THREE.WebGLRenderer;
+  let renderer: THREE.WebGLRenderer, closed = () => {};
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    closed = viewOpened();
   } catch {
     return null;
   }
@@ -630,6 +632,7 @@ export function renderBSnapshot(d: BuildingData, model: BuildingModel, view: Vie
     renderer.render(scene, camera);
     return extra.jpeg ? renderer.domElement.toDataURL('image/jpeg', extra.jpeg) : renderer.domElement.toDataURL('image/png');
   } finally {
+    closed();
     renderer.dispose();
     renderer.forceContextLoss();
     setBuildingLook(was, sky, lite);

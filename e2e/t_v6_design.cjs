@@ -91,7 +91,7 @@ const OUT = process.env.SHOTS || '';
     pics += (await dlg.locator('.tpl6-card img').evaluateAll((l) => l.filter((i) => i.naturalWidth > 100))).length;
   }
   check(total === 15, `the gallery has 15 templates: 14 of 6.0 and the house of 6.1 (${total})`);
-  check(pics === 14, `every template has a picture rendered from its project (${pics})`);
+  check(pics === total, `every template has a picture rendered from its project (${pics})`);
   check((await dlg.innerText()).includes('תכנון רעיוני בלבד'), 'the neighbourhood templates say they are concept planning only');
   if (OUT) await dlg.screenshot({ path: `${OUT}/templates.png` });
   await dlg.getByTestId('tpl-compound').getByRole('button', { name: /פרויקט חדש מהתבנית/ }).click();

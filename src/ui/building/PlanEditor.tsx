@@ -479,7 +479,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
         {drafting && (LENGTH_TOOLS.has(tool.t) || ms.typed) && <LengthEntry inputRef={lenRef} onEnter={typedLength} />}
         {tool.t === 'furniture' && <span style={{ marginInlineStart: 'auto' }}>{designById(tool.model)?.label ?? furn(tool.kind).label} · סיבוב {ui.presets.furnRot}°</span>}
       </div>
-      <PanZoomCanvas box={box} wide={wide} fitKey={`${project.id}-${levelId}`} margin={36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
+      <PanZoomCanvas box={box} wide={wide} fitKey={`${project.id}-${levelId}`} margin={noM ? 44 : 36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
         label={<span>{level.name} · {d.renovation ? ({ existing: 'מצב קיים', demolition: 'תוכנית הריסה', proposed: 'מצב מוצע', compare: 'השוואה' } as const)[ui.state] : 'תוכנית'}</span>} />
       {calib && <CalibrateDialog meas={dist(calib[0], calib[1])} onClose={() => setCalib(null)} onSave={(mm) => {
         const bg = level.background;

@@ -41,6 +41,19 @@ the card at all, so a long one cannot reset it, and the picture is the same on e
 
 The engine and the render never change the model: no size, shape or position is changed for the look.
 
+### Rules that are easy to break
+
+- **Things on the ground** are moved towards the camera by a fixed step (`ON_GROUND` in `site/three.ts`, `NEARER` in
+  `render6/land/view.ts`), never by `polygonOffsetFactor`: that multiplies with the slope, and upright sides seen along
+  themselves are then drawn through walls.
+- **Pieces of one wall** overlap by half a millimetre (`LAP` in `building/three.ts`); edges that only touch leave pinholes.
+  Bars of a glass roof at its ends stand 6 mm before the wall (`PROUD` in `building/roofShell.ts`).
+- **Shared things** (materials, textures, groups that are kept for the next view) must not hold on to a closed view:
+  `render6/release.ts`. A renderer is opened with `viewOpened()`, a group that is kept is marked with `stays()`.
+- **Long work** pauses only with `render6/breath.ts`: timers of a tab that is not seen run once a second or once a minute.
+- **Green light** beside lawns is calmed in the tracer (`calm()` in `native/tracer.c`) and in the light of rooms, so white
+  walls stay white.
+
 ## Native parts
 
 `native/*.c` are compiled by `native/build.sh` (clang, wasm-ld) into `*.wasm.ts` (base64 inside TypeScript), so the site

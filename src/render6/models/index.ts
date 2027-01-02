@@ -22,6 +22,7 @@ import { modelNow, viewLook } from '../../library/store';
 import { designGroup } from './design';
 import { linenNow } from '../../library/cloth';
 import { LIGHTS, strips } from './lights61';
+import { stays } from '../release';
 
 const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61, ...BATH61, ...HOME61, ...OUTDOOR, ...SPA, ...GARDEN61, ...LIGHTS };
 
@@ -54,7 +55,7 @@ function place(g: THREE.Group, f: Furniture, levelZ: number): THREE.Group {
 }
 function kept(key: string, g: THREE.Group): THREE.Group {
   if (cache.size > 1500) { for (const [k, v] of cache) { cache.delete(k); drop(v); if (cache.size < 1000) break; } }
-  cache.set(key, g);
+  cache.set(key, stays(g));
   return g;
 }
 /** The shapes of the designs are shared by all items that show them, so they stay. */
