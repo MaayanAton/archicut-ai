@@ -224,8 +224,15 @@ function chain(tch: Touch | null, p: Vec2, z0: number, z1: number): number[] {
   return out;
 }
 
-/** Top, bottom and sides of a prism (with holes, and with linear top / bottom heights for sloped roofs). */
-function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1, tch: Touch | null = null) {
+/**
+ * How far the faces of a wall go on past their edges where they are drawn, mm. Where a face meets others that are divided
+ * elsewhere (the ceiling, the floor, a band of tiles, the curve of a roof), a graphics card leaves pinholes along the
+ * edge, and the bright sky shines through them as white dots.
+ */
+const LAP = 0.5;
+
+/** Top, bottom and sides of a prism (with holes, and with linear top / bottom heights for sloped roofs). lap: see LAP. */
+function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1, tch: Touch | null = null, lap = 0) {
   if (tch && !solidPiece(pr)) tch = null;
   let poly = pr.poly;
   if (poly.length < 3) return;
@@ -303,7 +310,8 @@ function prismInto(pr: Extract<BPrim, { t: 'prism' }>, out: Buckets, index = -1,
       for (const w of openParts(tch, index, p, q, { b0: zb[ip], t0: zt[ip], b1: zb[iq], t1: zt[iq] })) {
         const cp = chain(tch, p, w.b0, w.t0), cq = chain(tch, q, w.b1, w.t1);
         const pos: number[] = [], uvs: number[] = [];
-        const put = (onQ: boolean, z: number) => { const o = onQ ? q : p; pos.push(o.x, o.y, z); if (tS) uvs.push(...uvOf(tS, onQ ? sq : sp, z)); };
+        const put = (onQ: boolean, z: number) => { const o = onQ ? q : p, k = onQ ? lap : -lap; pos.push(o.x + ex * k, o.y + ey * k, z); if (tS) uvs.push(...uvOf(tS, (onQ ? sq : sp) + k, z)); };
+        if (lap) for (const c of [cp, cq]) { c[0] -= lap; c[c.length - 1] += lap; }
         // A ladder of triangles between the two vertical edges.
         let a = 0, b = 0;
         while (a < cp.length - 1 || b < cq.length - 1) {
@@ -387,7 +395,7 @@ export function solidGroup(s: BSolid): THREE.Group {
   const tch = touching(s.prims), tiles = bV6.on && s.type === 'roof' ? roofTiles(s.prims, bV6.fresh) : null;
   for (const [i, own] of s.prims.entries()) {
     const pr = tiles?.under.get(i) ?? own;
-    if (pr.t === 'prism') prismInto(pr, out, i, tch);
+    if (pr.t === 'prism') prismInto(pr, out, i, tch, bV6.on && pr.role === 'wall' ? LAP : 0);
     else {
       const h = pr.z1 - pr.z0;
       if (h <= 0 || pr.r <= 0) continue;

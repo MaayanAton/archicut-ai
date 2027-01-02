@@ -146,11 +146,17 @@ function boxUV(geo: THREE.BufferGeometry, f: FinishLike): THREE.BufferGeometry {
   return g;
 }
 
-/** A finish material for surfaces that lie on the ground: drawn a little in front of the ground under them. */
+/**
+ * Surfaces that lie on the ground are drawn a few steps of depth in front of the ground under them. Never more with the
+ * slope (polygonOffsetFactor): the side of a flower bed seen along itself has no end of slope, and it showed as a thin
+ * line through the walls before it; and a lawn covered the doorsteps and the feet of what stands on it.
+ */
+export const ON_GROUND = { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -6 };
+/** A finish material for surfaces that lie on the ground. */
 const offsetMats = new WeakMap<THREE.Material, THREE.Material>();
 function offsetMaterial(base: THREE.Material): THREE.Material {
   let hit = offsetMats.get(base);
-  if (!hit) { hit = base.clone(); if (hit instanceof SurfaceMaterial) hit.broad(); hit.polygonOffset = true; hit.polygonOffsetFactor = -2; hit.polygonOffsetUnits = -2; offsetMats.set(base, hit); }
+  if (!hit) { hit = base.clone(); if (hit instanceof SurfaceMaterial) hit.broad(); Object.assign(hit, ON_GROUND); offsetMats.set(base, hit); }
   return hit;
 }
 
@@ -257,7 +263,7 @@ function addSurfaces(g: THREE.Group, id: string, s: ElementSolids, t: TerrainMod
 const groundMats = new Map<string, THREE.Material>();
 function groundMaterial(color: string): THREE.Material {
   let m = groundMats.get(color);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); groundMats.set(color, m); }
+  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...ON_GROUND }); groundMats.set(color, m); }
   return m;
 }
 

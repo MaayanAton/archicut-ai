@@ -10,6 +10,9 @@ import { FURN_CATEGORIES, defaultMats, furn } from './furniture';
 /** What stands with its back to a wall keeps its back in place when its depth changes; the rest keeps its middle. */
 const BACK = /^(sofa|bed-(?!bench)|headboard|wardrobe|dresser|nightstand|tv-unit|sideboard|bookcase|wall-|shelf|desk|work-desk|vanity|bath-cabinet|mirror|sconce|poster|garden-sofa)/;
 
+/** A design that stands on the floor does so also as an item that usually hangs on the wall (a ladder for towels). */
+export const standing = (kind: string, x: Design | null | undefined) => !!x && furn(kind).mount === 'wall' && (furn(x.kinds[0]).mount ?? 'floor') === 'floor';
+
 /** The patch that gives an item a design, or its basic shape back (null). A size that was changed by hand stays. */
 export function withDesign(f: Furniture, x: Design | null): Partial<Furniture> {
   const it = furn(f.kind), old = designOf(f), was = old ? designSize(old) : it;
@@ -24,6 +27,7 @@ export function withDesign(f: Furniture, x: Design | null): Partial<Furniture> {
   }
   // What hangs from the ceiling stays attached to it.
   if (it.mount === 'ceiling' && size.h !== f.h) out.elev = Math.max(0, f.elev + f.h - size.h);
+  if (standing(f.kind, x)) out.elev = 0; else if (standing(f.kind, old)) out.elev = it.elev;
   return out;
 }
 

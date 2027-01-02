@@ -10,7 +10,7 @@ import { alsoAwait } from '../../surface/store';
 import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
 import type { Land } from './land';
-import { landMatrix, type FarLand, type LandPlace } from './view';
+import { landMatrix, NEARER, type FarLand, type LandPlace } from './view';
 import { breathe } from '../breath';
 import { SHADE } from '../wideShadow';
 
@@ -236,6 +236,7 @@ void main() {
   vSun = (sunBox * w).xy;
 #endif
   gl_Position = projectionMatrix * viewMatrix * w;
+  ${NEARER}
 }`;
 const shadeFrag = (n: number) => /* glsl */ `
 precision highp float;
@@ -355,7 +356,7 @@ export class Trees {
       x.matrixAutoUpdate = false; x.matrix.copy(M); x.frustumCulled = false; x.name = name; x.renderOrder = order; x.userData.viewOnly = true;
       to.add(x); this.bin.push(m);
     };
-    const shade = (real: boolean) => new THREE.ShaderMaterial({ vertexShader: shadeVert(n), fragmentShader: shadeFrag(n), defines: real ? { REAL: '' } : {}, uniforms: { ...uniforms, sunBox: { value: sunBox } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const shade = (real: boolean) => new THREE.ShaderMaterial({ vertexShader: shadeVert(n), fragmentShader: shadeFrag(n), defines: real ? { REAL: '' } : {}, uniforms: { ...uniforms, sunBox: { value: sunBox } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
     const cards = () => { const m = new THREE.ShaderMaterial({ vertexShader: treeVert(n), fragmentShader: treeFrag(n), uniforms, side: THREE.DoubleSide }); m.alphaToCoverage = true; return m; };
     const rest = list.slice(real), out = rest.filter((t) => !t.flat), home = rest.filter((t) => t.flat);
     if (out.length) add(out, cards(), this.far, 'far-trees', 1);

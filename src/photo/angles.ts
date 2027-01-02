@@ -42,20 +42,37 @@ export function fromGround(pts: Vec2[], w: Whole, air: Air, turn: number): { eye
   const a = Math.atan2(w.front.y, w.front.x) + (turn * Math.PI) / 180, o = v2(Math.cos(a), Math.sin(a)), t = v2(-o.y, o.x), high = Math.max(2600, w.top - w.ground);
   const side = pts.map((p) => (p.x - w.c.x) * t.x + (p.y - w.c.y) * t.y), deep = pts.map((p) => (p.x - w.c.x) * o.x + (p.y - w.c.y) * o.y), mid = (Math.min(...side) + Math.max(...side)) / 2, face = Math.max(...deep);
   let best: { eye: Point3; target: Point3; mm: number; free: number } | null = null;
-  for (const mm of [32, 28, 24, 20, 17]) {
-    const far = Math.max(...pts.map((_, i) => deep[i] + Math.abs(side[i] - mid) / (wide(mm) * 0.84)), face + high / (1.24 * tall(mm)), face + 5000), x = w.c.x + o.x * far + t.x * mid, y = w.c.y + o.y * far + t.y * mid, z = air.ground(x, y) + EYE;
-    // The ground takes the lower fifth of the picture, where the house begins.
-    const at = far - face, mitte: Point3 = [w.c.x + o.x * face + t.x * mid, w.c.y + o.y * face + t.y * mid, w.ground + 2 * tall(mm) * at * 0.29];
-    if (!air.free(x, y, z, 400)) continue;
-    let n = 0, clear = 0;
-    for (const up of [z, w.ground + high * 0.7]) for (const s of [-0.7, 0, 0.7]) for (let k = 0.06; k < 0.9; k += 0.06) {
-      const q = mid + s * (Math.max(...side) - mid);
-      n++;
-      if (air.free(x + (w.c.x + o.x * face + t.x * q - x) * k, y + (w.c.y + o.y * face + t.y * q - y) * k, z + (up - z) * k, 120)) clear++;
+  // At eye level, and where a hedge or a wall would hide the garden and the foot of the house, as from a tall tripod.
+  for (const [up, less] of [[EYE, 0], [3300, 0.06], [4800, 0.1]]) {
+    if (best && best.free > 0.72) break;
+    for (const mm of [32, 28, 24, 20, 17]) {
+      const far = Math.max(...pts.map((_, i) => deep[i] + Math.abs(side[i] - mid) / (wide(mm) * 0.84)), face + high / (1.24 * tall(mm)), face + 5000), x = w.c.x + o.x * far + t.x * mid, y = w.c.y + o.y * far + t.y * mid, z = air.ground(x, y) + up;
+      // The ground takes the lower fifth of the picture, where the house begins.
+      const at = far - face, mitte: Point3 = [w.c.x + o.x * face + t.x * mid, w.c.y + o.y * face + t.y * mid, w.ground + 2 * tall(mm) * at * 0.29];
+      if (!air.free(x, y, z, 400)) continue;
+      const to = (s: number) => { const q = mid + s * (Math.max(...side) - mid); return [w.c.x + o.x * face + t.x * q - x, w.c.y + o.y * face + t.y * q - y]; };
+      let n = 0, clear = 0, low = 0;
+      for (const h of [z, w.ground + high * 0.7]) for (const s of [-0.7, 0, 0.7]) for (let k = 0.06; k < 0.9; k += 0.06) {
+        const [dx, dy] = to(s);
+        n++;
+        if (air.free(x + dx * k, y + dy * k, z + (h - z) * k, 120)) clear++;
+      }
+      // What stands on the first half of the way: does it only cover ground at the lower edge of the picture, or the house?
+      const edge = Math.min(0, (mitte[2] - z) / at - tall(mm) * 0.94) * at, foot = w.ground + 300 - z;
+      for (const s of [-0.9, -0.45, 0, 0.45, 0.9]) {
+        const [dx, dy] = to(s);
+        let hit = 0;
+        for (let k = 250 / at; k < 0.55 && hit < 1; k += 250 / at) {
+          const px = x + dx * k, py = y + dy * k, over = air.ground(px, py) + 905;
+          if (!air.free(px, py, Math.max(over, z + foot * k), 60)) hit = 1;
+          else if (!hit && k < 0.47 && !air.free(px, py, Math.max(over, z + edge * k), 60)) hit = 0.35;
+        }
+        low += hit / 5;
+      }
+      const r = { eye: [Math.round(x), Math.round(y), Math.round(z)] as Point3, target: mitte.map(Math.round) as Point3, mm, free: clear / n - 0.45 * low - less };
+      if (r.free > 0.93) return r;
+      if (!best || r.free > best.free + 0.04) best = r;
     }
-    const r = { eye: [Math.round(x), Math.round(y), Math.round(z)] as Point3, target: mitte.map(Math.round) as Point3, mm, free: clear / n };
-    if (r.free > 0.93) return r;
-    if (!best || r.free > best.free + 0.04) best = r;
   }
   return best;
 }

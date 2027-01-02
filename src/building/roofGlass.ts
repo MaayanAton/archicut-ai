@@ -3,10 +3,11 @@
 
 import { type Vec2, v2 } from '../geometry/vec';
 import { boxesMeet, difference, intersection } from '../geometry/polybool';
-import { pointInPoly, polyArea } from '../site/poly';
+import { distToPolyline, pointInPoly, polyArea } from '../site/poly';
 import { linAt, type Lin } from '../site/prims';
 import type { Roof, RoofForm, RoofGlass, RoofWindow } from './types';
 import { roofFrame, type RoofGeom, type RoofPrim } from './roofs';
+import { PROUD } from './roofShell';
 
 export const ROOF_GLASS: RoofGlass = { part: 'all', share: 0.5, type: 'clear', bar: '#e9eaeb', barW: 60, stepA: 1200, stepB: 1500 };
 
@@ -74,7 +75,7 @@ export function glazeRoof(r: Roof, form: RoofForm, g: RoofGeom): RoofGeom {
   const pane = [Math.min(0.5, 16 / t), Math.min(0.9, 40 / t)], bar = Math.min(0.96, 150 / t);
   const glassOf = (p: RoofPrim, poly: Vec2[], holes?: Vec2[][]): RoofPrim => ({ poly, holes, z0: mix(p.z1, p.z0, pane[1]), z1: mix(p.z1, p.z0, pane[0]), part: 'glass', ...glassLook(gl) });
   const barOf = (p: RoofPrim, poly: Vec2[], id: string): RoofPrim => ({ poly, z0: mix(p.z1, p.z0, bar), z1: mix(p.z1, p.z0, -Math.min(0.2, 10 / t)), part: 'bar', color: gl.bar, on: { id, T: p.z1 } });
-  const out: RoofPrim[] = [], area: Vec2[][] = [];
+  const out: RoofPrim[] = [], area: Vec2[][] = [], onEdge = (q: Vec2) => distToPolyline(q, g.outline, true) < 1;
   for (const p of g.prims) {
     if (p.part !== 'roof') { out.push(p); continue; }
     const parts = region ? intersection(p.poly, region) : [{ outer: p.poly, holes: [] as Vec2[][] }];
@@ -93,6 +94,8 @@ export function glazeRoof(r: Roof, form: RoofForm, g: RoofGeom): RoofGeom {
         if (l < 1) continue;
         const n = v2(-(b.y - a.y) / l, (b.x - a.x) / l), w = bw / Math.hypot(1, p.z1.cx * n.x + p.z1.cy * n.y);
         bars.push([a, b, v2(b.x + n.x * w, b.y + n.y * w), v2(a.x + n.x * w, a.y + n.y * w)]);
+        // At the edge of the roof it stands a little before the wall under it.
+        if (onEdge(a) && onEdge(b) && onEdge(v2((a.x + b.x) / 2, (a.y + b.y) / 2))) out.push(barOf(p, [v2(a.x - n.x * PROUD, a.y - n.y * PROUD), v2(b.x - n.x * PROUD, b.y - n.y * PROUD), b, a], pane0));
       }
       const nu = Math.max(1, Math.round((u11 - u00) / Math.max(300, gl.stepA))), nv = Math.max(1, Math.round((v11 - v00) / Math.max(300, gl.stepB)));
       for (let i = 1; i < nu; i++) { const x = u00 + ((u11 - u00) * i) / nu; bars.push(band(U, x - bw / 2, x + bw / 2, q.outer[0])); }

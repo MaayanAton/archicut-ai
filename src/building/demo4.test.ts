@@ -83,7 +83,7 @@ describe('4.0 demos in the app', () => {
     expect(v4.length).toBe(4);
     expect(v4.map((p) => p.type).sort()).toEqual(['building', 'building', 'building', 'site']);
     for (const p of v4) { expect(p.demo).toBe(true); expect(p.name).toMatch(/^הדגמה 4\.0: /); }
-    const all = demoProjects().sort((a, b) => b.updatedAt - a.updatedAt).filter((p) => !p.name.startsWith('הדגמה 6.0'));
+    const all = demoProjects().sort((a, b) => b.updatedAt - a.updatedAt).filter((p) => !p.name.startsWith('הדגמה 6.'));
     expect(all.slice(0, 4).every((p) => p.name.startsWith('הדגמה 4.0'))).toBe(true);
     for (const p of v4) if (p.type === 'building') expect(p.data.info.projectTitle).toContain('הדגמה לימודית');
   });

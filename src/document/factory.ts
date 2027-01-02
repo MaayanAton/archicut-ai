@@ -7,6 +7,7 @@ import { DEMO_APARTMENT_NAME, DEMO_HOUSE_NAME, DEMO_RENOVATION_NAME, demoApartme
 import { DEMO4_APARTMENT_NAME, DEMO4_HOUSE_NAME, DEMO4_SHOWROOM_NAME, demoLuxuryHouse, demoModernApartment, demoShowroom } from '../building/demo4';
 import { DEMO4_PARK_NAME, demoGrandParkData } from '../site/demo4';
 import { DEMO6_SEASIDE_NAME, demoSeasideHouse } from '../building/demo6';
+import { DEMO61_FAMILY_NAME, demoFamilyHouse } from '../building/demo61';
 import type { BuildingData } from '../building/types';
 import type { DrawingData, DrawingElement, PrintSettings, Project, ProjectType, TitleBlock } from './types';
 
@@ -114,8 +115,8 @@ export function demoProjects(): Project[] {
   // The newest demos are made last so that they come first on the home screen.
   const b3 = demoBuildingProjects();
   const v4 = demoV4Projects();
-  const v6 = demoV6Projects();
-  return [...v6, ...v4, ...b3, mk(demoParkProject(), 0), mk(proj, 1000), mk(cube, 2000), mk(cyl, 3000), mk(cone, 4000), mk(draw, 5000)];
+  const v6 = demoV6Projects(), v61 = demoV61Projects();
+  return [...v61, ...v6, ...v4, ...b3, mk(demoParkProject(), 0), mk(proj, 1000), mk(cube, 2000), mk(cyl, 3000), mk(cone, 4000), mk(draw, 5000)];
 }
 
 /** The site-planning demonstration: "פארק ציבורי לדוגמה", 60 × 40 m, with sample values only. */
@@ -176,17 +177,17 @@ export function demoV4Projects(): Project[] {
 
 /** The demonstrations of version 6.0 (realistic visualisation): each one a real, editable project with its saved
  *  cameras, landscape and time of day. Sample values only, clearly labelled as demos. */
-export function demoV6Projects(): Project[] {
-  const now = Date.now();
-  const list: [string, (id: () => string) => BuildingData, PrintSettings['paper']][] = [
-    [DEMO6_SEASIDE_NAME, demoSeasideHouse, 'A3'],
-  ];
-  return list.map(([name, make, paper], i) => {
-    const p = newProject('building', name);
-    if (p.type !== 'building') return p;
-    p.data = make(uid);
-    p.print = { ...p.print, paper, orientation: 'landscape', scale: 100, blackWhite: false };
-    p.titleBlock = { ...p.titleBlock, title: p.data.info.projectTitle };
-    return { ...p, demo: true, createdAt: now + 190 - i * 10, updatedAt: now + 190 - i * 10 };
-  });
+export const demoV6Projects = (): Project[] => [houseDemo(DEMO6_SEASIDE_NAME, demoSeasideHouse, 190)];
+
+/** The demonstration of version 6.1: a family house in its street, with what 6.1 added. */
+export const demoV61Projects = (): Project[] => [houseDemo(DEMO61_FAMILY_NAME, demoFamilyHouse, 220)];
+
+/** later: how much (ms) after the other demos it counts as made, so that the newest come first on the home screen. */
+function houseDemo(name: string, make: (id: () => string) => BuildingData, later: number): Project {
+  const p = newProject('building', name), at = Date.now() + later;
+  if (p.type !== 'building') return p;
+  p.data = make(uid);
+  p.print = { ...p.print, paper: 'A3', orientation: 'landscape', scale: 100, blackWhite: false };
+  p.titleBlock = { ...p.titleBlock, title: p.data.info.projectTitle };
+  return { ...p, demo: true, createdAt: at, updatedAt: at };
 }

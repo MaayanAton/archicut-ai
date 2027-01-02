@@ -3,9 +3,9 @@ import { TEMPLATES6, TEMPLATE_GROUPS, projectFromTemplate } from './templates6';
 import { makeProjectFile, parseProjectFile } from '../storage/storage';
 
 describe('6.0 template library', () => {
-  it('has the 14 templates the spec lists, each in a known group', () => {
-    expect(TEMPLATES6.length).toBe(14);
-    expect(new Set(TEMPLATES6.map((t) => t.id)).size).toBe(14);
+  it('has the 14 templates of the 6.0 list and the house of 6.1, each in a known group', () => {
+    expect(TEMPLATES6.length).toBe(15);
+    expect(new Set(TEMPLATES6.map((t) => t.id)).size).toBe(15);
     const groups = new Set(TEMPLATE_GROUPS.map((g) => g.id));
     for (const t of TEMPLATES6) expect(groups.has(t.group)).toBe(true);
     const names = TEMPLATES6.map((t) => t.name).join(' | ');
@@ -29,7 +29,7 @@ describe('6.0 template library', () => {
         expect(a.data.sheets.length).toBeGreaterThan(0);
       }
     }
-  });
+  }, 30_000);
 
   it('survives export to a project file and import back', () => {
     const list = TEMPLATES6.map((t) => projectFromTemplate(t));

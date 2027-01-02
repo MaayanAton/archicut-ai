@@ -15,6 +15,7 @@ import * as bStairs from '../building/stairs';
 import { STAIR_LOOKS } from '../building/stairTools';
 import * as demo4 from '../building/demo4';
 import * as demo6 from '../building/demo6';
+import * as demo61 from '../building/demo61';
 import * as templates6 from '../building/templates6';
 import * as bThree from '../building/three';
 import * as bModel from '../building/model';
@@ -446,7 +447,7 @@ let holes: ReturnType<typeof holesOf> = [];
 let k = 0;
 (window as unknown as { lab: unknown }).lab = { sky, land,
   THREE, building, site, plants, show, draw, drawSite, trace, liveCells, thumb, stairThumb, apart, id: () => `L${++k}`, engine: () => eng, outsideMs: () => outsideMs,
-  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...templates6, buildModel: bModel.buildModel, ...bViews },
+  b: { ...bFactories, ...bMigrate, ...bOpenings, ...bFurniture, ...bRoofs, ...bStairs, ...demo4, ...demo6, ...demo61, ...templates6, buildModel: bModel.buildModel, ...bViews },
   l: designs, stats: surfaceStats, plain: () => packSurfaces(false),
   s: { ...sLibrary, ...sMigrate, ...sTemplates, ...sSection }, m: { mat, richFinish },
 };

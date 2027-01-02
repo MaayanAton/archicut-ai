@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AROUND_USUAL } from '../building/around61';
 import { demoHouse } from '../building/demo';
 import { demoModernApartment } from '../building/demo4';
+import { demoFamilyHouse } from '../building/demo61';
 import { demoSeasideHouse } from '../building/demo6';
 import { buildModel } from '../building/model';
 import { outsideOf, usualSide } from '../building/outside';
@@ -74,6 +75,14 @@ describe('6.1 angles to take pictures from', () => {
     expect(all(a).some((x) => x.name.startsWith('מקלחת'))).toBe(true);
     // (Nothing lies over the topmost one but the roof.)
     expect(tops.some((x) => x.upTo)).toBe(true);
+  }, 30000);
+
+  it('a house with a hedge around its garden: from the street at eye level, from behind over the hedge', () => {
+    const { d, a } = of(demoFamilyHouse(id)), ground = d.groundLevel, at = (i: string) => all(a).find((x) => x.id.startsWith(i))!;
+    expect(at('front').eye[2] - ground).toBe(1600);
+    const back = all(a).filter((x) => /מאחור/.test(x.name) && !/מלמעלה/.test(x.name));
+    expect(back.length).toBeGreaterThan(1);
+    for (const x of back) { expect(x.eye[2] - ground, x.name).toBeGreaterThan(3000); expect(x.eye[2] - ground, x.name).toBeLessThan(5000); }
   }, 30000);
 
   it('of a flat the rooms come first, and the whole of it without its ceiling', () => {

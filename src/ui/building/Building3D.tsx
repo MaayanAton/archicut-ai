@@ -1063,7 +1063,7 @@ function surfaceFromHit(m: BuildingModel, w: BuildingData['walls'][number], hit:
 function surfaceMarks(d: BuildingData, m: BuildingModel, refs: SurfRef[]): THREE.Group | null {
   if (!refs.length) return null;
   const g = new THREE.Group();
-  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false });
+  const fill = new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4, toneMapped: false });
   const edge = new THREE.LineBasicMaterial({ color: 0xe8590c, toneMapped: false });
   for (const r of refs) {
     const w = d.walls.find((x) => x.id === r.wallId);

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { judge, leaves, postsAt, stageOf, worthOf } from './framing';
-import { buildModel } from './model';
+import '../site/library';
+import { judge, leaves, postsAt, type Stage, stageOf, worthOf } from './framing';
+import { demoFamilyHouse } from './demo61';
+import { pointInPoly } from '../site/poly';
+import { type BuildingModel, buildModel } from './model';
 import { BUILDING_TEMPLATES } from './templates6';
-import type { Opening, Wall } from './types';
-import { roomViews } from './viewpoints';
+import type { BuildingData, Opening, Wall } from './types';
+import { roomUseOf } from './roomUse';
+import { roomViews, type Viewpoint } from './viewpoints';
 
 let k = 0;
 const make = (t: string) => BUILDING_TEMPLATES.find((x) => x.id === t)!.make(() => `f${k++}`);
@@ -61,5 +65,48 @@ describe('6.1 a picture of a room is judged before it is drawn', () => {
     // And never where someone who walks could not stand, when that is asked for.
     const no = roomViews(d, m, small[0].id, 2, { fits: () => false });
     expect(no).toEqual([]);
+  });
+
+  it('sees nothing through a window that it looks along: only the side of the opening', () => {
+    // A wall half a metre beside the camera, with a window of 1.2 m; behind it something to look at.
+    const stage = (half: number): Stage => ({
+      high: 2700, total: 1, walls: [{ ax: -6000, ay: 350, bx: 6000, by: 350, half, holes: [{ s0: 0.45, s1: 0.55, z0: 800, z1: 2200, out: true, door: false }] }],
+      boxes: [{ poly: [{ x: 300, y: 650 }, { x: 1700, y: 650 }, { x: 1700, y: 1000 }, { x: 300, y: 1000 }], z0: 700, z1: 2000, c: { x: 1000, y: 825 }, far: 740, worth: 1, fx: 0, fy: 0, of: 0, here: true }],
+    });
+    const along = (half: number) => judge(stage(half), -1600, 0, 1450, 0.25, 0.09, 23).seen[0], before = (half: number) => judge(stage(half), 700, -2500, 1450, Math.PI / 2, 0.09, 23).seen[0];
+    expect(along(0)).toBeGreaterThan(0.1);
+    expect(along(150)).toBeLessThan(0.02);
+    expect(before(150)).toBeGreaterThan(before(0) * 0.7);
+    expect(before(150)).toBeGreaterThan(0.1);
+  });
+
+  const shown = (d: BuildingData, m: BuildingModel, roomId: string, v: Viewpoint) => {
+    const lm = m.levels.find((l) => l.rooms.some((r) => r.room.id === roomId))!, s = stageOf(d, m, lm, lm.rooms.find((r) => r.room.id === roomId)!.net!);
+    const { seen } = judge(s, v.pos[0], v.pos[1], v.pos[2] - lm.level.elevation, Math.atan2(v.target[1] - v.pos[1], v.target[0] - v.pos[0]), (v.pos[2] - v.target[2]) / 3500, v.mm!);
+    return { s, seen, share: s.boxes.reduce((q, b, i) => q + (b.here ? seen[i] : 0), 0) / s.total };
+  };
+
+  it('a picture of a small room shows what stands in it: from a corner or with the back to a wall, looking a little lower', () => {
+    const all: number[] = [];
+    for (const t of BUILDING_TEMPLATES) {
+      const d = make(t.id), m = buildModel(d);
+      for (const lm of m.levels) for (const r of lm.rooms) {
+        if (!r.net || r.area > 12e6 || !/^(bath|bedroom|kids|office)$/.test(roomUseOf(r.room.name)) || !d.furniture.some((f) => f.levelId === lm.level.id && pointInPoly(f.p, r.net!))) continue;
+        const v = roomViews(d, m, r.room.id, 1, { photo: true })[0];
+        expect(v, `${t.id} ${r.room.name}`).toBeTruthy();
+        const { share } = shown(d, m, r.room.id, v);
+        expect(share, `${t.id} ${r.room.name}`).toBeGreaterThan(0.25);
+        all.push(share);
+      }
+    }
+    expect(all.length).toBeGreaterThan(8);
+    expect(all.reduce((a, b) => a + b, 0) / all.length).toBeGreaterThan(0.42);
+  }, 30_000);
+
+  it('the picture of a hall with a stair is a picture of the stair', () => {
+    const d = demoFamilyHouse(() => `s${k++}`), m = buildModel(d), hall = d.rooms.find((r) => r.name === 'מבואת כניסה ומדרגות')!;
+    const v = roomViews(d, m, hall.id, 1, { photo: true })[0], { s, seen } = shown(d, m, hall.id, v), stair = s.boxes.map((b, i) => [b, i] as const).filter(([b]) => b.many);
+    expect(stair.length).toBeGreaterThan(10);
+    expect(stair.reduce((q, [, i]) => q + seen[i], 0)).toBeGreaterThan(0.8);
   });
 });

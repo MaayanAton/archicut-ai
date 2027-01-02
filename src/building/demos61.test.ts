@@ -5,6 +5,7 @@ import '../site/library';
 import { demoApartment, demoHouse, demoRenovation } from './demo';
 import { demoLuxuryHouse, demoModernApartment, demoShowroom } from './demo4';
 import { demoSeasideHouse } from './demo6';
+import { demoFamilyHouse } from './demo61';
 import { BUILDING_TEMPLATES } from './templates6';
 import { UPPER } from './kitchen61';
 import { furnitureOutline, shownEl } from './model';
@@ -13,7 +14,7 @@ import type { BuildingData } from './types';
 const ids = () => { let n = 0; return () => `i${++n}`; };
 const ALL: [string, () => BuildingData][] = [
   ['apartment', () => demoApartment(ids())], ['house', () => demoHouse(ids())], ['renovation', () => demoRenovation(ids())],
-  ['modern', () => demoModernApartment(ids())], ['luxury', () => demoLuxuryHouse(ids())], ['showroom', () => demoShowroom(ids())], ['sea', () => demoSeasideHouse(ids())],
+  ['modern', () => demoModernApartment(ids())], ['luxury', () => demoLuxuryHouse(ids())], ['showroom', () => demoShowroom(ids())], ['sea', () => demoSeasideHouse(ids())], ['family', () => demoFamilyHouse(ids())],
   ...BUILDING_TEMPLATES.map((t) => [`template ${t.id}`, () => t.make(ids())] as [string, () => BuildingData]),
 ];
 

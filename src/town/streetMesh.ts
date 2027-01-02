@@ -36,8 +36,8 @@ function stonePicture(): THREE.DataTexture {
 
 let stoneMat: THREE.Material | null = null, paintMat: THREE.Material | null = null;
 const kerbMaterial = () => (stoneMat ??= new THREE.MeshStandardMaterial({ map: stonePicture(), vertexColors: true, roughness: 0.88 }));
-/** White paint on the ground, drawn a little in front of what is under it. */
-export const roadPaint = () => (paintMat ??= new THREE.MeshStandardMaterial({ color: '#e6e5df', roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+/** White paint on the ground, drawn a few steps of depth in front of what is under it (see ON_GROUND in site/three.ts). */
+export const roadPaint = () => (paintMat ??= new THREE.MeshStandardMaterial({ color: '#e6e5df', roughness: 0.62, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -12 }));
 
 const rgb = (hex: string) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 const STONE = rgb('#d6d2c7'), WHITE = rgb('#f3f1ea'), RED = rgb('#c22d22'), BLUE = rgb('#2a62b4');

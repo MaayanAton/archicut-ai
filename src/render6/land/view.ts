@@ -15,6 +15,13 @@ import type { Lawn } from './lawn';
 import { grain, type Land, type LandPictures, type LandShape } from './land';
 import LandWorker from './worker?worker&inline';
 
+/**
+ * For the end of a vertex shader: what lies on the land (a shadow) is drawn as if 1.5 % nearer, so that the unevenness of
+ * the land does not swallow it. The same at every slope; an offset that grows with the slope would show a shadow that is
+ * seen along itself through the walls before it.
+ */
+export const NEARER = 'gl_Position.z += projectionMatrix[3][3] == 0.0 ? projectionMatrix[3][2] * 0.015 : -2e-5;';
+
 /** Where the land stands: the middle of the project and its ground level (mm), and the direction of the main view (radians). */
 export interface LandPlace { cx: number; cy: number; z: number; dir: number }
 

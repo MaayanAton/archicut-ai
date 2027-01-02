@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { v2 } from '../geometry/vec';
 import { lib, makeElement } from './library';
@@ -5,7 +6,7 @@ import { buildSiteModel } from './section';
 import { emptySite } from './migrate';
 import { linAt } from './prims';
 import { pointInPoly } from './poly';
-import { coveredSides, surfaceLayers } from './three';
+import { coveredSides, elementGroup, surfaceLayers } from './three';
 
 describe('the pieces of an arch', () => {
   it.each(['gate-arch', 'gate-triumphal', 'gate-pointed'])('%s: the sides between its slices are left out, and only those', (kind) => {
@@ -40,5 +41,19 @@ describe('a street over a lawn', () => {
     for (let x = 3000; x < 57000; x += 1300) for (let y = 25000 - 5900; y <= 25000 + 5900; y += 37) expect(off(x, y), `${x} ${y}`).toBe(true);
     for (let y = 31000; y < 47000; y += 1100) for (let x = 30000 - 5900; x <= 30000 + 5900; x += 37) expect(off(x, y), `${x} ${y}`).toBe(true);
     expect(off(10000, 10000)).toBe(false); expect(off(10000, 45000)).toBe(false);
+  });
+});
+
+describe('what lies on the ground', () => {
+  it('is never pulled forward by its slope: a side seen along itself would show through the walls before it', () => {
+    const d = emptySite(), R = (x: number) => [v2(x, 0), v2(x + 6000, 0), v2(x + 6000, 5000), v2(x, 5000)];
+    for (const [i, kind] of ['lawn', 'flowers', 'plaza', 'parking', 'sand'].filter((k) => lib(k)).entries()) d.elements.push(makeElement(kind, { type: 'area', pts: R(i * 8000), curved: false }, kind));
+    for (const [i, kind] of ['road', 'path', 'crosswalk'].filter((k) => lib(k)).entries()) d.elements.push(makeElement(kind, lib(kind).geom === 'point' ? { type: 'point', p: v2(0, 9000 + i * 9000), rot: 0 } : { type: 'line', pts: [v2(0, 9000 + i * 9000), v2(30000, 9000 + i * 9000)], curved: false }, kind));
+    const m = buildSiteModel(d), layers = surfaceLayers(m);
+    let lifted = 0;
+    for (const veg of [false, true]) for (const { e, s } of m.items) elementGroup(e.id, s, m.terrain, 1000, veg ? { kind: e.kind, wind: false, e } : undefined, layers.get(s)).traverse((o) => {
+      for (const x of [(o as THREE.Mesh).material ?? []].flat()) if (x.polygonOffset) { lifted++; expect(x.polygonOffsetFactor, e.kind).toBeGreaterThanOrEqual(0); expect(x.polygonOffsetUnits, e.kind).toBeLessThan(0); }
+    });
+    expect(lifted).toBeGreaterThan(8);
   });
 });

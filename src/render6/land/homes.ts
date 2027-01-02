@@ -16,7 +16,7 @@ import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
 import type { Home, Plan } from './settle';
 import { breathe } from '../breath';
-import { landMatrix, type LandPlace } from './view';
+import { landMatrix, NEARER, type LandPlace } from './view';
 
 /** The kinds of houses of a town. */
 export type Town = 'suburb' | 'city' | 'village' | 'coast' | 'farm';
@@ -311,6 +311,7 @@ void main() {
   vec4 w = modelMatrix * vec4(foot.xy + g, foot.z + dot(tilt, g) + 0.15, 1.0);
   vFar = length(w.xyz - cameraPosition);
   gl_Position = projectionMatrix * viewMatrix * w;
+  ${NEARER}
 }`;
 const shadeFrag = /* glsl */ `
 precision highp float;
@@ -346,7 +347,7 @@ export class Homes {
     if (!map) return;
     const uniforms = { ...sky, map: { value: map.texture }, landTurn: { value: new THREE.Vector2(Math.cos(place.dir), Math.sin(place.dir)) }, landFog: { value: 1.6 / fog } }, M = landMatrix(place);
     const walls = new THREE.ShaderMaterial({ name: 'far-homes', vertexShader: homeVert, fragmentShader: homeFrag, uniforms });
-    const shade = new THREE.ShaderMaterial({ name: 'far-homes-shade', vertexShader: shadeVert, fragmentShader: shadeFrag, uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
+    const shade = new THREE.ShaderMaterial({ name: 'far-homes-shade', vertexShader: shadeVert, fragmentShader: shadeFrag, uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
     this.bin.push(map, walls, shade);
     const add = (g: THREE.InstancedBufferGeometry, m: THREE.Material, name: string, order: number) => { const x = new THREE.Mesh(g, m); x.matrixAutoUpdate = false; x.matrix.copy(M); x.frustumCulled = false; x.name = name; x.renderOrder = order; x.userData.viewOnly = true; this.far.add(x); this.bin.push(g); };
     const foot = (l: Home[]) => { const a = new Float32Array(l.length * 4); l.forEach((t, i) => a.set([t.u, t.v, t.h, t.turn], i * 4)); return new THREE.InstancedBufferAttribute(a, 4); };

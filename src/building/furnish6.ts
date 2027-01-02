@@ -19,6 +19,7 @@ import { UPPER } from './kitchen61';
 import { roomUseOf, type RoomUse } from './roomUse';
 import { styleById, styleItem, STYLES6, type StyleDef } from './styles6';
 import { designPatch, designSize, type Design } from '../library/designs';
+import { standing } from './designItem';
 import { lookFor } from './looks61';
 
 // ---------------------------------------------------------------- geometry
@@ -60,7 +61,7 @@ const SOFT = /^rug|^throw$/;
 const CURTAIN = /^curtain|^blind/;
 
 /** Everything the furnisher needs to know about one room. */
-interface RoomCtx { d: BuildingData; levelId: string; net: Vec2[]; edges: Edge[]; bodies: Body[]; zones: Zone[]; ceiling: number; /** 6.1: the ceiling design, for the height at a point. */ design?: CeilingDesign; area: number; center: Vec2 }
+interface RoomCtx { d: BuildingData; levelId: string; net: Vec2[]; edges: Edge[]; bodies: Body[]; zones: Zone[]; /** 6.1: floor in front of what was placed already, which has to stay free. */ keep: Vec2[][]; ceiling: number; /** 6.1: the ceiling design, for the height at a point. */ design?: CeilingDesign; area: number; center: Vec2 }
 
 function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: Furniture) => boolean): RoomCtx | null {
   const lm = m.levels.find((l) => l.rooms.some((r) => r.room.id === roomId));
@@ -98,18 +99,19 @@ function roomCtx(d: BuildingData, m: BuildingModel, roomId: string, skip?: (f: F
     const p0 = add(e.a, mul(e.u, s0 - (door ? 100 : 0))), p1 = add(e.a, mul(e.u, s1 + (door ? 100 : 0)));
     zones.push({ poly: [p0, p1, add(p1, mul(e.n, depth)), add(p0, mul(e.n, depth))], z0: door ? 0 : o.sill - 30, z1: door ? 2100 : o.sill + o.height, door });
   }
-  return { d, levelId: lm.level.id, net, edges, bodies, zones, ceiling: lm.level.ceilingHeight - (rm.room.ceiling?.drop ?? 0), design: rm.room.ceiling, area: polyArea(net), center: pointInPoly(rm.center, net) ? rm.center : centroid(net) };
+  return { d, levelId: lm.level.id, net, edges, bodies, zones, keep: [], ceiling: lm.level.ceilingHeight - (rm.room.ceiling?.drop ?? 0), design: rm.room.ceiling, area: polyArea(net), center: pointInPoly(rm.center, net) ? rm.center : centroid(net) };
 }
 
 // ---------------------------------------------------------------- placing
 
 interface Cand { p: Vec2; rot: number; w: number; d: number; h: number; elev: number }
 
-const rotFacing = (n: Vec2) => Math.round(deg(Math.atan2(n.x, -n.y)) * 1000) / 1000;
+/** (The 0 makes a plain zero of −0, which a saved file could not keep.) */
+const rotFacing = (n: Vec2) => Math.round(deg(Math.atan2(n.x, -n.y)) * 1000) / 1000 + 0;
 const front = (rot: number) => { const r = (rot * Math.PI) / 180; return v2(Math.sin(r), -Math.cos(r)); };
 const right = (rot: number) => { const r = (rot * Math.PI) / 180; return v2(Math.cos(r), Math.sin(r)); };
 
-interface Check { front?: number; sides?: number; bothSides?: boolean; ignoreKinds?: RegExp; noZones?: boolean; curtain?: boolean }
+interface Check { /** This much of the space in front stays free of the items that come later. */ keep?: number; /** A high window may be behind it (a glass shower). */ high?: boolean; front?: number; sides?: number; bothSides?: boolean; ignoreKinds?: RegExp; noZones?: boolean; curtain?: boolean }
 
 /** Is an item at this place free: inside the room, not hitting other items, doors, windows; space in front of it. */
 function fits(ctx: RoomCtx, c: Cand, o: Check = {}): boolean {
@@ -123,10 +125,11 @@ function fits(ctx: RoomCtx, c: Cand, o: Check = {}): boolean {
   }
   if (!o.noZones) for (const zn of ctx.zones) {
     if (o.curtain && !zn.door) continue;
-    if (!zn.door && z1 <= zn.z0) continue;
+    if (!zn.door && (z1 <= zn.z0 || (o.high && zn.z0 >= 1300))) continue;
     if (zn.door && z0 >= zn.z1) continue;
     if (convexOverlap(rect, zn.poly, 0)) return false;
   }
+  if (c.elev < 900 && c.d > 120 && ctx.keep.some((k) => convexOverlap(rect, k, 5))) return false;
   const F = front(c.rot), R = right(c.rot);
   const clear = (poly: Vec2[]) => rectInside(poly, ctx.net, 15) && !ctx.bodies.some((b) => !b.soft && b.z0 < 900 && !(o.ignoreKinds && o.ignoreKinds.test(b.kind)) && convexOverlap(poly, b.poly, 5));
   if (o.front) {
@@ -217,16 +220,24 @@ class Furnisher {
   /** Adds an item at a place (and makes it an obstacle for the next ones). */
   put(kind: string, c: Cand, more: Partial<Furniture> = {}): Furniture {
     const x = this.design(kind), extra: Partial<Furniture> = { ...(x ? designPatch(x, false) : {}), ...more };
-    const f = newFurniture(`${this.run}-${(this.n++).toString(36)}`, this.ctx.levelId, kind, v2(Math.round(c.p.x), Math.round(c.p.y)), c.rot, this.ctx.d.drawPhase ?? 'new', { w: Math.round(c.w), d: Math.round(c.d), h: Math.round(c.h), elev: Math.round(c.elev), auto: this.run, ...extra });
+    const f = newFurniture(`${this.run}-${(this.n++).toString(36)}`, this.ctx.levelId, kind, v2(Math.round(c.p.x) + 0, Math.round(c.p.y) + 0), c.rot, this.ctx.d.drawPhase ?? 'new', { w: Math.round(c.w), d: Math.round(c.d), h: Math.round(c.h), elev: Math.round(c.elev), auto: this.run, ...extra });
     this.added.push(f);
     this.ctx.bodies.push({ id: f.id, poly: furnitureOutline(f), z0: f.elev, z1: f.elev + f.h, soft: SOFT.test(kind) || f.h <= 20, kind });
     return f;
   }
 
+  /** Tries something, and takes it back when it is not good enough. */
+  attempt(run: () => boolean): boolean {
+    const { added, missing, ctx } = this, at = [added.length, missing.length, ctx.bodies.length, ctx.keep.length, this.n];
+    if (run()) return true;
+    added.length = at[0]; missing.length = at[1]; ctx.bodies.length = at[2]; ctx.keep.length = at[3]; this.n = at[4];
+    return false;
+  }
+
   /** The size of a kind: of its design where it has one. A width that is asked for is kept when the design's own is far from it. */
   size(kind: string, w?: number) {
     const it = furn(kind), x = this.design(kind), z = x ? designSize(x) : it;
-    return { w: w === undefined || (x && z.w <= w * 1.08 && z.w >= w * 0.72) ? z.w : w, d: z.d, h: z.h, elev: it.elev };
+    return { w: w === undefined || (x && z.w <= w * 1.08 && z.w >= w * 0.72) ? z.w : w, d: z.d, h: z.h, elev: standing(kind, x) ? 0 : it.elev };
   }
 
   /** Against a wall, trying the sizes in order; reports the item when nothing fits. */
@@ -234,7 +245,9 @@ class Furnisher {
     for (const k of kinds) {
       const [kind, w] = typeof k === 'string' ? [k, undefined] : k;
       const c = onWall(this.ctx, this.size(kind, w), pref, chk);
-      if (c) return this.put(kind, c);
+      if (!c) continue;
+      if (chk.keep) this.ctx.keep.push(rectAround(add(c.p, mul(front(c.rot), (c.d + chk.keep) / 2)), c.w, chk.keep, c.rot));
+      return this.put(kind, c);
     }
     if (label !== '') this.missing.push(label ?? furn(typeof kinds[0] === 'string' ? kinds[0] : kinds[0][0]).label);
     return null;
@@ -467,16 +480,38 @@ function office(F: Furnisher) {
   F.lamp(ctx.center, 'pendant');
 }
 
+/** The wash basins of a bathroom: a double one, or a cabinet with one bowl, or a small one on the wall. */
+const BASINS = { double: ['basin-double', 1400], wide: ['vanity-cabinet', 900], narrow: ['vanity-cabinet', 700], small: ['basin', undefined] } as const;
+
+/**
+ * A bathroom: toilet, basin, shower and, where there is room, a bathtub. Each keeps the floor in front of it free, so the
+ * sizes and places are tried one after the other, from the most comfortable, until all of it fits.
+ */
 function bath(F: Furnisher, wc: boolean) {
-  const { ctx } = F;
-  F.wall(['toilet'], { edge: (e) => opsCost(e, 3000, 300), at: 'corner', gap: 10 }, { front: 550, sides: 150, bothSides: true });
-  const basin = wc ? F.wall(['basin'], { edge: (e) => opsCost(e, 2000, 500) }, { front: 600 }) : F.wall([['basin-double', 1400], ['basin-double', 1000], 'basin'], { edge: (e) => opsCost(e, 2000, 600) }, { front: 700 });
-  if (basin) F.above(wc ? 'mirror-round' : 'mirror-lit', basin, wc ? 1050 : 1000);
+  const { ctx } = F, { area } = ctx;
+  type Set = { basin: keyof typeof BASINS; tub?: boolean; shower?: boolean };
+  const shower: Set[] = [...(area >= 5e6 ? [{ basin: 'double' } as Set] : []), { basin: 'wide' }, { basin: 'narrow' }, { basin: 'small' }].map((x) => ({ ...x, shower: true }) as Set);
+  const sets: Set[] = wc ? [{ basin: 'small' }] : [...(area >= 6e6 ? shower.slice(0, 2).map((x) => ({ ...x, tub: true })) : []), ...shower, { basin: 'narrow' }, { basin: 'small' }];
+  const place = ({ basin, tub, shower }: Set, side: Edge | null, all: boolean): boolean => {
+    const done: (Furniture | null)[] = [], [kind, w] = BASINS[basin], tall = { front: 600, keep: 550 };
+    done.push(F.wall(['toilet'], { edge: (e) => opsCost(e, 3000, 300) + (side && e !== side ? 6000 : 0), at: 'corner', gap: 10 }, { front: 550, keep: 520, sides: 150, bothSides: true }));
+    const b = F.wall([w ? [kind, w] : kind], { edge: (e) => opsCost(e, 2000, 600) }, { front: wc ? 600 : 700, keep: 600 }, 'כיור');
+    done.push(b);
+    if (shower) {
+      const kinds: (string | [string, number])[] = ['shower-rect', 'shower-corner', 'shower', ['shower', 800]], pref: WallPref = { edge: (e) => opsCost(e, 4000, 600), at: 'corner', gap: 5 };
+      done.push(F.wall(kinds, pref, tall, '') ?? F.wall(kinds, pref, { ...tall, high: true }, 'מקלחון'));
+    } else if (!wc) F.missing.push('מקלחון');
+    if (tub) done.push(F.wall(['bathtub', ['bathtub', 1500]], { edge: (e) => opsCost(e, 4000, 0), at: 'corner', gap: 5 }, { front: 550 }, ''));
+    if (b && kind === 'vanity-cabinet') F.onTop('basin-inset', b);
+    if (b) F.above(!wc && b.w >= 900 ? 'mirror-lit' : 'mirror-round', b, b.w >= 900 ? 1000 : 1050);
+    return !all || done.every(Boolean);
+  };
+  const sides = [null, ...ctx.edges.filter((e) => e.len > 800)];
+  if (!sets.some((x) => sides.some((side) => F.attempt(() => place(x, side, true))))) place(sets[sets.length - 1], null, false);
   if (!wc) {
-    if (ctx.area >= 6e6) F.wall(['bathtub'], { edge: (e) => opsCost(e, 4000, 0), at: 'corner', gap: 5 }, { front: 600 }, '');
-    F.wall(['shower-rect', 'shower-corner', 'shower'], { edge: (e) => opsCost(e, 4000, 600), at: 'corner', gap: 5 }, { front: 600 }, 'מקלחון');
     F.wall(['towel-rail'], { edge: (e) => opsCost(e, 500, 1000) }, {}, '');
-    if (ctx.area >= 5.5e6) F.wall(['washer'], { edge: (e) => opsCost(e, 2000, 0), at: 'corner' }, { front: 650 }, '');
+    // One washing machine in a home, and none in a bathroom when there is a laundry.
+    if (area >= 5.5e6 && !ctx.d.furniture.some((f) => f.kind === 'washer') && !ctx.d.rooms.some((r) => /כביסה/.test(r.name))) F.wall(['washer'], { edge: (e) => opsCost(e, 2000, 0), at: 'corner' }, { front: 650 }, '');
   }
   F.lamp(ctx.center, 'ceiling-flush');
 }
@@ -593,6 +628,8 @@ export function checkRoomLayout(d: BuildingData, m: BuildingModel, roomId: strin
     if (mount(f) === 'ceiling' || CURTAIN.test(f.kind)) continue;
     for (const z of ctx.zones) {
       if (z.door ? f.elev >= z.z1 : f.elev + f.h <= z.z0 || f.elev >= z.z1) continue;
+      // (A shower of glass under a high window hides nothing.)
+      if (!z.door && z.z0 >= 1300 && f.kind.startsWith('shower')) continue;
       if (convexOverlap(poly, z.poly, 10)) { out.push({ kind: z.door ? 'door' : 'window', ids: [f.id], msg: z.door ? `${nameOf(f)} חוסם את המעבר בדלת` : `${nameOf(f)} עומד לפני חלון ומסתיר אותו` }); break; }
     }
     const req = FRONT.find(([re]) => re.test(f.kind));

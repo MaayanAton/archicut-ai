@@ -6,6 +6,7 @@ import { newProject, uid } from './factory';
 import type { BuildingData } from '../building/types';
 import { BUILDING_TEMPLATES } from '../building/templates6';
 import { demoSeasideHouse } from '../building/demo6';
+import { demoFamilyHouse } from '../building/demo61';
 import type { SiteData } from '../site/types';
 import { SITE_TEMPLATES } from '../site/templates6';
 import { demoGrandParkData } from '../site/demo4';
@@ -39,8 +40,9 @@ const b = (id: string, group: TemplateGroup): Template6 => ({ id: bt(id).id, typ
 const s = (id: string, concept = false): Template6 => ({ id: st(id).id, type: 'site', group: 'outdoor', name: st(id).name, desc: st(id).desc, ...(concept ? { concept: true as const } : {}), make: withSheet(st(id).make) });
 
 export const TEMPLATES6: Template6[] = [
+  { id: 'house-family', type: 'building', group: 'houses', name: 'בית משפחה עם גג מעוגל', desc: 'בית דו־קומתי ברחוב של וילות: קמרון עם סקיילייטים, כיפת זכוכית מעל מדרגות מעוגלות, דלתות כיס וג׳קוזי על הדק.', make: demoFamilyHouse },
   b('house-modern', 'houses'),
-  { id: 'house-sea', type: 'building', group: 'houses', name: 'בית יוקרתי מול הים', desc: 'בית דו־קומתי עם ויטרינות זכוכית לים, בריכה, דק וגינה. נוף ים בשקיעה.', make: demoSeasideHouse },
+  { id: 'house-sea', type: 'building', group: 'houses', name: 'בית יוקרתי מול הים', desc: 'בית בקומה אחת עם ויטרינות זכוכית לים, בריכה, דק וגינה. נוף ים בשקיעה.', make: demoSeasideHouse },
   b('house-med', 'houses'),
   b('house-rustic', 'houses'),
   b('house-pool', 'houses'),

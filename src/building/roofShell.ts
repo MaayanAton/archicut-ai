@@ -195,6 +195,8 @@ function traps(shape: XZ[]): Trap[] {
   return out;
 }
 
+/** The bars at the ends of a glass roof stand this much before the wall under them, mm: the wall goes up behind them to the glass. */
+export const PROUD = 6;
 export interface GlassPiece { poly: Vec2[]; lo: FPlane; hi: FPlane; part: 'glass' | 'bar'; smooth: boolean }
 /** How the section goes around: along a from a0 to a1 on both sides of b = bm, or turned around (um, vm). */
 export type Sweep = { t: 'vault'; a0: number; a1: number; bm: number } | { t: 'round'; um: number; vm: number; ka: number; kb: number; n: number; turn: number; every: number };
@@ -253,7 +255,7 @@ export function glassShell(inner: XZ[], t: number, to: number, sw: Sweep, o: { b
     const nu = Math.max(1, Math.round((sw.a1 - sw.a0) / Math.max(300, o.stepA)));
     for (let i = 0; i <= nu; i++) {
       const x = i === 0 ? sw.a0 + o.barW / 2 : i === nu ? sw.a1 - o.barW / 2 : sw.a0 + ((sw.a1 - sw.a0) * i) / nu;
-      for (const tr of rib) put(tr, x - o.barW / 2, x + o.barW / 2, 'bar');
+      for (const tr of rib) put(tr, x - o.barW / 2 - (i ? 0 : PROUD), x + o.barW / 2 + (i === nu ? PROUD : 0), 'bar');
     }
     return out;
   }

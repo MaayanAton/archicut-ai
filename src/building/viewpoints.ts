@@ -20,7 +20,9 @@ const farOf = (t: Omit<Thing, 'far'>): Thing => ({ ...t, far: t.poly.reduce((m, 
 interface Spot { x: number; y: number; r: number; worth: number; /** Where its front looks, for what is best seen from the front. */ fx: number; fy: number }
 
 /** The eyes, and how much lower than them the middle of the picture is at 3.5 m. */
-const EYE = 1450, DOWN = 330, STEP = 5, HALF = 38, LENS = 23, WIDE = 18;
+const EYE = 1450, DOWN = 330, STEP = 5, HALF = 38, LENS = 23, WIDE = 18, WIDEST = 16;
+/** How much steeper a picture of a small room may look down, so that what stands low in it is seen, and what that costs. */
+const STEEP: [slope: number, less: number][] = [[DOWN / 3500, 0], [0.2, 0.02], [0.3, 0.05]];
 
 /** Distance along a ray to a segment (Infinity: not met), and where on it. */
 function hit(ox: number, oy: number, dx: number, dy: number, ax: number, ay: number, bx: number, by: number): [number, number] {
@@ -127,7 +129,37 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
       }
     }
     some.sort((a, b) => b.mark.score - a.mark.score);
-    for (const v of some.slice(0, 30)) { const mark = judge(stage, v.pos[0], v.pos[1], eye, turn(v), DOWN / 3500, WIDE); some.push({ ...v, mm: WIDE, mark: { ...mark, score: mark.score - 0.07 } }); }
+    for (const v of some.slice(0, 30)) for (const [mm, more] of [[LENS, 0], [WIDE, 0.07], ...(size < 7e6 ? [[WIDEST, 0.12]] : [])]) for (const [slope, less] of STEEP) {
+      if (mm === LENS && !less) continue;
+      const mark = judge(stage, v.pos[0], v.pos[1], eye, turn(v), slope, mm);
+      some.push({ ...v, target: [v.target[0], v.target[1], base + eye - Math.round(slope * 3500)], mm, mark: { ...mark, score: mark.score - more - less } });
+    }
+  }
+  if (o.photo && size < 18e6) {
+    // With the back to a wall or right in a corner, as one photographs a small room: its whole depth lies before the lens.
+    const turnIn = net.reduce((q, p, i) => { const r = net[(i + 1) % net.length]; return q + p.x * r.y - r.x * p.y; }, 0) > 0 ? 1 : -1, from: ((typeof some)[number] & { at: number })[] = [];
+    const take = (p: Vec2, at: number, mm: number, slope: number, less: number) => {
+      const mark = judge(stage, p.x, p.y, eye, at, slope, mm);
+      return { pos: [Math.round(p.x), Math.round(p.y), base + eye] as Viewpoint['pos'], target: [Math.round(p.x + Math.cos(at) * 3500), Math.round(p.y + Math.sin(at) * 3500), base + eye - Math.round(slope * 3500)] as Viewpoint['target'], fov: 58, score: less, mm, at, mark: { ...mark, score: mark.score - less } };
+    };
+    for (let i = 0; i < net.length; i++) {
+      const a = net[i], b = net[(i + 1) % net.length], L = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, n = Math.max(1, Math.ceil((L - 380) / 620));
+      if (L < 700) continue;
+      const mid = Math.atan2(ux * turnIn, -uy * turnIn);
+      for (let k = 0; k <= n; k++) {
+        const t = 190 + ((L - 380) * k) / n, p = v2(a.x + ux * t - uy * turnIn * 190, a.y + uy * t + ux * turnIn * 190);
+        if (!pointInPoly(p, net) || bodies.some((q) => q.z1 > eye - 350 && (pointInPoly(p, q.poly) || edgeDist(p.x, p.y, q.poly) < 260))) continue;
+        const over = bodies.some((q) => pointInPoly(p, q.poly)) ? 0.15 : 0.09;
+        for (let q = -75; q <= 75; q += 15) from.push(take(p, mid + q * rad, WIDE, 0.2, over));
+      }
+    }
+    from.sort((a, b) => b.mark.score - a.mark.score);
+    for (const v of from.slice(0, 14)) {
+      const p = v2(v.pos[0], v.pos[1]);
+      for (const q of [-7, 0, 7]) for (const [mm, slope, less] of [[WIDE, 0.3, 0.03], [LENS, 0.2, -0.07], ...(q ? [[WIDE, 0.2, 0]] : []), ...(size < 7e6 ? [[WIDEST, 0.3, 0.08]] : [])]) from.push(take(p, v.at + q * rad, mm, slope, v.score + less));
+    }
+    from.sort((a, b) => b.mark.score - a.mark.score);
+    for (const { at: _, ...v } of from.slice(0, 60)) some.push(v);
   }
   // The best first; each of the next looks from elsewhere, and rather at what has not been seen well yet.
   const out: Viewpoint[] = [], shown = new Float32Array(stage.boxes.length);
