@@ -37,7 +37,7 @@ const OUT = process.env.SHOTS || '';
   await win.waitFor();
   const phase = () => win.getAttribute('data-phase');
   await page.waitForFunction(() => document.querySelector('.pro-window')?.getAttribute('data-phase') === 'render', null, { timeout: 90000 });
-  check(await win.locator('canvas').count() === 1, 'the picture is shown while it is being made');
+  check(await win.locator('canvas').count() === 1 && await win.evaluate((e) => e.contains(document.activeElement)), 'the picture is shown while it is being made, in a window that has the keyboard');
   await page.waitForTimeout(700);
   if (OUT) await page.screenshot({ path: `${OUT}/render-running.png` });
   const pct = async () => Number(await win.locator('progress').getAttribute('value'));

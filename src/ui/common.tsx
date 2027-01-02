@@ -94,8 +94,15 @@ export function Check({ checked, onChange, children }: { checked: boolean; onCha
   );
 }
 
+/** When a window closes, the keyboard goes back to where it was before (the button that opened it), unless something else has it. */
+export function useWayBack() {
+  const [from] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => { if (from?.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus({ preventScroll: true }); }, [from]);
+}
+
 export function Dialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  useWayBack();
   // The keyboard goes on inside the window (unless one of its fields has it already).
   useEffect(() => { if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {

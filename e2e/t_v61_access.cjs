@@ -58,6 +58,8 @@ const faint = (page) => page.evaluate(() => {
   await page.screenshot({ path: 'shots/privacy.png' });
   await page.keyboard.press('Escape');
   check(await box.count() === 0, 'and Escape closes it');
+  await page.waitForTimeout(100);
+  check(await page.evaluate(() => document.activeElement.textContent) === 'פרטיות', 'the keyboard is back at the button that opened it');
   const kept = await page.evaluate(() => document.cookie);
   check(kept === '', 'no cookies');
   done(errors);

@@ -51,6 +51,7 @@ import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, l
 import { siteFilm } from '../../film/source';
 import { siteAngles } from '../../photo/angles';
 import { halfHeight, standOff } from '../view3d/frame';
+import { keepAbove } from '../view3d/orbit';
 import { useFilmHost } from '../view3d/filmHost';
 import { type Pose, usePhotoHost } from '../view3d/photoHost';
 import { Studio } from '../view3d/Studio';
@@ -378,6 +379,11 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     controls.screenSpacePanning = true;
     controls.addEventListener('change', s.render);
     controls.addEventListener('start', () => { s.tween = null; });
+    keepAbove(controls, (p) => {
+      if (s.camera !== s.persp) return null;
+      const t = modelRef.current.terrain, q = t.domain, out = aroundRef.current;
+      return out && (p.x < q.minX || p.x > q.maxX || p.y < q.minY || p.y > q.maxY) ? out.ground : t.z(v2(p.x, p.y));
+    });
     s.controls = controls;
 
     let raf = 0, lastTick = 0;

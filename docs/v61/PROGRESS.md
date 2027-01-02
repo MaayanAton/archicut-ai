@@ -212,6 +212,11 @@ Nothing here is merged or published without the owner's explicit approval.
 - [x] Single bright dots along the line between ceiling and wall, in quick frames and far away: with several samples in a
       pixel its middle can lie above the ceiling, and such a point of the wall had the light of outside. Upright faces now
       belong to their room a little beyond its height (`roomGive` in `render6/light/roomShader.ts`).
+- [x] Turning the 3D view by hand stops a little above the ground (`ui/view3d/orbit.ts`): from below it one saw only treetops
+      and sky. A saved camera that is lower stays where it is, a basement that is shown alone can be looked at from its own
+      height, and parallel views are free. Guarded by `orbit.test.ts` and `t_v61_live`.
+- [x] A window that closes gives the keyboard back to the button that opened it (`useWayBack` in `ui/common.tsx`), and the
+      windows over the whole app (render, series, film) take it while they are open. Guarded by `t_v61_access`, `t_v61_render`.
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

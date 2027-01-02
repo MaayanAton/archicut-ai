@@ -51,6 +51,7 @@ import type { ProRequest } from '../view3d/proStore';
 import { useFilmHost } from '../view3d/filmHost';
 import { type Pose, usePhotoHost } from '../view3d/photoHost';
 import { Studio } from '../view3d/Studio';
+import { keepAbove } from '../view3d/orbit';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
 import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
 import { fmtHour } from '../../render6/sun';
@@ -525,6 +526,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     controls.screenSpacePanning = true;
     controls.addEventListener('change', s.render);
     controls.addEventListener('start', () => { s.tween = null; });
+    // (A basement that is shown alone may be looked at from its own height.)
+    keepAbove(controls, () => { const g = dataRef.current.groundLevel; return s.camera === s.persp && (s.box.isEmpty() || s.box.max.z > g + 200) ? g : null; });
     s.controls = controls;
 
     let raf = 0, lastTick = 0;

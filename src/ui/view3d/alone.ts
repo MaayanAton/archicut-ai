@@ -2,11 +2,18 @@
 // letter would change the project behind it, unseen.
 
 import { useEffect, useRef } from 'react';
+import { useWayBack } from '../common';
 
 /** esc: what the Escape key does. */
 export function useAlone(esc?: () => void) {
   const now = useRef(esc);
   now.current = esc;
+  useWayBack();
+  // The keyboard goes on inside the window.
+  useEffect(() => {
+    const win = [...document.querySelectorAll<HTMLElement>('.pro-window')].pop();
+    if (win && !win.contains(document.activeElement)) { win.tabIndex = -1; win.focus({ preventScroll: true }); }
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       // (A question of the app lies over the window.)

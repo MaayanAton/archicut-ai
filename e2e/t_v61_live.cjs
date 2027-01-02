@@ -37,6 +37,15 @@ const SHOTS = process.env.SHOTS || '';
   check(apart(first, await picture()) > 3, 'the view turned');
   const calls = Number(await data('calls'));
   check(calls > 20 && calls < 320, `the elements are joined by material (${calls} draw calls for the whole house)`);
+  // Turned as far up as the hand goes: the eye stops above the ground, which would have no other side.
+  await page.mouse.move(cx, cy + 100); await page.mouse.down(); await page.mouse.move(cx + 30, cy - 160, { steps: 12 }); await page.mouse.up();
+  await until(/^(rest|fine \d+\/\d+)$/, 8000);
+  const low = await picture(), row = (y) => [0, 1, 2].map((i) => { let s = 0; for (let x = 0; x < 64; x++) s += low[(y * 64 + x) * 4 + i]; return Math.round(s / 64); });
+  const [sky, soil] = [row(3), row(37)];
+  check(sky[2] > sky[0] + 15 && soil[2] < Math.max(soil[0], soil[1]) - 10, `turned too far, the eye stays above the ground (sky ${sky.join()}, below ${soil.join()})`);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/view-low.png` });
+  await page.locator('.view3d-bar').getByRole('radio', { name: 'איזומטרי' }).click();
+  await page.waitForTimeout(900);
 
   // ---- the menu of the view
   const menu = page.getByRole('button', { name: 'תצוגה', exact: true }), card = page.getByRole('dialog', { name: 'מה מוצג בתצוגה' });
