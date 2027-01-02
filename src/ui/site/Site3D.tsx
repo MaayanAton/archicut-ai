@@ -41,6 +41,7 @@ import { OPEN_AIR } from '../../render6/light/rooms';
 import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
+import { LensCamera } from '../../render6/lens';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { setGroundHoles } from '../../render6/groundHoles';
@@ -59,7 +60,7 @@ interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: T
 
 interface St {
   eng: VizEngine;
-  persp: THREE.PerspectiveCamera;
+  persp: LensCamera;
   ortho: THREE.OrthographicCamera;
   camera: THREE.Camera;
   controls: OrbitControls;
@@ -153,7 +154,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     }
     const canvas = eng.canvas;
     el.appendChild(canvas);
-    const persp = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
+    const persp = new LensCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);

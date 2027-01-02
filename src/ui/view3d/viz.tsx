@@ -235,7 +235,7 @@ export function VizHud({ s, set, night, setNight, compact = false }: { s: VizSta
 }
 
 /** The panel of the environment: the sun, the lamps, the landscape with its clouds, and the colours of the picture. */
-export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, site = false, first }: { first?: React.ReactNode; s: VizState; set: (p: Partial<VizState>) => void; north: number; night: boolean; setNight: (v: boolean) => void; onClose: () => void; waterView: boolean; /** A site: it has no rooms. */ site?: boolean }) {
+export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, site = false, first, unlit }: { first?: React.ReactNode; /** Rooms of the house without a lamp, and what gives them one. */ unlit?: { rooms: number; add: () => void }; s: VizState; set: (p: Partial<VizState>) => void; north: number; night: boolean; setNight: (v: boolean) => void; onClose: () => void; waterView: boolean; /** A site: it has no rooms. */ site?: boolean }) {
   const row = (label: string, el: React.ReactNode, val?: string) => (
     <label className="env-row"><span>{label}</span>{el}{val !== undefined && <output>{val}</output>}</label>
   );
@@ -279,6 +279,12 @@ export function EnvPanel({ s, set, north, night, setNight, onClose, waterView, s
       <section className="env-group" aria-label="תאורה מלאכותית">
         <h4>תאורה מלאכותית</h4>
         <div className="row">{!site && tick('lampsIn', 'תאורת פנים')}{tick('lampsOut', 'תאורת חוץ')}</div>
+        {!!unlit?.rooms && (
+          <div className="stack" data-testid="unlit">
+            <p className="small muted">{unlit.rooms === 1 ? 'בחדר אחד אין מנורה, ולכן הוא חשוך בלילה.' : `ב־${unlit.rooms} חדרים אין מנורה, ולכן הם חשוכים בלילה.`}</p>
+            <button type="button" className="btn sm" onClick={unlit.add}>{Icons.plus} {unlit.rooms === 1 ? 'הוספת מנורות לחדר' : 'הוספת מנורות לכל החדרים האלה'}</button>
+          </div>
+        )}
         {tick('lampsDay', 'גופי התאורה דולקים גם ביום')}
         {row('עוצמה', rng('lampPower', 0.2, 2, 0.05, 'עוצמת התאורה'), `${Math.round(s.lampPower * 100)}%`)}
         {row('גוון', <input type="range" className="tone" min={-1} max={1} step={0.05} value={s.lampTone} aria-label="גוון התאורה" aria-valuetext={toneName(s.lampTone)} onChange={(e) => set({ lampTone: Number(e.target.value) })} />, toneName(s.lampTone))}

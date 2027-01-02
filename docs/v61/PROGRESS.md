@@ -121,6 +121,29 @@ Nothing here is merged or published without the owner's explicit approval.
       (`render6/walkDoors.ts`; the project's doors stay as they were set).
 - [x] The lowest quality level shows the same materials as the others, without relief and coats (`v6.lite`).
 
+## Stage 6: neighbourhood, gardens, landscapes, light outside
+- [x] Houses and cars (`src/town/{form,mesh,mats,windows,paints,parts,cars}.ts`, kinds in `src/site/townLib.ts`): seven styles of
+      houses from numbers (sizes, storeys, colours), six kinds of cars. In the plan, in 3D, in sections and elevations.
+- [x] Streets (`src/site/streets.ts`, `town/streetMesh.ts`): one net with crossings, pavements, kerbs, parking, crossings for
+      people, trees; `StreetPanel.tsx`. Ground is cut where a street passes (`render6/land/cut.ts`).
+- [x] A neighbourhood around a project by one tick (`town/around.ts`, `plots.ts`; `building/outside.ts` for a house,
+      `site/around.ts` for a park or a compound): six kinds, made again the same from a few numbers (`around` in the project,
+      never stored as elements unless the person asks to keep it). Neighbours that stand before the camera are left out
+      (`render6/inTheWay.ts`, `outside.ts`), their shadow stays only where it reaches the project.
+- [x] The garden of a house (`town/own.ts`, `ownStyles.ts`: five styles) and the tab "פיתוח שטח" (`YardTab.tsx`, `building/yard.ts`):
+      drawn by hand with the tools of a site; `yard` and `lot` in the project.
+- [x] Garden furniture, play equipment, park buildings: 44 detailed shapes (`town/{garden,play,park}.ts`).
+- [x] Plan, sections, elevations and sheets show the garden and the neighbours (`building/render/outside.tsx`,
+      `aroundBSheet`, sheet fields `outside`, `reach`, `behind`).
+- [x] Walk from the street to the house, and in parks and compounds (`building/walkOut.ts`, `site/{walk,tour,views}.ts`).
+- [x] Measuring in sites and in the garden of a house (`site/measures.ts`, `building/yardMeasures.ts`).
+- [x] Light outside (`site/lights.ts`, `render6/siteLamps.ts`, `render6/light/field.ts`): up to 255 lamps at once at every quality
+      level; LED in paths, spots that aim at the nearest tree, strength and tone for every lamp.
+- [x] Houses in the far landscapes (`render6/land/{settle,homes}.ts`).
+- [x] Rooms without a lamp get real ceiling lamps by one button (`building/autoLights.ts`).
+- [x] Keys: undo, Delete and Esc also work while a tick box or a slider has the focus (`ui/keys.ts`).
+- Browser: all 43 suites passed on the build of 2027-01-02 (one needed a second run: three suites side by side were too slow for it).
+
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
 It is not part of the build.

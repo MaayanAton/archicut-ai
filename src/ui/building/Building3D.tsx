@@ -18,6 +18,7 @@ import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
 import type { BuildingModel } from '../../building/model';
 import { levelOf, sortedLevels } from '../../building/model';
+import { darkRooms, lightRooms } from '../../building/autoLights';
 import { findEl, translateIds } from '../../building/edit';
 import { presetDir, setBuildingLook, solidsBounds, visibleSolids, type ViewPreset } from '../../building/three';
 import { onTextureLoaded, setCustomImages, setTextureQuality } from '../../materials/three';
@@ -33,6 +34,7 @@ import { openingDef, wallLength } from '../../building/openings';
 import { type LampDef, VizEngine } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
+import { LensCamera } from '../../render6/lens';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
@@ -65,7 +67,7 @@ interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: T
 
 interface St {
   eng: VizEngine;
-  persp: THREE.PerspectiveCamera;
+  persp: LensCamera;
   ortho: THREE.OrthographicCamera;
   camera: THREE.Camera;
   controls: OrbitControls;
@@ -140,6 +142,24 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [viz, setViz] = useVizState(d.viz, (v) => setData((dd) => ({ ...dd, viz: v }), false));
   const vizRef = useRef(viz);
   vizRef.current = viz;
+  /** 6.1: rooms without a lamp. One press gives all of them lamps; the first night of a house that has none says so. */
+  const toldDark = useRef(false);
+  const unlit = {
+    rooms: useMemo(() => (panel === 'env' && !compact ? darkRooms(d, model).length : 0), [panel, compact, d, model]),
+    add: () => {
+      const r = lightRooms(d, model, uid), made = r.data.furniture.slice(d.furniture.length);
+      if (!made.length) { toast('לא נמצא מקום למנורות בתקרה. אפשר להוסיף מנורות מהספרייה.'); return; }
+      setData((dd) => ({ ...dd, furniture: [...dd.furniture, ...made] }));
+      toast(`נוספו ${made.length} מנורות. אפשר להזיז, להחליף או למחוק כל אחת מהן.`);
+    },
+  };
+  const goNight = (v: boolean) => {
+    setNight(v);
+    const rooms = model.levels.reduce((n, l) => n + l.rooms.length, 0);
+    if (!v || toldDark.current || !rooms || model.lights.some((l) => !l.decorative && !l.fire) || darkRooms(d, model).length < rooms * 0.7) return;
+    toldDark.current = true;
+    toast('בבית אין עדיין מנורות. בלוח "סביבה ותאורה" אפשר להוסיף מנורות לכל החדרים בלחיצה אחת.');
+  };
   const sel = useBldUi((s) => s.sel);
   const dataRef = useRef(d);
   dataRef.current = d;
@@ -193,7 +213,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     }
     const canvas = eng.canvas;
     el.appendChild(canvas);
-    const persp = new THREE.PerspectiveCamera(45, 1, 10, 1e7);
+    const persp = new LensCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
@@ -912,8 +932,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           />
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
-        {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
-        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onSeeGarden={seeGarden} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
+        {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={goNight} />}
+        {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} unlit={unlit} north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<AroundFields project={project} model={model} setData={setData} onSee={seeAround} onSeeGarden={seeGarden} onDraw={() => useBldUi.setState({ tab: 'yard', tool: { t: 'select' } })} />} />}
         {!compact && measuring && <RulerCard ruler={ruler} d={d} setData={setData} kept='"מדידות" בתוכנית, בחתכים ובחזיתות.' onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
           <div className="env-panel cams-panel" role="dialog" aria-label="מצלמות שמורות">

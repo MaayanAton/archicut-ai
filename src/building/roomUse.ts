@@ -43,3 +43,5 @@ export function roomUseOf(name: string): RoomUse {
 }
 
 export const isWet = (u: RoomUse) => u === 'bath' || u === 'wc';
+/** 6.1: a balcony or a yard: under the open sky, or on its edge. */
+export const isOutdoors = (name: string) => { const u = roomUseOf(name); return u === 'balcony' || u === 'garden'; };

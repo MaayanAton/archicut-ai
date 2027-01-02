@@ -35,6 +35,7 @@ import { LampShades } from './light/shades';
 import { halfTable } from '../tracer/half';
 import { greenShare } from '../tracer/picture';
 import { FinishPass } from './finish';
+import { LensCamera } from './lens';
 import { Balance } from './balance';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { Programs } from './programs';
@@ -149,7 +150,7 @@ export class VizEngine {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly far = new THREE.Scene();
-  readonly farCam = new THREE.PerspectiveCamera(45, 1, 1000, 6e7);
+  readonly farCam = new LensCamera(45, 1, 1000, 6e7);
   camera: THREE.Camera;
   readonly air = new Sky();
   readonly sky: SkyUniforms = this.air.u;
@@ -919,6 +920,7 @@ export class VizEngine {
       this.farCam.fov = cam.fov;
       this.farCam.aspect = cam.aspect;
       this.farCam.zoom = cam.zoom;
+      this.farCam.upright = cam instanceof LensCamera && cam.upright;
       const view = cam.view;
       if (view?.enabled) this.farCam.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
       else this.farCam.clearViewOffset();
