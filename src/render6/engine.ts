@@ -631,7 +631,8 @@ export class VizEngine {
   measureLight(x: number, y: number, w: number, h: number): number {
     const d = this.lightDrawn, old = this.photoLight, l = d && (this.meter ??= new Meter()).read(this.renderer, d.rt.texture, new THREE.Vector4(x * d.part, (1 - y - h) * d.part, w * d.part, h * d.part));
     if (l === null) return 0;
-    const seen = this.seenFrom(this.camera.getWorldPosition(new THREE.Vector3())) ?? { exposure: this.air.light.exposure, inside: false, dim: 1 };
+    // (With the exposure the picture was drawn with: while the light of the rooms is worked out again, that is the one of before.)
+    const seen = this.eyeFor(this.inRooms?.shownAt(this.camera.getWorldPosition(new THREE.Vector3())) ?? null);
     this.photoLight = Math.log(Math.max(0.75, Math.min(mostFor(seen.inside, this.air.light.night), ((0.2 / 2 ** l) * seen.dim) / seen.exposure)));
     return (this.photoLight - old) / Math.LN2;
   }
@@ -652,8 +653,13 @@ export class VizEngine {
 
   /** How a place is seen here: the exposure, apart from the project's own setting; whether it is in a room; how dark it looks (1: not at all). Undefined: the light of the rooms is not known yet. */
   seenFrom(at: THREE.Vector3): { exposure: number; inside: boolean; dim: number } | undefined {
-    const c = this.inRooms ? this.inRooms.lightAt(at) : null, L = this.air.light, eye = c ? eyeIn(c, L) : { gain: 1, dim: 1 };
-    return c === undefined ? undefined : { exposure: L.exposure * eye.gain, inside: !!c, dim: eye.dim };
+    const c = this.inRooms ? this.inRooms.lightAt(at) : null;
+    return c === undefined ? undefined : this.eyeFor(c);
+  }
+  /** The eye in this light (null: outside). */
+  private eyeFor(c: [number, number, number] | null) {
+    const L = this.air.light, eye = c ? eyeIn(c, L) : { gain: 1, dim: 1 };
+    return { exposure: L.exposure * eye.gain, inside: !!c, dim: eye.dim };
   }
   private balance: Balance | null = null;
   /** The balance of a picture that is drawn in parts was measured before, on the whole of it: where this part is. */

@@ -182,7 +182,18 @@ Nothing here is merged or published without the owner's explicit approval.
       `render6/land/view.ts`). A factor of the slope drew upright sides of beds through walls, and lawns over doorsteps.
       Guarded by `site/covered.test.ts`. Pieces of a wall overlap by half a millimetre (`LAP`), the end bars of a glass roof
       stand before the wall (`PROUD`).
-- [x] The plan opens on the house itself, at a size that can be read; Esc ends the walk and gives the former view back.
+- [x] The plan opens on the house itself, at a size that can be read: every side keeps only what its own chain of dimensions
+      needs (`autoDimSides` in `building/measures.ts`, `Sides` in `ui/PanZoomCanvas.tsx`). Esc ends the walk and gives the
+      former view back.
+- [x] Memory: closing the 3D view, a film or a render gives everything back (`render6/release.ts`), guarded by the suite
+      `t_v61_memory`. A film and a render go on at the same speed in a tab that is not seen. A short notice stays until it
+      could really be seen (`ui/common.tsx`).
+- [x] The demos and templates of 6.0 and 6.1 come with furniture in detail (`inDetail` in `building/designItem.ts`).
+- [x] The light meter of the studio works with the light the picture was drawn with, also while the light of the rooms is
+      worked out again (`shownAt` in `render6/light/rooms.ts`); before, a room that was chosen first was far too bright for
+      some seconds. Guarded by `t_v61_photo_back`.
+- [x] A pocket door that is dragged along its wall stops where its pocket ends, and before a click the plan shows where the
+      door and its pocket will be. The label of a measured room stands clear of the room's name (`clearOfName`).
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

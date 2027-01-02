@@ -18,6 +18,29 @@ async function choose(page, name) {
   await page.locator(`.photo-panel .shot[title="${name}"]`).first().click();
   for (const ms of [500, 700]) { await page.waitForTimeout(ms); await lit(page); }
 }
+/**
+ * Goes to an angle and follows how bright its picture is to whoever looks (the cover, while the small pictures are made),
+ * until the light, the small pictures and the view are all there. The brightnesses on the way, 0 to 255, the last one last.
+ */
+async function follow(page, name, ms = 90000) {
+  await page.locator(`.photo-panel .shot[title="${name}"]`).first().click();
+  const seen = [];
+  for (const t = Date.now(); Date.now() - t < ms;) {
+    await page.waitForTimeout(400);
+    const [bright, ready] = await page.evaluate((v) => {
+      const c = document.querySelector(v), over = document.querySelector('.photo-cover'), e = over ?? c, o = document.createElement('canvas');
+      const a = e.getBoundingClientRect(), f = document.querySelector('[data-testid=shot-frame]').getBoundingClientRect(), k = e.width / a.width, g = o.getContext('2d', { willReadFrequently: true });
+      o.width = 64; o.height = 36; g.imageSmoothingQuality = 'high';
+      g.drawImage(e, (f.left - a.left) * k, (f.top - a.top) * k, f.width * k, f.height * k, 0, 0, 64, 36);
+      const d = g.getImageData(0, 0, 64, 36).data; let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      return [s / (64 * 36), !over && c.dataset.light === 'here' && c.dataset.state !== 'moving' && [...document.querySelectorAll('.photo-panel .shot')].every((b) => b.querySelector('img'))];
+    }, VIEW);
+    seen.push(bright);
+    if (ready && seen.length > 3) break;
+  }
+  return seen;
+}
 /** A part of an <img> or a canvas as w × h points, each the mean of all that lies in it (drawImage alone leaves out a lot). */
 const READ = `async ([selector, frame, W, H]) => {
   const e = document.querySelector(selector), K = 6, o = document.createElement('canvas');
@@ -67,4 +90,4 @@ const height = async (page) => Number.parseFloat(await page.locator('.shot-steps
 /** The frame and the panel on the page. */
 const places = (page) => page.evaluate((v) => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, r: b.right, b: b.bottom }; }; return { view: r(v), frame: r('[data-testid=shot-frame]'), panel: r('.photo-panel'), hud: document.querySelector('.viz-hud') ? r('.viz-hud') : null }; }, VIEW);
 
-module.exports = { press, openPhoto, pictures, names, choose, framed, points, alike, shift, lens, height, places, calm };
+module.exports = { press, openPhoto, pictures, names, choose, follow, framed, points, alike, shift, lens, height, places, calm };

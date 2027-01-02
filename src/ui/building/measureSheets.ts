@@ -4,7 +4,7 @@
 import { uid } from '../../document/factory';
 import { v2 } from '../../geometry/vec';
 import { hitTestAll, findEl, type ElType } from '../../building/edit';
-import { buildingLook, inWall, planLines, planSnap } from '../../building/measures';
+import { buildingLook, clearOfName, inWall, planLines, planSnap } from '../../building/measures';
 import type { BuildingModel } from '../../building/model';
 import type { BSectionResult } from '../../building/section';
 import type { BuildingData } from '../../building/types';
@@ -34,7 +34,7 @@ export function planSheet(d: BuildingData, model: BuildingModel, levelId: string
     pick(kind, p, tol) {
       if (kind === 'room') {
         const r = lm?.rooms.find((x) => x.net && pointInPoly(p, x.net));
-        return r ? { ref: r.room.id, at: p } : { error: 'כאן אין חדר מוגדר. יוצרים חדר בכלי "חדר", ואז מודדים אותו.' };
+        return r ? { ref: r.room.id, at: clearOfName(r, p, tol / 9) } : { error: 'כאן אין חדר מוגדר. יוצרים חדר בכלי "חדר", ואז מודדים אותו.' };
       }
       const id = hitTestAll(d, model, levelId, p, tol).find((x) => MEASURED.has(findEl(d, x)!.type)), l = id ? probe(id) : null;
       return id && l ? { ref: id, off: 450 } : { error: 'לחצי על קיר, דלת, חלון, רהיט, מדרגות או גג.' };

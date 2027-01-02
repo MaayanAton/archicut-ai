@@ -227,7 +227,8 @@ export class PhotoHost {
       this.mm = Math.max(MM[0], Math.min(MM[1], a.mm));
       v.persp.upright = a.upright;
       this.fit();
-      v.eng.photoLight = this.found.get(key) ?? v.eng.photoLight;
+      // (Not yet measured there: as the eye sees it. What was right in the sun is too much in a room.)
+      v.eng.photoLight = this.found.get(key) ?? 0;
       v.eng.arrive();
       v.render();
       then?.();

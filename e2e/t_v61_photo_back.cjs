@@ -2,7 +2,7 @@
 // shows its angles there, and gives the view back as it was.
 const { check, start, openProject, done } = require('./lib.cjs');
 const { atLevel, to3d, calm, lit, hood, look, mean } = require('./view_lib.cjs');
-const { openPhoto, pictures, names, choose, framed, shift } = require('./photo_lib.cjs');
+const { openPhoto, pictures, names, choose, follow, framed, shift } = require('./photo_lib.cjs');
 
 const NAME = 'הדגמה: בית פרטי דו־קומתי';
 (async () => {
@@ -15,13 +15,18 @@ const NAME = 'הדגמה: בית פרטי דו־קומתי';
   const shut = async () => { await page.getByLabel('סגירת הסטודיו').click(); await page.waitForTimeout(600); await lit(page); };
   /** Opens the studio, takes a room, and closes it again. */
   const called = () => bar.evaluate((b) => [...b.querySelectorAll('[role=radio][aria-checked=true], button[aria-pressed=true]')].map((x) => x.textContent.trim()).join());
-  const visit = async (what, shot) => {
+  const visit = async (what, shot, watch) => {
     const before = await look(page), name = await called();
     await openPhoto(page);
     await page.waitForTimeout(600); await calm(page);
     const at = mean(await framed(page));
     await page.screenshot({ path: `shots/back-${shot}-open.png` });
     const room = (await names(page)).find((n) => /סלון/.test(n));
+    if (watch) {
+      // (From outside into a room: its light is worked out again there, and the picture must not wait for it in the sun's brightness.)
+      const b = await follow(page, room), end = b.at(-1), most = Math.max(...b.slice(1));
+      check(most < end * 1.25 + 8, `${what}: into a room, never much brighter than in the end (${b.map(Math.round).join(' ')})`);
+    }
     await choose(page, room);
     await page.screenshot({ path: `shots/back-${shot}-room.png` });
     const lens = await page.getByTestId('lens').count();
@@ -31,7 +36,7 @@ const NAME = 'הדגמה: בית פרטי דו־קומתי';
     check(await called() === name, `and the bar tells what it is: ${name || 'nothing'}`);
   };
 
-  await visit('the whole house', 'whole');
+  await visit('the whole house', 'whole', true);
   await shown('מקבילי');
   await visit('a parallel view', 'flat');
   await shown('פרספקטיבה');

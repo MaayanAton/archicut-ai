@@ -136,6 +136,11 @@ export function planSnap(d: BuildingData, m: BuildingModel, levelId: string): Sn
 }
 
 /** Is a point of a plan inside a wall? */
+/** Where the label of a room that is measured goes: where it was clicked, but clear of the room's name and area (px: mm per pixel). */
+export function clearOfName({ net, center: c }: { net: Vec2[] | null; center: Vec2 }, p: Vec2, px: number): Vec2 {
+  if (!net || Math.abs(p.x - c.x) > 85 * px || p.y > c.y + 32 * px || p.y < c.y - 50 * px) return p;
+  return [-50, 32].map((y) => v2(p.x, c.y + y * px)).find((q) => [-16, 16].every((y) => pointInPoly(v2(q.x, q.y + y * px), net))) ?? p;
+}
 export const inWall = (m: BuildingModel, levelId: string) => { const lm = m.levels.find((l) => l.level.id === levelId); return (p: Vec2) => !!lm?.walls.some((w) => pointInPoly(p, w.outline)); };
 
 // ---------------------------------------------------------------- edges that measured points stay on

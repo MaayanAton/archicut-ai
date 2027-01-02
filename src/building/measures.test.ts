@@ -7,7 +7,7 @@ import { dist } from '../site/poly';
 import { deleteIds, duplicateIds, hitTestAll, moveWallEnd, rectWalls, rotateIds, translateIds } from './edit';
 import { newFurniture, newOpening, newRoom, newStair, newWall } from './factories';
 import { sectionPlace, setDistance } from './measureEdit';
-import { autoDims, autoDimSides, bakeMeasures, buildingLook, chainDims, levelMeasures, planLines, planSnap, roomDims, sectionMeasures } from './measures';
+import { autoDims, autoDimSides, bakeMeasures, buildingLook, chainDims, clearOfName, levelMeasures, planLines, planSnap, roomDims, sectionMeasures } from './measures';
 import { sectionLines, sectionSnap } from '../measure/shapes';
 import { emptyBuilding, migrateBuilding } from './migrate';
 import { buildModel } from './model';
@@ -51,6 +51,16 @@ describe('measuring a plan', () => {
     expect(of(win).facts.map((f) => f.text)).toEqual(['1.2 מ׳', '0.9 מ׳']);
     expect(of('part').sides.map((s) => Math.round(dist(s.a, s.b)))).toEqual([5600, 100]);
     expect(look({ id: '', levelId: 'L', kind: 'item', pts: [], ref: 'gone' })).toBeNull();
+  });
+  it('the label of a measured room stands clear of its name', () => {
+    const net = [v2(0, 0), v2(4000, 0), v2(4000, 3000), v2(0, 3000)], r = { net, center: v2(2000, 1500) };
+    // (10 mm per pixel: the name and the area take about 50 of them.)
+    expect(clearOfName(r, v2(600, 2700), 10)).toEqual(v2(600, 2700));
+    expect(clearOfName(r, v2(2000, 2400), 10)).toEqual(v2(2000, 2400));
+    for (const p of [v2(2000, 1500), v2(2300, 1350), v2(1700, 1750)]) expect(clearOfName(r, p, 10)).toEqual(v2(p.x, 1000));
+    // No room under the name: over it. No room at all: where it was clicked.
+    expect(clearOfName({ net, center: v2(2000, 500) }, v2(2000, 500), 10)).toEqual(v2(2000, 820));
+    expect(clearOfName({ net, center: v2(2000, 1500) }, v2(2000, 1500), 60)).toEqual(v2(2000, 1500));
   });
   it('stays true when walls and openings change', () => {
     const { d } = house();

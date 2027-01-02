@@ -22,6 +22,7 @@ import { findSurface, surfaceFromPoint, toggleSurf } from '../../building/surfac
 import { faceAt } from '../../building/geom';
 import { newBeam, newColumn, newFloorZone, newFurniture, newOpening, newRoof, newRoom, newSlab, newStair, newWall, presetOpening, richFloor } from '../../building/factories';
 import { openingDef, openingPreset, fitOpening, wallLength } from '../../building/openings';
+import { pocketReach } from '../../building/doors61';
 import { placeItem } from '../../building/place';
 import { nextBSectionLabel } from '../../building/section';
 import { furn } from '../../building/furniture';
@@ -34,7 +35,7 @@ import { yardPlan } from '../../building/yardMeasures';
 import { dragMeasure, grabMeasure, useMeasuring, type Grab } from '../measure/measuring';
 import { LengthEntry, typeInto } from '../measure/LengthEntry';
 import { planSheet } from './measureSheets';
-import { useBldUi } from './bldUi';
+import { useBldUi, type BTool } from './bldUi';
 import { useOutside } from './useOutside';
 import { MField } from '../site/fields';
 import { typing } from '../keys';
@@ -101,6 +102,12 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
   const below = sorted[sorted.findIndex((l) => l.id === levelId) - 1];
   const ghost = ui.ghost && below ? model.levels.find((l) => l.level.id === below.id) ?? null : null;
   const phase = d.renovation ? d.drawPhase : 'new';
+  /** The opening that a click puts on a wall (its place along the wall comes later). */
+  const opened = (t: Extract<BTool, { t: 'opening' }>, wallId: string, id = uid()) => {
+    const def = openingDef(t.kind), pr = openingPreset(t.preset), { openW, openH, openSill } = ui.presets;
+    const base = pr ? presetOpening(id, wallId, pr, 0, { phase }) : newOpening(id, wallId, t.kind, 0, { phase });
+    return { ...base, width: openW ?? pr?.w ?? def.w, height: openH ?? pr?.h ?? def.h, sill: def.door ? 0 : openSill ?? pr?.sill ?? def.sill };
+  };
 
   // What the chains of dimensions take beside the house, px; without them the house keeps a margin of its own.
   const chains = useMemo(() => (noM ? null : autoDimSides(autoDims(d, model, levelId))), [d, model, levelId, noM]);
@@ -285,11 +292,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
         case 'opening': {
           const nw = nearestWall(d, levelId, w, tol * 2);
           if (!nw) { toast('יש ללחוץ על קיר.'); return true; }
-          const def = openingDef(tool.kind);
-          const id = uid();
-          const pr = openingPreset(tool.preset);
-          const base0 = pr ? presetOpening(id, nw.wall.id, pr, 0, { phase }) : newOpening(id, nw.wall.id, tool.kind, 0, { phase });
-          const base = { ...base0, width: ui.presets.openW ?? pr?.w ?? def.w, height: ui.presets.openH ?? pr?.h ?? def.h, sill: def.door ? 0 : ui.presets.openSill ?? pr?.sill ?? def.sill };
+          const base = opened(tool, nw.wall.id);
           const wh = nw.wall.height ?? level.ceilingHeight;
           if (base.sill + base.height > wh) { toast(`הפתח גבוה מהקיר (${fmtM(wh)}).`); return true; }
           const r = placeOpening(d, nw.wall, base, nw.s);
@@ -356,7 +359,8 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
         const u = norm(sub(wl.b, wl.a));
         let s = dot(sub(w, wl.a), u) - dr.off;
         if (!e.altKey) s = Math.round(s / 50) * 50;
-        const pos = fitOpening(wl, dr.orig.openings, o.width, s, o.id, o.phase);
+        // (A pocket door stops where its pocket ends. One whose pocket has no room anywhere can still be moved.)
+        const fit = (reach?: [number, number]) => fitOpening(wl, dr.orig.openings, o.width, s, o.id, o.phase, reach), pos = fit(pocketReach(o)) ?? fit();
         if (pos !== null) setData(() => ({ ...dr.orig, openings: dr.orig.openings.map((x) => (x.id === o.id ? { ...x, pos } : x)) }), false);
       }
     },
@@ -451,11 +455,14 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
     if (hp && tool.t === 'opening') {
       const nw = nearestWall(d, levelId, hp, (tolPx * 2) / ctx.k);
       if (nw) {
-        const def = openingDef(tool.kind);
-        const w = ui.presets.openW ?? openingPreset(tool.preset)?.w ?? def.w;
-        const pos = fitOpening(nw.wall, d.openings, w, nw.s, undefined, phase);
-        const u = norm(sub(nw.wall.b, nw.wall.a));
-        if (pos !== null) { const a = ctx.T(add(nw.wall.a, mul(u, pos - w / 2))), b = ctx.T(add(nw.wall.a, mul(u, pos + w / 2))); nodes.push(<line key="opv" x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={SEL} strokeWidth={Math.max(4, nw.wall.thickness * ctx.k)} strokeOpacity={0.6} />); }
+        const r = placeOpening(d, nw.wall, opened(tool, nw.wall.id, 'pv'), nw.s);
+        if ('o' in r) {
+          const u = norm(sub(nw.wall.b, nw.wall.a)), { pos, width } = r.o, [before, after] = pocketReach(r.o), at = (s: number) => ctx.T(add(nw.wall.a, mul(u, s))), thick = Math.max(4, nw.wall.thickness * ctx.k);
+          const part = (key: string, from: number, to: number, op: number) => { const a = at(from), b = at(to); nodes.push(<line key={key} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={SEL} strokeWidth={thick} strokeOpacity={op} />); };
+          part('opv', pos - width / 2, pos + width / 2, 0.6);
+          if (before) part('opv-b', pos - width / 2 - before, pos - width / 2, 0.25);
+          if (after) part('opv-a', pos + width / 2, pos + width / 2 + after, 0.25);
+        }
       }
     }
     if (hp && tool.t === 'furniture') {

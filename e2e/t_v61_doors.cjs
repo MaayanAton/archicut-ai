@@ -72,6 +72,21 @@ const P = 'bld-plan';
   check(/לא ניתן/.test(await toast()) && (await fieldValue(page, 'רוחב')) === '0.8', 'a pocket without room in the wall is refused with a message');
   await esc();
 
+  // ---- dragged along its wall it stops where its pocket would leave the wall, or meet the pocket of the other door ----
+  const along = async (kind) => { const v = await viewOf(page, P), b = await page.locator(`[data-testid="${P}"] [data-pocket="${kind}"]`).first().boundingBox(), y = (q) => Math.round((v.toScreen(0, 0).y - q) / v.k); return [y(b.y + b.height), y(b.y)]; };
+  const drag = async (from, to) => { const v = await viewOf(page, P), a = v.toScreen(5000, from), b = v.toScreen(5000, to); await page.mouse.move(a.x, a.y); await page.mouse.down(); for (const k of [0.3, 0.7, 1]) await page.mouse.move(a.x, a.y + (b.y - a.y) * k); await page.mouse.up(); await page.waitForTimeout(150); };
+  const was = await along('single'), other = await along('double');
+  await drag(2500, 7900);
+  const up = await along('single');
+  await esc();
+  await drag((up[0] + up[1]) / 2, -900); // (Somewhere in the door or its pocket: an opening is taken hold of anywhere on it.)
+  const down = await along('single');
+  check(up[1] <= other[0] + 30 && up[0] > was[0] + 50 && down[0] >= -30 && down[1] - down[0] >= was[1] - was[0] - 30, `dragged, the door and its pocket stay in the wall: ${was} → ${up} → ${down} (the other one ${other})`);
+  await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+  await page.waitForTimeout(150);
+  check((await along('single')).join() === was.join(), 'undone, it stands where it stood');
+  await esc();
+
   // ---- an ordinary door, shown closed, then turned into a pocket door ----
   await tool('דלת');
   await page.locator('.lib-item', { hasText: 'דלת רגילה' }).first().click();

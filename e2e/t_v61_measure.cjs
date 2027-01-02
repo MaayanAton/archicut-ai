@@ -56,9 +56,12 @@ const P = 'bld-plan', S = 'bld-section';
   await page.keyboard.press('Enter');
   check(/^רצף מידות 9\.\d+ מ׳$/.test((await rows())[1]), `a chain has every part and the total (${(await rows())[1]})`);
   await kind('חדר שלם');
-  await clickWorld(page, 7000, 4300, P);
+  await clickWorld(page, 6950, 2960, P); // (On the room's name.)
   check((await rows())[2] === 'חלל המבנה 31.07 מ״ר', `a room gives its area (${(await rows())[2]})`);
   check((await texts()).some((t) => /^היקף 22\.\d+ מ׳$/.test(t)), 'and its perimeter in the drawing');
+  const inRoom = await page.locator(`[data-testid="${P}"] text`).evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [e.textContent, r.left, r.top, r.right, r.bottom]; }).filter(([t, x, y], i, l) => /חלל המבנה|מ״ר|היקף/.test(t) && l.findIndex((b) => b[0] === t && Math.hypot(b[1] - x, b[2] - y) < 3) === i)); // (Each is written twice, over its own halo.)
+  const over = inRoom.flatMap((a, i) => inRoom.slice(i + 1).filter((b) => a[1] < b[3] - 1 && b[1] < a[3] - 1 && a[2] < b[4] - 2 && b[2] < a[4] - 2).map((b) => `${a[0]} × ${b[0]}`));
+  check(inRoom.length === 4 && !over.length, `the label of a room that is clicked on its name stands clear of it (${inRoom.length} texts ${over.join()})`);
   await kind('פריט');
   await clickWorld(page, 2000, 125, P);
   check((await rows())[3] === 'חלון הזזה 1.2' || /חלון/.test((await rows())[3]), `an item gives its sizes (${(await rows())[3]})`);
@@ -115,7 +118,7 @@ const P = 'bld-plan', S = 'bld-section';
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y - 15, { steps: 3 }); await page.mouse.move(to.x, to.y, { steps: 5 }); await page.mouse.up();
     await page.waitForTimeout(200);
     check(await fieldValue(page, 'מרחק קו המידה מהנקודות') === '100', `the dimension line is dragged away from its points (${await fieldValue(page, 'מרחק קו המידה מהנקודות')} cm)`);
-    const h = v.toScreen(3875, 3000), g = v.toScreen(3000, 3000);
+    const h = v.toScreen(3875, 3000), g = v.toScreen(3040, 3000); // (From 250: 2.79 m, so that a pixel more or less rounds to 2.80.)
     await page.mouse.move(h.x, h.y); await page.mouse.down(); await page.mouse.move(h.x - 20, h.y, { steps: 3 }); await page.mouse.move(g.x, g.y, { steps: 5 }); await page.mouse.up();
     await page.waitForTimeout(200);
     check(/280 ס״מ/.test(await page.getByTestId('measure-values').innerText()), `a handle dragged into the open stops at round lengths (${(await page.getByTestId('measure-values').innerText()).replace(/\n/g, ' ')})`);

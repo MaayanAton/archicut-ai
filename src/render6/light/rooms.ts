@@ -235,6 +235,11 @@ export class Rooms {
     const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
     return !l || this.due === 'all' || l.map !== this.map ? undefined : id ? this.lightIn(id) : null;
   }
+  /** The light with which a point is drawn now, also when it is still that of before a change. */
+  shownAt(p: THREE.Vector3): [number, number, number] | null {
+    const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
+    return id ? this.lightIn(id) : null;
+  }
 
   // ------------------------------------------------------------ pictures for the graphics card
 
