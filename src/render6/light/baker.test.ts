@@ -1,12 +1,12 @@
 // The light of rooms, worked out by the real simulation, with threads that run right here.
 import { describe, expect, it } from 'vitest';
-import { newFurniture, newOpening, newRoom, newWall } from '../../building/factories';
-import { emptyBuilding } from '../../building/migrate';
+import { newFurniture, newOpening, newRoof, newRoom, newWall, rectPts } from '../../building/factories';
+import { emptyBuilding, newLevel } from '../../building/migrate';
 import { buildModel } from '../../building/model';
 import { visibleSolids } from '../../building/three';
 import type { BuildingData } from '../../building/types';
 import { packLamps, rgb9e5 } from '../../tracer/core';
-import { roomsSource } from '../buildingScene';
+import { roomsSource, underRoof } from '../buildingScene';
 import { bakeShape } from './bakeScene';
 import { makeBakeThread, type BakeAnswer, type BakeLight } from './bakeWorker';
 import { Baker, calm, SH, type BakePort, type RoomsLight } from './baker';
@@ -101,5 +101,22 @@ describe('the grain in the light of a room', () => {
   it('leaves light without grain as it is', () => {
     const clean = pass(0), out = calm(clean, clean, 4, nx, ny, nz);
     expect(Math.max(...out.map((x, i) => Math.abs(x - clean[i])))).toBeLessThan(1e-6);
+  });
+});
+
+describe('a house that is closed from above', () => {
+  const roof = (d: BuildingData, level: string, x0: number, x1: number): BuildingData => ({ ...d, roofs: [...d.roofs, newRoof(`r${x0}`, level, rectPts(at(x0, -100), at(x1, 4100)), d.levels.find((l) => l.id === level)!)] });
+  const closed = (d: BuildingData) => underRoof(buildModel(d));
+
+  it('has a roof or a floor over every room', () => {
+    const d = house();
+    expect(closed(d)).toBe(false);
+    expect(closed(roof(d, 'L', -100, 7100))).toBe(true);
+    // Only the first room has a roof: the sky shines into the other one.
+    expect(closed(roof(d, 'L', -100, 4050))).toBe(false);
+    // Another storey: its floor is over the rooms below, and it needs a roof of its own.
+    const two: BuildingData = { ...d, levels: [...d.levels, newLevel('U', 'קומה א׳', 3200, 'upper')], walls: [...d.walls, ...d.walls.map((w) => ({ ...w, id: `u${w.id}`, levelId: 'U' }))], rooms: [...d.rooms, newRoom('c', 'U', 'חדר', at(2000, 2000)), newRoom('e', 'U', 'חדר', at(5500, 2000))] };
+    expect(closed(two)).toBe(false);
+    expect(closed(roof(two, 'U', -100, 7100))).toBe(true);
   });
 });

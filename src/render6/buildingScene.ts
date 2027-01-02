@@ -9,6 +9,7 @@ import { inFinalLook, solidGroup } from '../building/three';
 import { openAmount } from '../building/doors61';
 import { openingDef } from '../building/openings';
 import { pointInPoly } from '../site/poly';
+import { linAt } from '../site/prims';
 import { v2 } from '../geometry/vec';
 import { designOf } from '../library/designs';
 import { linenReady } from '../library/cloth';
@@ -172,6 +173,25 @@ export function spaceLevels(m: BuildingModel, levels: Set<string> | null): Space
       return { c: v2(wm.w.a.x + om.u.x * mid, wm.w.a.y + om.u.y * mid), u: om.u, n: om.n, hw: (om.s1 - om.s0) / 2, t: wm.w.thickness / 2 };
     })),
   }));
+}
+
+const roofed = new WeakMap<BuildingModel, boolean>();
+/**
+ * 6.1: has every room something over it, the floor above or a roof? Then daylight comes in through the windows alone,
+ * also while the ceilings are not drawn: the light of the closed house is right for both.
+ */
+export function underRoof(m: BuildingModel): boolean {
+  const had = roofed.get(m);
+  if (had !== undefined) return had;
+  const over = m.solids.flatMap((s) => (s.type === 'slab' || s.type === 'roof' ? s.prims.filter((p) => p.t === 'prism') : []));
+  const yes = m.levels.every((lm) => lm.rooms.every((r) => {
+    if (!r.net || r.net.length < 3) return true;
+    const { net, center: c } = r, head = lm.level.elevation + 1500;
+    return [c, ...net.map((p) => v2(p.x + (c.x - p.x) * 0.15, p.y + (c.y - p.y) * 0.15))].every((p) => !pointInPoly(p, net)
+      || over.some((q) => linAt(q.z1, p) > head && pointInPoly(p, q.poly) && !q.holes?.some((h) => pointInPoly(p, h))));
+  }));
+  roofed.set(m, yes);
+  return yes;
 }
 
 /** 6.1: what the light in the rooms is worked out from: the solids that are shown, and the ground around them. as: what is shown of the building, in a few words. */

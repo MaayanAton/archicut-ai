@@ -198,6 +198,11 @@ Nothing here is merged or published without the owner's explicit approval.
       pointer. The home screen has a window about privacy (`PrivacyDialog`): what is kept, where, and what the host logs.
 - [x] A pocket door that is dragged along its wall stops where its pocket ends, and before a click the plan shows where the
       door and its pocket will be. The label of a measured room stands clear of the room's name (`clearOfName`).
+- [x] One light for the house from outside and from inside: with all storeys shown under a roof (`underRoof` in
+      `render6/buildingScene.ts`), the ceilings are there for the light also while they are not drawn. A walk, a film or a
+      picture of a room finds the light of the rooms ready instead of having it worked out a second time
+      (`data-baked` counts, guarded by `t_v61_walk`). Flats without a roof, a single storey, a cut view and a house whose
+      roof is hidden keep a light of their own.
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

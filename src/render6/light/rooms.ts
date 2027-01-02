@@ -31,8 +31,10 @@ export interface RoomsSource {
   /** Is it a curtain (cloth that lets some light through)? And where it hangs. */
   soft: (id: string) => boolean;
   hung?: (id: string) => Hung | undefined;
-  /** The building this is a view of, and what of it is shown: the light of a view that was shown before is there at once. */
+  /** The building this is a view of, and what of it the light is worked out from: the light of a view that was shown before is there at once. */
   of?: object; as?: string;
+  /** What of it is drawn, when the light knows more of it than that (ceilings that are hidden under their roof). */
+  drawn?: string;
 }
 /** A light that was worked out. */
 interface Kept { of: object; as: string; key: string; light: RoomsLight; ids: Map<string, number>; shell: THREE.BufferGeometry; seen: Seen | null }
@@ -109,6 +111,8 @@ export class Rooms {
   /** Is better light still on its way? */
   get busy() { return this.due !== null || this.baker.busy || this.told !== undefined; }
   get times() { return this.baker.times; }
+  /** How often the light was worked out from the beginning. */
+  baked = 0;
 
   /** Resolves when the light does not get better any more, or after ms. */
   async settled(ms: number) { for (const end = performance.now() + ms; this.busy && performance.now() < end;) await pause(40); }
@@ -120,9 +124,12 @@ export class Rooms {
     // (Another level of quality shows the same building: its light is there already, or on its way.)
     if (s && s === this.source && (this.light || this.busy)) return;
     this.keep();
+    const was = this.source, look = (x: RoomsSource) => x.drawn ?? x.as;
     // (What shiny things mirror in the open house is far too bright for the closed one.)
-    if (s && this.source && s.as !== this.source.as) this.picture?.forget();
+    if (s && was && look(s) !== look(was)) this.picture?.forget();
     this.source = s;
+    // (The same rooms, and only other parts of them are drawn: their light is there too.)
+    if (s?.of && s.as !== undefined && was?.of === s.of && was.as === s.as && (this.light || this.busy)) return;
     this.kept = this.kept.filter((k) => k.of === s?.of || void (k.shell === this.shell.geometry || k.shell.dispose()));
     if (!s) { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); return; }
     const k = this.kept.find((x) => x.as === s.as);
@@ -168,6 +175,7 @@ export class Rooms {
   private bake() {
     const s = this.source!, map = findSpaces(s.levels.slice(0, LEVELS)), g = this.eng.groundColor;
     this.apart = false;
+    this.baked++;
     this.map = map?.spaces.length ? map : null;
     this.lightKey = this.stateKey();
     if (!this.map) { this.baker.stop(); this.shell.visible = false; this.take(EMPTY_LIGHT, 0); return; }

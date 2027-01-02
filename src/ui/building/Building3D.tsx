@@ -43,7 +43,7 @@ import { designsIn } from '../../site/homeItems';
 import { landCuts } from '../../site/three';
 import type { Outside } from '../../building/outside';
 import { holesOf, setGroundHoles } from '../../render6/groundHoles';
-import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
+import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, underRoof, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, nightHour, useQualityChoice, useVizState } from '../view3d/viz';
 import { houseFilm } from '../../film/source';
 import { houseAngles } from '../../photo/angles';
@@ -610,8 +610,15 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   }, [q.mode, project.id]);
 
   // ---------- content ----------
-  /** The rooms as the light of a view of the house needs them. */
-  const roomsOf = (solids: BSolid[], o: { levels: Set<string> | null; roofs: boolean; ceilings: boolean; furniture: boolean; cutZ?: number }) => roomsSource(d, model, solids, o.levels, `${[...(o.levels ?? [])].join()}|${o.roofs}|${o.ceilings}|${o.furniture}|${o.cutZ}|${d.groundLevel}`);
+  /**
+   * The rooms as the light of a view of the house needs them. Under its roof the house has its ceilings for the light also
+   * while they are not drawn: whoever walks in, films or takes a picture inside finds the light of the rooms there.
+   */
+  const roomsOf = (solids: BSolid[], o: { levels: Set<string> | null; roofs: boolean; ceilings: boolean; furniture: boolean; cutZ?: number }) => {
+    const as = (x: typeof o) => `${[...(x.levels ?? [])].join()}|${x.roofs}|${x.ceilings}|${x.furniture}|${x.cutZ}|${d.groundLevel}`;
+    const all = o.roofs && !o.ceilings && !o.levels && o.cutZ === undefined && underRoof(model) ? { ...o, ceilings: true } : o;
+    return { ...roomsSource(d, model, all === o ? solids : visibleSolids(model, all), o.levels, as(all)), drawn: as(o) };
+  };
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
   // 6.1: lamps that are off because all lamps inside, or all outside, are switched off.
   const dark = useMemo(() => darkLamps(model, viz.lampsIn, viz.lampsOut), [model, viz.lampsIn, viz.lampsOut]);

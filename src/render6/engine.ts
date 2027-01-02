@@ -552,6 +552,8 @@ export class VizEngine {
 
   /** The light in the rooms, or the picture that shiny things mirror, is still being worked out. */
   get lighting(): boolean { return !!this.inRooms?.busy || this.mirrorLeft; }
+  /** How often the light of the rooms was worked out from the beginning. */
+  get baked(): number { return this.inRooms?.baked ?? 0; }
 
   /** Something looks different now, without having moved: what shiny things mirror is drawn again when the view rests. */
   dull() { this.inRooms?.dull(); }

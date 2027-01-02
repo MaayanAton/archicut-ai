@@ -34,6 +34,10 @@ function eyeOf(text) {
   await page.getByRole('tab', { name: /תלת/ }).first().click();
   await wait(1500);
   const orbit = await eye();
+  // (The light of the rooms is worked out while the house is seen from outside.)
+  const baked = () => page.locator('canvas[data-baked]').first().evaluate((c) => +c.dataset.baked);
+  await page.waitForFunction(() => document.querySelector('canvas[data-light]')?.dataset.light === 'here', null, { timeout: 90000 }).catch(() => {});
+  const ready = await baked();
   await page.getByRole('button', { name: /סיור בגובה העיניים/ }).click();
   await card.waitFor();
   await wait(900);
@@ -52,6 +56,7 @@ function eyeOf(text) {
   for (let i = 0; i < 6 && turn(e0, await eye()) < 0.15; i++) await hold('ArrowLeft', 500);
   const e1 = await eye(), turned = turn(e0, e1);
   check(turned > 0.1 && far(e0, e1) < 5, `an arrow to the side turns on the spot (${(turned * 57.3).toFixed(0)}°)`);
+  check(ready > 0 && (await baked()) === ready, 'the rooms have their light already: a walk does not wait for it');
   const a1 = await arrow();
   await hold('w', 700);
   for (let i = 0; i < 6 && far(e1, await eye()) < 300; i++) await hold('w', 500);
