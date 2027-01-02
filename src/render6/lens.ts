@@ -15,14 +15,16 @@ export function shiftOf(pitch: number): number {
 export class LensCamera extends THREE.PerspectiveCamera {
   /** Upright lines stay upright. */
   upright = false;
+  /** Where the middle of the picture falls in the view, −1 to 1 to the right and up (a film's frame beside a panel). */
+  readonly seat = { x: 0, y: 0 };
   /** The lens is moved by this, as a slope. */
   private slope = 0;
   /** The projection's own middle (a picture that is made in parts has its own). */
-  private middle = 0;
+  private middle = 0; private across = 0;
 
   override updateProjectionMatrix() {
     super.updateProjectionMatrix();
-    this.middle = this.projectionMatrix.elements[9];
+    this.across = this.projectionMatrix.elements[8]; this.middle = this.projectionMatrix.elements[9];
     this.slide();
   }
   override updateMatrixWorld(force?: boolean) { super.updateMatrixWorld(force); this.level(); }
@@ -31,14 +33,19 @@ export class LensCamera extends THREE.PerspectiveCamera {
     super.copy(source, recursive);
     this.upright = source instanceof LensCamera && source.upright;
     this.slope = (source instanceof LensCamera && source.slope) || 0;
+    this.seat.x = (source instanceof LensCamera && source.seat.x) || 0; this.seat.y = (source instanceof LensCamera && source.seat.y) || 0;
     this.updateProjectionMatrix();
     return this;
   }
 
   private slide() {
-    const e = this.projectionMatrix.elements;
-    if (!this.slope && e[9] === this.middle) return;
-    e[9] = this.middle + e[5] * (this.slope || 0);
+    // (three.js asks for a projection while the camera is being made, before it has a seat.)
+    const e = this.projectionMatrix.elements, { x, y } = this.seat ?? { x: 0, y: 0 };
+    if (!this.slope && !x && !y && e[9] === this.middle && e[8] === this.across) return;
+    // (A part of a picture has its share of the move, as of everything: e[5] and e[0] hold how large it is made.)
+    const tall = Math.tan(THREE.MathUtils.degToRad(this.fov / 2));
+    e[8] = this.across - e[0] * tall * this.aspect * x;
+    e[9] = this.middle + e[5] * (this.slope - tall * y);
     this.projectionMatrixInverse.copy(this.projectionMatrix).invert();
   }
 

@@ -195,6 +195,9 @@ export class Live {
   /** Something in the picture got better by itself (a surface or a model's picture came): the resting view shows it when there is time. */
   renew() { this.stale = true; this.eng.dull(); }
 
+  /** The picture that was asked for is there, with everything the level has. */
+  get calm() { return !this.wanted && !this.moving && this.sharp && !this.held; }
+
   /** Someone is at the view (the pointer moves over it). */
   touch() { this.touched = performance.now(); }
 

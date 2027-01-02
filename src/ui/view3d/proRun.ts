@@ -7,6 +7,7 @@ import { renderSource, traceInput } from '../../tracer/input';
 import { loadWeights } from '../../tracer/denoise';
 import { RenderJob, type Thread } from '../../tracer/job';
 import TraceWorker from '../../tracer/worker?worker&inline';
+import { stayAwake } from './awake';
 import { PicView } from './picView';
 import { FINAL, developOf, saveSpeed, usePro, type Info, type ProRequest } from './proStore';
 
@@ -29,11 +30,6 @@ export function seenBy({ camera: c, w, h, pano }: Pick<ProRequest, 'camera' | 'w
 }
 
 const infoOf = (j: RenderJob): Info => ({ phase: j.phase, progress: j.progress, left: j.left, worked: j.worked, spp: j.spp, threads: j.threads, paused: j.paused, error: j.error });
-
-/** Keeps the screen on while a render works (where the browser can). */
-async function stayAwake(): Promise<() => void> {
-  try { const l = await navigator.wakeLock.request('screen'); return () => { void l.release().catch(() => {}); }; } catch { return () => {}; }
-}
 
 export async function start(r: ProRequest): Promise<void> {
   const t0 = performance.now(), f = FINAL[r.level], { eng } = r;

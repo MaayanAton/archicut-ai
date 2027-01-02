@@ -60,8 +60,8 @@ describe('the film of a project', () => {
     // The camera really moves in the rooms, and slowly.
     const room = f.stops[3], a = f.at(room.from + 0.1), b = f.at(room.to - 0.1), gone = Math.hypot(a.pose.x - b.pose.x, a.pose.y - b.pose.y);
     expect(gone).toBeGreaterThan(250); expect(gone).toBeLessThan(1600);
-    // It comes out of the dark, and ends in it.
-    expect(f.at(0).dark).toBe(1); expect(f.at(f.end).dark).toBe(1); expect(f.at(f.end / 2).dark).toBeUndefined();
+    // It ends in the dark; its first picture (the one that folders and phones show) is there at once.
+    expect(f.at(0).dark).toBeUndefined(); expect(f.at(f.end).dark).toBe(1); expect(f.at(f.end / 2).dark).toBeUndefined();
   }, 30000);
 
   it('flies through saved views without stopping when no stays are wanted', () => {

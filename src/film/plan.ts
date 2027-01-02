@@ -40,7 +40,7 @@ export interface Moment extends Shot {
   name?: { text: string; k: number };
   /** The title at the beginning. */
   title?: number;
-  /** How dark the picture is: the film comes out of the dark and ends in it. */
+  /** How dark the picture is: the film ends in the dark. (It does not begin in it: its first picture is the one that phones and folders show.) */
   dark?: number;
   hour?: number;
   /** Which stop this belongs to, and which piece of the film (another number: nothing need remain of the moment before). */
@@ -50,7 +50,7 @@ export type Join = 'walk' | 'fly' | 'melt';
 
 interface Piece { from: number; end: number; at(t: number): Shot; /** Coming over the last moment of what was before. */ melt?: Shot; hour?: [number, number] }
 
-const MELT = 0.9, NAME = 0.45, DARK = [0.5, 0.9];
+const MELT = 0.9, NAME = 0.45, DARK = 0.9;
 /** Speed of a camera that slides slowly through a room, mm a second, and how far it goes at most. */
 const SLIDE = 230, SLIDES = 1500;
 const smooth = (k: number) => { const x = Math.min(1, Math.max(0, k)); return x * x * (3 - 2 * x); };
@@ -160,7 +160,7 @@ export class Film {
           const turn = nearAngle(here.pose.yaw, was.pose.yaw + fly.turn) - was.pose.yaw, far = fly.length / 1000, time = Math.max(1.4, far / (2.4 + far * 0.085), (Math.abs(turn) + Math.abs(here.pose.pitch - was.pose.pitch)) / 0.75) / quick;
           add(time, (x) => { const k = glide(x / time), [px, py, pz] = fly.at(k); return { pose: { x: px, y: py, z: pz, yaw: was.pose.yaw + turn * k, pitch: mix(was.pose.pitch, here.pose.pitch, k) }, fov: mix(was.fov, here.fov, k), ...(here.upright || was.upright ? { upright: true } : {}) }; }, { hour: this.hours(before, s) });
           this.joins.push('fly');
-        } else { add(MELT, () => here, { melt: was, hour: this.hours(before, s) }); this.joins.push('melt'); }
+        } else { add(MELT, () => here, { melt: was, hour: this.hours(s, s) }); this.joins.push('melt'); }
       }
       if (s.round) { const time = Math.max(8, stay) / quick; note(s, t, t + time); add(time, (x) => this.ringShot(ring!, glide(x / time)), { hour: this.hours(s, s) }); i++; continue; }
       if (s.view) {
@@ -208,6 +208,9 @@ export class Film {
   }
   private hours(a: Stop, b: Stop): [number, number] | undefined { return a.hour !== undefined && b.hour !== undefined ? [a.hour, b.hour] : undefined; }
 
+  /** The last moment of the piece that is shown at this time: a picture never reaches over into the next one. */
+  partEnd(time: number): number { const { pieces } = this, p = pieces[this.at(time).part]; return p ? Math.max(Math.min(this.end, Math.max(0, time)), p.end - 1e-6) : 0; }
+
   at(time: number): Moment {
     const { pieces, stops } = this, t = Math.min(this.end, Math.max(0, time));
     if (!pieces.length) return { pose: { x: 0, y: 0, z: 1600, yaw: 0, pitch: 0 }, fov: 60, stop: -1, part: -1 };
@@ -217,7 +220,7 @@ export class Film {
     let stop = 0;
     while (stop + 1 < stops.length && t >= stops[stop + 1].from - 0.8) stop++;
     const s = stops[stop], shown = s?.name ? Math.min(1, smooth((t - s.from + 0.8) / NAME), smooth((Math.max(s.to, s.from + 2.2) + 0.5 - t) / NAME)) : 0;
-    const dark = this.end < 3 ? 0 : 1 - Math.min(smooth(t / DARK[0]), smooth((this.end - t) / DARK[1]));
+    const dark = this.end < 3 ? 0 : 1 - smooth((this.end - t) / DARK);
     return {
       ...(p.melt ? { ...p.melt, over: { ...shot, k: smooth(k) } } : shot), stop, part: lo,
       ...(dark > 0.002 ? { dark } : {}),

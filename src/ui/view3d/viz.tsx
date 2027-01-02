@@ -131,8 +131,9 @@ export function useVizState(v: VizData | undefined, commit: (v: VizData) => void
 
 export type QualityChoice = QualityMode | 'auto';
 
-/** The quality chosen on this device ('auto' follows the device's speed). */
-export function useQualityChoice(): [{ choice: QualityChoice; mode: QualityMode }, (c: QualityChoice) => void, (m: QualityMode) => void] {
+/** The quality chosen on this device ('auto' follows the device's speed). The last one holds another mode for a while (a film is recorded), without choosing it. */
+export function useQualityChoice(): [{ choice: QualityChoice; mode: QualityMode }, (c: QualityChoice) => void, (m: QualityMode) => void, (m: QualityMode | null) => void] {
+  const [held, hold] = useState<QualityMode | null>(null);
   const [st, setSt] = useState(() => { const q = loadQuality(); return { choice: (q.auto ? 'auto' : q.mode) as QualityChoice, mode: q.mode }; });
   const choose = (c: QualityChoice) => {
     setSt((o) => {
@@ -143,7 +144,7 @@ export function useQualityChoice(): [{ choice: QualityChoice; mode: QualityMode 
   };
   /** The automatic mode moved to another level. */
   const autoMove = (m: QualityMode) => setSt((o) => { if (o.choice !== 'auto') return o; saveQuality(m, true); return { ...o, mode: m }; });
-  return [st, choose, autoMove];
+  return [held ? { ...st, mode: held } : st, choose, autoMove, hold];
 }
 
 /** 6.1: the quality of the working view (the final render has its own, in the studio). */

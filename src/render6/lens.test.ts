@@ -62,3 +62,25 @@ describe('the camera of the photo mode', () => {
     expect(2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(fovOfLens(24, 1.5) / 2)) * 1.5))).toBeCloseTo(73.74, 1);
   });
 });
+
+describe('a picture beside a panel', () => {
+  it('has its middle where it is put, and the whole lens with it', () => {
+    const W = 1000, H = 500, box = { x: 400, y: 100, w: 480, h: 270 }, fov = 50;
+    // The film's own camera, and the view around its frame.
+    const own = new LensCamera(fov, box.w / box.h, 1, 1000), all = new LensCamera(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * H / box.h)), W / H, 1, 1000);
+    all.seat.x = ((box.x + box.w / 2) / W) * 2 - 1; all.seat.y = 1 - ((box.y + box.h / 2) / H) * 2;
+    for (const c of [own, all]) { c.position.set(3, 4, 5); c.lookAt(0, 1, 2); c.upright = true; c.updateProjectionMatrix(); c.updateMatrixWorld(); }
+    for (const p of [[0, 1, 2], [1, -1, 0.5], [-2, 2, 2.5]] as const) {
+      const a = new THREE.Vector3(...p).project(own), b = new THREE.Vector3(...p).project(all);
+      expect(((b.x + 1) / 2) * W).toBeCloseTo(box.x + ((a.x + 1) / 2) * box.w, 6);
+      expect(((1 - b.y) / 2) * H).toBeCloseTo(box.y + ((1 - a.y) / 2) * box.h, 6);
+    }
+    // A part of that view (a picture made in parts) shows the same.
+    all.setViewOffset(W, H, 250, 50, 500, 250);
+    const q = new THREE.Vector3(1, -1, 0.5), a = q.clone().project(own), b = q.clone().project(all);
+    expect(250 + ((b.x + 1) / 2) * 500).toBeCloseTo(box.x + ((a.x + 1) / 2) * box.w, 6);
+    expect(50 + ((1 - b.y) / 2) * 250).toBeCloseTo(box.y + ((1 - a.y) / 2) * box.h, 6);
+    all.clearViewOffset(); all.seat.x = all.seat.y = 0; all.upright = false; all.updateMatrixWorld(); all.updateProjectionMatrix();
+    expect(all.projectionMatrix.elements[8]).toBeCloseTo(0, 12); expect(all.projectionMatrix.elements[9]).toBeCloseTo(0, 12);
+  });
+});

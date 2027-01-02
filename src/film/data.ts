@@ -4,6 +4,8 @@ import type { FilmData, FilmStop } from '../building/types';
 
 /** How long the camera stays at a stop when nobody says otherwise, seconds (for a flight around: how long it takes). */
 export const STAY = { goal: 3, cam: 2.5, air: 2.5, round: 24 };
+/** How long the title stands at the beginning, seconds. */
+export const TITLE = 3.5;
 /** How long all stays are, against the usual. */
 export const PAUSES = { none: 0, short: 0.45, long: 1.8 };
 
@@ -19,10 +21,10 @@ export function cleanFilm(raw: unknown): FilmData | undefined {
   });
   const speed = num(r.speed, 0.4, 4);
   if (speed !== undefined) out.speed = speed;
-  if (r.plan === 'full') out.plan = 'full';
+  if (r.plan === 'full' || r.plan === 'cams' || (r.plan === 'own' && out.stops)) out.plan = r.plan;
   if (r.pause === 'none' || r.pause === 'short' || r.pause === 'long') out.pause = r.pause;
   if (r.names === false) out.names = false;
   if (r.hours === false) out.hours = false;
-  if (typeof r.title === 'string' && r.title) out.title = r.title.slice(0, 120);
+  if (typeof r.title === 'string') { out.title = r.title.slice(0, 120); if (typeof r.under === 'string' && r.under) out.under = r.under.slice(0, 120); }
   return Object.keys(out).length ? out : undefined;
 }

@@ -437,7 +437,7 @@ export class VizEngine {
       this.envDirty = true;
       const now = performance.now();
       clearTimeout(this.sunRest);
-      this.quickSky = now - this.sunAt < 250; this.sunAt = now;
+      this.quickSky = !this.busy && now - this.sunAt < 250; this.sunAt = now;
       if (this.quickSky) this.sunRest = setTimeout(this.fineSky, 300);
     }
     this.placeSun();
@@ -536,7 +536,7 @@ export class VizEngine {
   }
 
   /** The sky can be drawn without a pause (its programs are ready), so the light that comes from it can be read. */
-  get skyThere() { return !this.busy && !!this.landscape && (this.farDrawn === this.landKey || (this.asked.far === `${this.mode}|${this.landKey}` && this.programs.ready)); }
+  get skyThere() { return (!this.busy || this.rolling) && !!this.landscape && (this.farDrawn === this.landKey || (this.asked.far === `${this.mode}|${this.landKey}` && this.programs.ready)); }
   private farDrawn = '';
   /** Counts the pictures of clouds that came (the sky changed with them). */
   cloudsHere = 0;
@@ -590,15 +590,16 @@ export class VizEngine {
     const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
     const l = c ? lightOf(c) : 0;
     const to = c ? { gain: Math.log(eyeIn(c, this.air.light).gain), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
-    const now = performance.now(), dt = (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
+    const now = performance.now(), F = this.film, dt = F ? (F.jump ? 9 : F.dt) : (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
     this.seenAt = now;
     // (At once also when the light of the rooms has just come.)
-    const known = !!this.inRooms?.known, slow = smooth && dt < 0.6 && way > 0.03 && known === this.knew;
+    const known = !!this.inRooms?.known, slow = F ? dt < 0.6 && way > 1e-4 && known === this.knew : smooth && dt < 0.6 && way > 0.03 && known === this.knew;
     this.knew = known;
+    if (F) { F.dt = 0; F.jump = false; }
     const wait = !!this.inRooms && !known && this.air.light.night < 0.3 && !!this.box?.containsPoint(this.camera.position);
     if (wait !== this.early) this.fillIn(wait);
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
-    const k = slow ? 1 - Math.exp(-dt / 0.3) : 1;
+    const k = slow ? 1 - Math.exp(-dt / (F ? 0.45 : 0.3)) : 1;
     S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
     this.expose();
     const r = Math.exp(-S.tint), g = Math.exp(-S.green), b = 1 / r, n = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -1095,6 +1096,52 @@ export class VizEngine {
   private landDimmed(k: number, fn: () => void) {
     this.sky.landDim.value = k;
     try { fn(); } finally { this.sky.landDim.value = 1; }
+  }
+
+  /** 6.1: a picture of a film is being drawn: how long after the one before it the eye sees it (in the film's own time), and whether it has nothing to do with that one. */
+  private film: { dt: number; jump: boolean } | null = null;
+  /** A film is being made: the light goes on following the hour between its pictures. */
+  private rolling = false;
+
+  /**
+   * 6.1: the engine draws a film of w × h from now on (the views draw nothing) until the function it returns is called.
+   * n: of how many frames each picture is made: when there are enough, their edges need no other smoothing, which
+   * saves half of the memory and much of the time.
+   */
+  beginFilm(w: number, h: number, n: number): () => void {
+    const old = { ...this.size }, ratio = this.renderer.getPixelRatio(), cam = this.camera as THREE.PerspectiveCamera, { aspect } = cam, { samples } = this.sceneRT, { clock } = this;
+    const fit = (to: number) => { if (this.sceneRT.samples !== to) { this.sceneRT.dispose(); this.sceneRT.samples = to; } };
+    this.busy = this.rolling = true;
+    this.renderer.setPixelRatio(1);
+    if (n >= 4) fit(0);
+    this.resize(w, h);
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    return () => {
+      fit(samples);
+      this.film = null; this.clock = clock;
+      this.renderer.setPixelRatio(ratio);
+      this.resize(old.w, old.h);
+      cam.clearViewOffset(); cam.aspect = aspect; cam.updateProjectionMatrix();
+      this.busy = this.rolling = false;
+    };
+  }
+
+  /**
+   * 6.1: one picture of a film on the canvas: n frames averaged, spread over the time the shutter is open (place(k) puts
+   * the camera at part k of it): smooth edges, and what passes by quickly is softly blurred. dt: seconds since the
+   * picture before; jump: this one has nothing to do with it. The page is not kept waiting long.
+   */
+  async filmFrame(n: number, dt: number, jump: boolean, place: (k: number) => void): Promise<void> {
+    const W = this.canvas.width, H = this.canvas.height, ao = this.q.ao || this.q.restAo;
+    this.film = { dt, jump };
+    for (let i = 0; i < n; i++) {
+      place(i / n);
+      if (!i) this.mirrorNow();
+      if (n === 1) this.draw({ ao }); else this.moved(i + 1, W, H, 0, 0, W, H, () => this.draw({ aa: false, ao, sum: { share: 1 / (i + 1), show: i === n - 1 } }));
+      // (A page in the background is not asked: there its clocks are slow, and nobody waits for it.)
+      if (!document.hidden && (i % 4 === 3 || i === n - 1)) await this.drawn();
+    }
+    this.film = null;
   }
 
   /** Resolves when the graphics card has finished what it was given (so progress is told as it is). */

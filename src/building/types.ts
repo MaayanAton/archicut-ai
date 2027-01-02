@@ -764,18 +764,18 @@ export interface SavedCamera {
 export interface FilmStop { k: 'goal' | 'cam' | 'air' | 'round'; id?: string; /** Another view of the same place. */ n?: number; /** Seconds. */ stay?: number; /** The picture before melts into this one, even if a way leads here. */ join?: 'melt' }
 /** 6.1: the film of a project: only what was chosen; the way from stop to stop is worked out anew (film/plan.ts). */
 export interface FilmData {
-  /** Chosen by hand. Missing: an automatic film. */
+  /** Where it goes: missing = a short film of the main places; full = the whole tour on foot; cams = the saved views, in their order; own = the stops chosen by hand. */
+  plan?: 'full' | 'cams' | 'own';
+  /** The stops chosen by hand (kept also while another plan is chosen). */
   stops?: FilmStop[];
-  /** Which automatic one: missing = a short one of the main places, full = the whole tour on foot. */
-  plan?: 'full';
   /** Walking, m a second (usual: 1.2). */
   speed?: number;
   /** Shorter or longer stays than usual; none: flights through saved views do not stop on their way. */
   pause?: 'none' | 'short' | 'long';
   /** Names of the places are not shown; the time of day does not follow the saved views. */
   names?: false; hours?: false;
-  /** A title at the beginning. */
-  title?: string;
+  /** A title at the beginning, and a smaller line under it. */
+  title?: string; under?: string;
 }
 
 /** 6.0: an imported plan image under the drawing. x, y = world position of the image's bottom-left corner (mm). */

@@ -46,9 +46,11 @@ import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
-import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, useQualityChoice, useVizState } from '../view3d/viz';
+import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, nightHour, useQualityChoice, useVizState } from '../view3d/viz';
+import { siteFilm } from '../../film/source';
 import { halfHeight, standOff } from '../view3d/frame';
-import { Studio, type PathDriver } from '../view3d/Studio';
+import { useFilmHost } from '../view3d/filmHost';
+import { Studio } from '../view3d/Studio';
 import { moveArrow, SiteMap, WalkCard, type WalkSettings, type WalkWords } from '../view3d/WalkCard';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
 import { fadeOver, StepMark, walkHow, walkKeys, WalkPad } from '../view3d/walkView';
@@ -68,6 +70,8 @@ interface St {
   terrain: THREE.Group | null;
   selBox: THREE.Box3Helper | null;
   render: () => void;
+  /** What is done before every frame. */
+  before: () => void;
   bounds: { c: THREE.Vector3; R: number; pts: THREE.Vector3[] };
   tween: Tween | null;
   /** 6.1: the elements joined by material, and what is drawn when. */
@@ -114,7 +118,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const arrowRef = useRef<SVGGElement>(null);
   const fadeRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<SVGSVGElement>(null);
-  const [q, chooseQ, autoMove] = useQualityChoice();
+  const [q, chooseQ, autoMove, holdQ] = useQualityChoice();
   const qRef = useRef({ q, autoMove });
   qRef.current = { q, autoMove };
   const [qKey, setQKey] = useState(0);
@@ -132,13 +136,26 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   aroundRef.current = around;
   const [hood, setHood] = useState(false);
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks (all: for a picture of everything around the camera). */
-  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, s.eng.shine, all); };
+  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || film.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, s.eng.shine, all); };
   /** Where the ground of the landscape is cut out: under the site, and for the streets around it. */
   const groundNow = () => { const s = st.current, m = modelRef.current; s?.eng.setGroundCuts([...landCuts(m), ...groundCuts(m), ...(s.outside.now?.cuts ?? [])]); };
   const lampsNow = () => { const s = st.current; s?.eng.setLamps(vizRef.current.lampsOut ? [...siteLamps(modelRef.current), ...(s.outside.now?.lamps ?? [])] : []); };
   /** 6.1: the corners and edges on the ground of the model they were made for. */
   const snapRef = useRef<{ of: SiteModel; geo: SnapGeo } | null>(null);
-  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; target: THREE.Vector3 } | null>(null);
+  /** 6.1: the view plays or records a film of the project. */
+  const [filming, setFilming] = useState(false);
+  const film = useFilmHost(() => st.current, {
+    source: () => siteFilm(modelRef.current, aroundRef.current),
+    filming: (on) => { if (on && walk) { stopWalk(); applyPreset('iso', 'persp', false); } setFilming(on); },
+    hold: holdQ,
+    calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending); },
+    roots: () => { const s = st.current; return s ? [s.content, s.batcher.group, s.outside.group, ...(s.terrain ? [s.terrain] : [])] : []; },
+    env: () => envOf(viz, d.north, night),
+  });
+  const setFilm = (f: SiteData['film'], record = false) => setData((dd) => { const { film: _, ...rest } = dd; return f ? { ...rest, film: f } : rest; }, record);
+  /** The film gives the view back before something else moves its camera. */
+  const leaveFilm = () => { if (film.on) { film.end(); setPanel(null); } };
+  const stamp = useMemo(() => ({ model, around }), [model, around]);
 
   // ---------- renderer, once ----------
   useEffect(() => {
@@ -178,7 +195,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const reach = Math.max(R * 2.5 + 12000, eng.groundR * 1.05 + R);
       const dist = s.camera.position.distanceTo(c);
       if (s.camera === persp) {
-        persp.near = walker.on ? 40 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
+        persp.near = walker.on || film.feet ? 40 : film.on ? 250 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
         persp.far = Math.max(persp.near * 10, dist + reach);
         persp.updateProjectionMatrix();
       } else {
@@ -186,14 +203,15 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         ortho.updateProjectionMatrix();
       }
     };
+    const before = () => {
+      fitClip();
+      if (eng.camera !== s.camera) eng.setCamera(s.camera);
+      eng.plainBackground = s.camera === ortho ? plain : null;
+      eng.refreshNear();
+      aside();
+    };
     const live = new Live(eng, {
-      before() {
-        fitClip();
-        if (eng.camera !== s.camera) eng.setCamera(s.camera);
-        eng.plainBackground = s.camera === ortho ? plain : null;
-        eng.refreshNear();
-        aside();
-      },
+      before,
       after() {
         mark.place(markRef.current, persp, el.clientWidth, el.clientHeight, walker.on);
         if (ruler.on) ruler.draw();
@@ -220,7 +238,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     outside.onTown = () => { groundNow(); lampsNow(); eng.aroundShade(); eng.changed(); setHood(false); };
     outside.onShade = () => eng.aroundShade();
     eng.onWhole = () => aside(true);
-    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker, outside, box: new THREE.Box3(), ground: 0 };
+    const s: St = { eng, persp, ortho, camera: persp, controls: null as unknown as OrbitControls, content, terrain: null, selBox: null, render: () => live.request(), before, bounds: { c: new THREE.Vector3(), R: 10000, pts: [] }, tween: null, batcher, live, walk: walker, outside, box: new THREE.Box3(), ground: 0 };
     st.current = s;
 
     // Selecting and moving elements. Registered before OrbitControls so a drag on the selection does not orbit.
@@ -539,6 +557,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
+    leaveFilm();
     setPreset(v);
     const { c, R, pts } = s.bounds;
     const dir = presetDir(v);
@@ -576,6 +595,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const startWalk = (at?: { pos: THREE.Vector3; target: THREE.Vector3 }) => {
     const s = st.current;
     if (!s) return;
+    leaveFilm();
     if (walk && !at) { stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
@@ -657,35 +677,6 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     moveTo(pos, target, !switched);
     setPreset('cam');
   };
-  const driver: PathDriver = {
-    begin() {
-      const s = st.current;
-      if (!s) return;
-      s.tween = null;
-      const p = s.persp;
-      saved.current = { cam: s.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, target: s.controls.target.clone() };
-      s.camera = p;
-      s.eng.setCamera(p);
-      s.eng.plainBackground = null;
-      p.near = 60; p.far = 2e6;
-    },
-    set(pos, target, fov) {
-      const p = st.current?.persp;
-      if (!p) return;
-      p.position.copy(pos); p.up.set(0, 0, 1); p.lookAt(target); p.fov = fov; p.updateMatrixWorld();
-    },
-    end() {
-      const s = st.current, sv = saved.current;
-      if (!s || !sv) return;
-      s.camera = sv.cam;
-      s.persp.position.copy(sv.pos); s.persp.quaternion.copy(sv.q); s.persp.fov = sv.fov; s.persp.updateProjectionMatrix();
-      s.controls.target.copy(sv.target);
-      if (!s.walk.on) s.controls.update(); else s.walk.show();
-      saved.current = null;
-      s.render();
-    },
-  };
-
   // 6.1: where one can walk to, and the map of the site.
   const places = useMemo(() => (walk ? sitePlaces(model) : []), [walk, model]);
   const spots = useMemo(() => (walk ? siteGoals(model).flatMap((l) => l.list) : []), [walk, model]);
@@ -731,7 +722,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           />
         )}
         <div className="walk-fade" ref={fadeRef} aria-hidden="true" />
-        {!compact && !error && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
+        {!compact && !error && !filming && <VizHud s={viz} set={setViz} night={night} setNight={setNight} />}
         {!compact && panel === 'env' && <EnvPanel s={viz} set={setViz} night={night} setNight={setNight} site north={d.north ?? 0} waterView={waterView} onClose={() => setPanel(null)} first={<SiteAround d={d} model={model} setData={setData} onSee={seeAround} />} />}
         {!compact && measuring && <RulerCard ruler={ruler} d={d} setData={setData} kept='"מדידות" בתוכנית ובחתכים.' onClose={() => setPanel(null)} />}
         {!compact && panel === 'cams' && (
@@ -755,7 +746,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} cams={cams} driver={driver} scene={finalScene} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} scene={finalScene} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
         )}
         {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הקרקע: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב · גובה העיניים {(how.eye / 1000).toFixed(2)} מ׳{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
         {(compact || !walk) && (

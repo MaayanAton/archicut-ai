@@ -106,6 +106,8 @@ export class Rooms {
 
   /** Other things are shown: the light follows a moment after the last change (at once when there is none yet). */
   setSource(s: RoomsSource | null) {
+    // (Another level of quality shows the same building: its light is there already, or on its way.)
+    if (s && s === this.source && (this.light || this.busy)) return;
     this.source = s;
     if (!s) { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); return; }
     this.due = 'all';

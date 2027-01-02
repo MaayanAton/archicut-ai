@@ -5,7 +5,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import type { BuildingModel } from '../building/model';
 import type { Outside } from '../building/outside';
 import { entrance, type Goal, goals, planTour, type Stand, standAt, type TourPart } from '../building/tour';
-import type { BuildingData, FilmStop, SavedCamera } from '../building/types';
+import type { BuildingData, FilmData, FilmStop, SavedCamera } from '../building/types';
 import type { WalkWorld } from '../building/walk';
 import { houseWorld } from '../building/walkOut';
 import { linAt, primTop } from '../site/prims';
@@ -13,8 +13,8 @@ import type { SiteModel } from '../site/section';
 import { type Nearby, planSiteTour, sitePlaces, siteStand, START, siteStart, siteWorld } from '../site/tour';
 import { Air, airOf, type Point3, type Whole } from './air';
 import { roomUseOf, type RoomUse } from '../building/roomUse';
-import { STAY } from './data';
-import type { Stop } from './plan';
+import { PAUSES, STAY, TITLE } from './data';
+import { Film, type Stop } from './plan';
 
 export interface FilmSource {
   world: WalkWorld; air: Air; whole: Whole | null;
@@ -97,6 +97,15 @@ export function autoStops(src: FilmSource, full = false): FilmStop[] {
 /** A film through the saved views, in their order. (Views into the open house are not part of a film.) */
 export const camStops = (cams: SavedCamera[]): FilmStop[] => cams.filter((c) => !/ללא גג/.test(c.name)).map((c) => ({ k: 'cam', id: c.id, stay: 2.5 }));
 
+/** The stops of a project's film, by the plan that was chosen. */
+export const stopsOf = (f: FilmData | undefined, src: FilmSource, cams: SavedCamera[]): FilmStop[] => (f?.plan === 'own' && f.stops ? f.stops : f?.plan === 'cams' ? camStops(cams) : autoStops(src, f?.plan === 'full'));
+
+/** The film of a project. eye: height of the eyes, mm; night: the hour of views that were saved at night. */
+export function filmOf(f: FilmData | undefined, list: FilmStop[], src: FilmSource, cams: SavedCamera[], o: { eye: number; night?: number }): Film {
+  const stops = toStops(list, src, cams, { names: f?.names, hours: f?.hours, pause: f?.pause ? PAUSES[f.pause] : 1, night: o.night });
+  return new Film(stops, src.world, src.air, src.whole, { speed: (f?.speed ?? 1.2) * 1000, eye: o.eye, fov: 66, title: f?.title ? TITLE : 0, flow: f?.pause === 'none' });
+}
+
 /** The name of a stop in the list. '': it is no longer there. */
 export function stopName(s: FilmStop, src: FilmSource, cams: SavedCamera[]): string {
   if (s.k === 'air') return 'מבט מלמעלה';
@@ -106,10 +115,10 @@ export function stopName(s: FilmStop, src: FilmSource, cams: SavedCamera[]): str
   return g ? g.name + (s.n ? ' (מצד שני)' : '') : '';
 }
 
-/** The stops as places for the camera. What is no longer in the project is left out. */
-export function toStops(list: FilmStop[], src: FilmSource, cams: SavedCamera[], o: { names?: boolean; pause?: number; hours?: boolean } = {}): Stop[] {
+/** The stops as places for the camera. What is no longer in the project is left out. (night: the hour of views that were saved at night.) */
+export function toStops(list: FilmStop[], src: FilmSource, cams: SavedCamera[], o: { names?: boolean; pause?: number; hours?: boolean; night?: number } = {}): Stop[] {
   const all = src.places.flatMap((p) => p.list);
-  return list.flatMap((s, i): Stop[] => {
+  const out = list.flatMap((s, i): Stop[] => {
     // (A place that only melts in and out again would not be seen at all without a stay.)
     const k = o.pause ?? 1, stay = s.k === 'round' ? s.stay ?? STAY.round : (s.stay ?? STAY[s.k]) * (s.join === 'melt' && s.k === 'goal' ? Math.max(0.6, k) : k), id = `${i}`, by = s.join === 'melt' ? { melt: true as const } : {};
     if (s.k === 'air') return src.whole ? [{ id, name: '', stay, view: fromAbove(src.whole, src.air), ...by }] : [];
@@ -121,9 +130,13 @@ export function toStops(list: FilmStop[], src: FilmSource, cams: SavedCamera[], 
     const c = cams.find((x) => x.id === s.id);
     if (!c) return [];
     // Views of someone who stands somewhere are walked to; names that nobody gave are not shown.
-    const name = o.names === false || /^מבט \d+$/.test(c.name) ? '' : c.name, hour = o.hours === false || c.hour === undefined ? {} : { hour: c.hour }, [x, y, z] = c.pos;
+    const name = o.names === false || /^מבט \d+$/.test(c.name) ? '' : c.name, hour = o.hours === false || c.hour === undefined ? {} : { hour: c.night ? o.night ?? 21.5 : c.hour }, [x, y, z] = c.pos;
     const foot = src.world.below(x, y, z), on = c.eye && Math.abs(z - foot - 1600) < 450 ? src.world.near(x, y, foot, 500) : null;
     if (on && Math.hypot(on.x - x, on.y - y) < 350) return [{ id, name, stay, stand: { place: on, look: c.target }, ...hour, ...by }];
     return [{ id, name, stay, view: { eye: c.pos, target: c.target, fov: c.fov, ...(c.upright ? { upright: true } : {}) }, ...hour, ...by }];
   });
+  // Where no view says another hour, the day stands still: as at the stop before, or (at the beginning) as at the first that has one.
+  let hour = out.find((s) => s.hour !== undefined)?.hour;
+  if (hour !== undefined) for (const s of out) hour = s.hour ??= hour;
+  return out;
 }
