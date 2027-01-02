@@ -1,15 +1,17 @@
 // 6.1: where to stand to photograph a room. Every place in the room and every direction gets a mark: how deep the
 // view is, how much of the furniture is seen and not hidden, windows in the picture, and nothing big right in front of
-// the lens. The templates use the best one for their saved cameras, and the photo mode offers the best few of a room.
+// the lens. The pictures of the best of them are then judged as a whole (framing.ts). The templates use the best one for
+// their saved cameras, and the photo mode offers the best few of a room.
 
 import { type Vec2, v2 } from '../geometry/vec';
-import type { BuildingData, Opening, Wall } from './types';
+import type { BuildingData } from './types';
+import { judge, leaves, type Mark, stageOf, worthOf } from './framing';
+import { columnOutline, furnitureOutline, shownEl, type BuildingModel } from './model';
+import { pointInPoly, polyArea } from '../site/poly';
 import { openAmount } from './doors61';
 import { openingDef } from './openings';
-import { columnOutline, furnitureOutline, shownEl, type BuildingModel } from './model';
-import { pointInPoly } from '../site/poly';
 
-export interface Viewpoint { pos: [number, number, number]; target: [number, number, number]; fov: number; score: number }
+export interface Viewpoint { pos: [number, number, number]; target: [number, number, number]; fov: number; score: number; /** The lens with which it was judged, mm. */ mm?: number }
 
 interface Seg { ax: number; ay: number; bx: number; by: number; /** Parts of the wall that are glass, as shares of its length. */ glass: [number, number][] }
 interface Thing { poly: Vec2[]; c: Vec2; z0: number; z1: number; r: number; /** Farthest corner from the middle. */ far: number }
@@ -17,7 +19,8 @@ const farOf = (t: Omit<Thing, 'far'>): Thing => ({ ...t, far: t.poly.reduce((m, 
 /** A spot that a picture should show, with the worth of the piece of furniture around it. */
 interface Spot { x: number; y: number; r: number; worth: number; /** Where its front looks, for what is best seen from the front. */ fx: number; fy: number }
 
-const EYE = 1450, STEP = 5, HALF = 38;
+/** The eyes, and how much lower than them the middle of the picture is at 3.5 m. */
+const EYE = 1450, DOWN = 330, STEP = 5, HALF = 38, LENS = 23, WIDE = 18;
 
 /** Distance along a ray to a segment (Infinity: not met), and where on it. */
 function hit(ox: number, oy: number, dx: number, dy: number, ax: number, ay: number, bx: number, by: number): [number, number] {
@@ -33,27 +36,15 @@ const edgeDist = (x: number, y: number, p: Vec2[]) => {
   return m;
 };
 
-/** What a picture of a room should show: the worth of an item in it. */
-function worthOf(kind: string, w: number, d: number, h: number): number {
-  if (/^rug|^curtain|^blind|^wall-art|^downlight|^ceiling|^spots|^led|^mirror/.test(kind)) return 0;
-  return Math.min(2.6, Math.sqrt(Math.max(w, d) * Math.max(h, Math.min(w, d))) / 1000) * (/^wardrobe|^bookcase|^fridge|^plant|^tree|^lamp/.test(kind) ? 0.35 : /^bed|^sofa|^kitchen|^bath|^dining-(table|round|oval)/.test(kind) ? 1.4 : 1);
-}
-
-/** The leaves of a hinged door that stands open, as thin outlines. */
-function leaves(o: Opening, w: Wall): Vec2[][] {
-  const def = openingDef(o.kind), open = openAmount(o, def), a90 = (open * Math.PI) / 2;
-  if ((def.style !== 'swing' && def.style !== 'swing2') || o.pocket || open < 0.05) return [];
-  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1, ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, side = o.side === 'L' ? 1 : -1, s0 = o.pos - o.width / 2, s1 = o.pos + o.width / 2;
-  const one = (s: number, len: number) => {
-    const hx = w.a.x + ux * s - uy * side * (w.thickness / 2), hy = w.a.y + uy * s + ux * side * (w.thickness / 2), c = len * Math.cos(a90), q = Math.abs(len) * Math.sin(a90) * side;
-    const ex = ux * c - uy * q, ey = uy * c + ux * q, l = Math.hypot(ex, ey) || 1, px = (-ey / l) * 25, py = (ex / l) * 25;
-    return [v2(hx + px, hy + py), v2(hx + ex + px, hy + ey + py), v2(hx + ex - px, hy + ey - py), v2(hx - px, hy - py)];
-  };
-  return def.style === 'swing2' ? [one(s0, o.width / 2), one(s1, -o.width / 2)] : o.hinge === 'start' ? [one(s0, o.width)] : [one(s1, -o.width)];
+export interface ViewOpts {
+  /** Only places that someone can walk to (for the walk and the film). */
+  fits?: (x: number, y: number) => boolean;
+  /** For a photo: a small room is also looked at from its doors, and with a wider lens. */
+  photo?: boolean;
 }
 
 /** The best places to photograph a room from, best first; the others look from another side. */
-export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n = 3): Viewpoint[] {
+export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n = 3, o: ViewOpts = {}): Viewpoint[] {
   const lm = m.levels.find((l) => l.rooms.some((r) => r.room.id === roomId)), net = lm?.rooms.find((r) => r.room.id === roomId)?.net;
   if (!lm || !net) return [];
   const lv = lm.level.id, base = lm.level.elevation, eye = Math.min(EYE, lm.level.ceilingHeight - 500);
@@ -82,6 +73,7 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
     const p = v2(x, y);
     if (!pointInPoly(p, net) || walls.some((w) => edgeDist(x, y, [v2(w.ax, w.ay), v2(w.bx, w.by)]) < 420)) continue;
     if (bodies.some((t) => (t.z1 > 1000 || t.z0 > 300) && t.z1 > eye - 500 && (pointInPoly(p, t.poly) || edgeDist(x, y, t.poly) < 450))) continue;
+    if (o.fits && !o.fits(x, y)) continue;
     const on = bodies.some((t) => pointInPoly(p, t.poly)) ? 0.12 : 0;
     // How far every direction sees, and how near something stands that would fill the picture.
     const far = new Float64Array(rays), near = new Float64Array(rays).fill(Infinity), block = new Float64Array(rays).fill(Infinity);
@@ -110,15 +102,48 @@ export function roomViews(d: BuildingData, m: BuildingModel, roomId: string, n =
       for (const s of seen) { let da = Math.abs(s.a - a0); if (da > Math.PI) da = 2 * Math.PI - da; const g = (da * 180) / Math.PI; if (g < HALF) items += s.v * (g < HALF * 0.65 ? 1 : 0.6); }
       const score = 1.6 * (items / total) + (0.8 * depth) / w / 7500 - (close / w) * 1.6 - (cut / w) * 1.1 - on;
       const dir = [Math.cos(a0), Math.sin(a0)];
-      all.push({ pos: [Math.round(x), Math.round(y), base + eye], target: [Math.round(x + dir[0] * 3500), Math.round(y + dir[1] * 3500), base + eye - 330], fov: 58, score: Math.round(score * 1000) / 1000 });
+      all.push({ pos: [Math.round(x), Math.round(y), base + eye], target: [Math.round(x + dir[0] * 3500), Math.round(y + dir[1] * 3500), base + eye - DOWN], fov: 58, score: Math.round(score * 1000) / 1000 });
     }
   }
   all.sort((a, b) => b.score - a.score);
-  const out: Viewpoint[] = [];
-  const turn = (v: Viewpoint) => Math.atan2(v.target[1] - v.pos[1], v.target[0] - v.pos[0]);
+  const turn = (v: Viewpoint) => Math.atan2(v.target[1] - v.pos[1], v.target[0] - v.pos[0]), apart = (a: Viewpoint, b: Viewpoint) => { const t = Math.abs(turn(a) - turn(b)); return t > Math.PI ? 2 * Math.PI - t : t; };
+  const away = (a: Viewpoint, b: Viewpoint) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]);
+  // The pictures themselves, of the best that differ from each other.
+  const some: (Viewpoint & { mark: Mark })[] = [], stage = stageOf(d, m, lm, net);
   for (const v of all) {
-    if (out.length >= n || v.score < (out[0]?.score ?? 0) - 0.55) break;
-    if (out.every((o) => { let da = Math.abs(turn(o) - turn(v)); if (da > Math.PI) da = 2 * Math.PI - da; return da > 0.9 || Math.hypot(o.pos[0] - v.pos[0], o.pos[1] - v.pos[1]) > Math.max(1800, (x1 - x0 + y1 - y0) / 4); })) out.push(v);
+    if (some.length >= 70 || v.score < all[0].score - 0.9) break;
+    if (some.every((o) => away(o, v) > 480 || apart(o, v) > 0.25)) some.push({ ...v, mark: judge(stage, v.pos[0], v.pos[1], eye, turn(v), DOWN / 3500, LENS) });
+  }
+  const size = polyArea(net);
+  if (o.photo && size < 18e6) {
+    // In the doorway, and just inside of it.
+    for (const w of d.walls) if (w.levelId === lv && shownEl(d, w)) for (const x of d.openings) {
+      if (x.wallId !== w.id || !shownEl(d, x) || x.sill > 50 || x.width < 600 || !(x.variant === 'passage' || (openingDef(x.kind).door && openAmount(x, openingDef(x.kind)) > 0.6))) continue;
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1, ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, cx = w.a.x + ux * x.pos, cy = w.a.y + uy * x.pos, by = w.thickness / 2, k = [1, -1].find((q) => pointInPoly(v2(cx - uy * q * (by + 200), cy + ux * q * (by + 200)), net));
+      if (!k) continue;
+      for (const off of [0, by + 120]) for (let a = -45; a <= 45; a += 9) {
+        const at = Math.atan2(ux * k, -uy * k) + a * rad, px = cx - uy * k * off, py = cy + ux * k * off;
+        some.push({ pos: [Math.round(px), Math.round(py), base + eye], target: [Math.round(px + Math.cos(at) * 3500), Math.round(py + Math.sin(at) * 3500), base + eye - DOWN], fov: 58, score: 0, mark: judge(stage, px, py, eye, at, DOWN / 3500, LENS) });
+      }
+    }
+    some.sort((a, b) => b.mark.score - a.mark.score);
+    for (const v of some.slice(0, 30)) { const mark = judge(stage, v.pos[0], v.pos[1], eye, turn(v), DOWN / 3500, WIDE); some.push({ ...v, mm: WIDE, mark: { ...mark, score: mark.score - 0.07 } }); }
+  }
+  // The best first; each of the next looks from elsewhere, and rather at what has not been seen well yet.
+  const out: Viewpoint[] = [], shown = new Float32Array(stage.boxes.length);
+  while (out.length < n) {
+    let best: (typeof some)[number] | null = null, high = -Infinity;
+    for (const v of some) {
+      if (!out.every((o) => apart(o, v) > 0.9 || away(o, v) > Math.max(1800, (x1 - x0 + y1 - y0) / 4))) continue;
+      let again = 0, sum = 0;
+      if (out.length) for (let i = 0; i < shown.length; i++) { again += Math.min(shown[i], v.mark.seen[i]); sum += v.mark.seen[i]; }
+      const q = v.mark.score - (sum ? 0.25 * (again / sum) : 0);
+      if (q > high) { best = v; high = q; }
+    }
+    if (!best || (out.length && best.mark.score < out[0].score - 0.5)) break;
+    const { mark, ...v } = best;
+    out.push({ mm: LENS, ...v, score: Math.round(mark.score * 1000) / 1000 });
+    for (let i = 0; i < shown.length; i++) shown[i] = Math.max(shown[i], mark.seen[i]);
   }
   return out;
 }

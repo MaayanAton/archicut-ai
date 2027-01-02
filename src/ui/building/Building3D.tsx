@@ -16,7 +16,7 @@ import type { Project } from '../../document/types';
 import { type Vec2, v2 } from '../../geometry/vec';
 import { Check, Seg, toast } from '../common';
 import { Icons } from '../icons';
-import type { BuildingModel } from '../../building/model';
+import type { BSolid, BuildingModel } from '../../building/model';
 import { levelOf, sortedLevels } from '../../building/model';
 import { darkRooms, lightRooms } from '../../building/autoLights';
 import { findEl, translateIds } from '../../building/edit';
@@ -130,7 +130,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [filming, setFilming] = useState(false);
   /** 6.1: the photo tab is open; and how the house stands for the angle that was chosen there: all of it, without its ceilings, or also without its roof (null: as the view shows it). */
   const [shooting, setShooting] = useState(false);
-  const [posed, setPosed] = useState<null | 'whole' | 'open' | 'bare'>(null);
+  const [posed, setPosed] = useState<null | { how: 'whole' | 'open' | 'bare'; /** Only up to this storey. */ upTo?: string }>(null);
   const [levelShow, setLevelShow] = useState<LevelShow>('all');
   const [roofs, setRoofs] = useState(true);
   const [ceilings, setCeilings] = useState(false);
@@ -205,17 +205,20 @@ export function Building3D({ project, model, setData, levelId, compact = false }
 
   /** 6.1: what the pictures of the project need of this view. */
   const photo = usePhotoHost(() => st.current, {
-    angles: () => houseAngles(d, model, houseFilm(d, model, around)),
+    angles: () => houseAngles(d, model, houseFilm(d, model, around), around),
     stand: (p) => stand(p),
     shooting: (on) => { setShooting(on); if (!on) { setPosed(null); walkHow(st.current?.walk, how); } },
     fade,
     calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending && !left.coming); },
-    lid: () => {
+    lid: (open, upTo) => {
       const s = st.current;
       if (!s || cutNow) return null;
-      const here = new Set<THREE.Object3D>(s.content.children);
-      return visibleSolids(model, { levels: null, roofs: true, ceilings: true, furniture: true }).map((x) => solidObject(d, x, madeRef.current)).filter((o) => !here.has(o));
+      const how = { levels: storeys(upTo), roofs: open !== 'bare', ceilings: !open, furniture: true }, solids = visibleSolids(model, how), here = new Set<THREE.Object3D>(s.content.children), want = new Set<THREE.Object3D>(solids.map((x) => solidObject(d, x, madeRef.current)));
+      const less = [...here].filter((o) => !want.has(o));
+      // (Where the roof or a storey goes away, daylight comes in.)
+      return { more: [...want].filter((o) => !here.has(o)), less, ...(open && less.length ? { rooms: roomsOf(solids, how), own: roomsOf(visibleSolids(model, opts), opts) } : {}) };
     },
+    hide: (o, on) => { const b = st.current?.batcher; if (on) b?.lend(o); else b?.back(o); },
     ground: () => dataRef.current.groundLevel,
   });
   /** Another field of view for the view (in the photo tab: the lens that shows as much). */
@@ -227,13 +230,15 @@ export function Building3D({ project, model, setData, levelId, compact = false }
 
   const level = levelOf(d, levelId);
   const sorted = sortedLevels(d);
-  const closed = walk || filming || posed === 'whole';
-  const shownLevels = levelShow === 'all' || closed || posed ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
+  const closed = walk || filming || posed?.how === 'whole';
+  /** The storeys up to one (undefined: all). */
+  const storeys = (upTo: string | undefined) => { const top = upTo && sorted.find((l) => l.id === upTo); return top ? new Set(sorted.filter((l) => l.elevation <= top.elevation + 1).map((l) => l.id)) : null; };
+  const shownLevels = posed ? storeys(posed.upTo) : levelShow === 'all' || closed ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
   // With a horizontal cut, the levels above the active one are hidden (their floors would cover the cut).
   const cutNow = cut && !closed && !posed;
   const levelsForView = cutNow ? new Set(sorted.filter((l) => l.elevation <= level.elevation + 1 && (levelShow !== 'only' || l.id === levelId)).map((l) => l.id)) : shownLevels;
   // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality. 6.1: and all floors are there.
-  const opts = { levels: levelsForView, roofs: (roofs || closed || posed === 'open') && !cutNow && posed !== 'bare', ceilings: (ceilings || closed) && !cutNow && posed !== 'bare' && posed !== 'open', furniture: furniture || filming, cutZ: cutNow ? level.elevation + 1200 : undefined };
+  const opts = { levels: levelsForView, roofs: posed ? posed.how !== 'bare' : (roofs || closed) && !cutNow, ceilings: posed ? posed.how === 'whole' : (ceilings || closed) && !cutNow, furniture: furniture || filming, cutZ: cutNow ? level.elevation + 1200 : undefined };
 
   // ---------- 6.1: what the engine knows of the house and of what lies outside ----------
   /** The size of the project; the garden has clear shadows too. */
@@ -601,6 +606,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   }, [q.mode, project.id]);
 
   // ---------- content ----------
+  /** The rooms as the light of a view of the house needs them. */
+  const roomsOf = (solids: BSolid[], o: { levels: Set<string> | null; roofs: boolean; ceilings: boolean; furniture: boolean; cutZ?: number }) => roomsSource(d, model, solids, o.levels, `${[...(o.levels ?? [])].join()}|${o.roofs}|${o.ceilings}|${o.furniture}|${o.cutZ}|${d.groundLevel}`);
   const optsKey = `${[...(opts.levels ?? [])].join(',')}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${qKey}`;
   // 6.1: lamps that are off because all lamps inside, or all outside, are switched off.
   const dark = useMemo(() => darkLamps(model, viz.lampsIn, viz.lampsOut), [model, viz.lampsIn, viz.lampsOut]);
@@ -639,7 +646,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setWindows(windowLights(model, opts.levels));
     s.lamps = lampDefs(model, opts.levels, dark);
     lampsNow();
-    s.eng.setRooms(roomsSource(d, model, solids, opts.levels, `${[...(opts.levels ?? [])].join()}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${d.groundLevel}`));
+    s.eng.setRooms(roomsOf(solids, opts));
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();
@@ -726,7 +733,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...p.eye), target = new THREE.Vector3(...p.target);
-    setPosed(p.foot || p.open === 'view' ? null : p.open ?? 'whole');
+    setPosed(p.foot || p.open === 'view' ? null : { how: p.open ?? 'whole', ...(p.upTo ? { upTo: p.upTo } : {}) });
     if (p.foot) { startWalk({ pos, target }); setPreset('cam'); return; }
     if (s.walk.on) stopWalk();
     setProj(p.flat ? 'ortho' : 'persp'); setPreset('cam');
@@ -998,7 +1005,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio onClose={() => setPanel(null)} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} photo={{ eng: st.current.eng, name: project.name, viz, setViz, redraw: () => st.current?.render(), scene: finalScene, host: photo, cams, setCams, light: () => lightOf(viz, night), goLight, open: closed ? undefined : posed === 'open' || posed === 'bare' ? posed : ceilings ? undefined : roofs ? 'open' : 'bare', stamp, onToSheet: async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); } }} />
+          <Studio onClose={() => setPanel(null)} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} photo={{ eng: st.current.eng, name: project.name, viz, setViz, redraw: () => st.current?.render(), scene: finalScene, host: photo, cams, setCams, light: () => lightOf(viz, night), goLight, open: closed ? undefined : posed ? (posed.how as 'open' | 'bare') : ceilings ? undefined : roofs ? 'open' : 'bare', upTo: closed ? undefined : posed ? posed.upTo : levelShow === 'upto' ? levelId : undefined, stamp, onToSheet: async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); } }} />
         )}
         {!compact && walk && !shooting && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
         {!compact && !closed && !shooting && (

@@ -59,6 +59,8 @@ export interface PhotoProps {
   light: () => Partial<SavedCamera>; goLight: (c: SavedCamera) => void;
   /** The view shows the house without its ceilings, or also without its roof. */
   open?: 'open' | 'bare';
+  /** Only the storeys up to this one are shown. */
+  upTo?: string;
   /** Another one each time there is something else to take pictures of. */
   stamp: object;
 }
@@ -75,7 +77,7 @@ function Hold({ label, children, go }: { label: string; children: ReactNode; go:
   );
 }
 
-export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, head, host, cams, setCams, light, goLight, open, stamp }: PhotoProps & { head: ReactNode }) {
+export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, head, host, cams, setCams, light, goLight, open, upTo, stamp }: PhotoProps & { head: ReactNode }) {
   const [way, setWay] = useState<'pro' | 'fast'>('pro');
   const [proSize, setProSize] = useState('1920');
   const [upright, setUpright] = useState(false);
@@ -117,8 +119,8 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
     return () => window.clearTimeout(t);
   }, [stamp, host]);
   const look = useMemo(() => JSON.stringify([viz, light()]), [viz, light]);
-  const poseOf = (a: Angle): Pose => ({ eye: a.eye, target: a.target, mm: A < 1 ? Math.max(16, a.mm * A ** 0.35) : a.mm, upright: a.upright, foot: a.foot });
-  const poseOfCam = (c: SavedCamera): Pose => ({ eye: c.pos, target: c.target, mm: lensMm(c.fov, WIDE), upright: !!c.upright, foot: !!c.eye, open: c.open ?? (/ללא גג/.test(c.name) ? 'bare' : undefined) });
+  const poseOf = (a: Angle): Pose => ({ eye: a.eye, target: a.target, mm: A < 1 ? Math.max(16, a.mm * A ** 0.35) : a.mm, upright: a.upright, foot: a.foot, open: a.open, upTo: a.upTo });
+  const poseOfCam = (c: SavedCamera): Pose => ({ eye: c.pos, target: c.target, mm: lensMm(c.fov, WIDE), upright: !!c.upright, foot: !!c.eye, open: c.open ?? (/ללא גג/.test(c.name) ? 'bare' : undefined), upTo: c.upTo });
   const camKey = (c: SavedCamera) => `${c.id}|${c.pos.join()}|${c.target.join()}|${c.fov}`;
   const groups = angles?.angles.groups ?? [], best = angles?.angles.best ?? [], more = groups.reduce((n, g) => n + g.list.length, 0) - best.length;
   const wanted = !angles ? [] : tab === 'good' ? (all ? groups.flatMap((g) => g.list) : best).map((a) => ({ key: a.id, pose: { ...poseOf(a), mm: a.mm } })) : cams.filter((c) => !c.pic).map((c) => ({ key: camKey(c), pose: poseOfCam(c) }));
@@ -157,7 +159,7 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   };
   const asSaved = (): Omit<SavedCamera, 'id' | 'name'> | null => {
     const p = host.pose();
-    return p && { pos: p.eye, target: p.target, fov: Math.round(fovOfLens(p.mm, WIDE) * 10) / 10, ...light(), ...(p.foot ? { eye: true } : {}), ...(p.upright ? { upright: true } : {}), ...(open ? { open } : {}), blur: dof ? blur : 0, ...(dof ? { focus } : {}), exposure: viz.exposure, contrast: viz.contrast, warmth: viz.warmth, aspect: shape, pic: small() };
+    return p && { pos: p.eye, target: p.target, fov: Math.round(fovOfLens(p.mm, WIDE) * 10) / 10, ...light(), ...(p.foot ? { eye: true } : {}), ...(p.upright ? { upright: true } : {}), ...(open ? { open } : {}), ...(upTo ? { upTo } : {}), blur: dof ? blur : 0, ...(dof ? { focus } : {}), exposure: viz.exposure, contrast: viz.contrast, warmth: viz.warmth, aspect: shape, pic: small() };
   };
   const mine = cams.find((c) => c.id === chosen);
   const save = () => {

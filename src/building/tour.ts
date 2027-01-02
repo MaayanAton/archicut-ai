@@ -44,7 +44,7 @@ export function goals(d: BuildingData, m: BuildingModel, out: Outside | null = n
 }
 
 /** What stands outside on the plot: items of the house, and what is drawn or laid out in its garden. */
-function gardenItems(d: BuildingData, m: BuildingModel, out: Outside | null = null): Sight[] {
+export function gardenItems(d: BuildingData, m: BuildingModel, out: Outside | null = null): Sight[] {
   const ground = d.groundLevel ?? 0, low = m.levels.filter((l) => Math.abs(l.level.elevation - ground) < 1300);
   const own = d.furniture.filter((f) => low.some((l) => l.level.id === f.levelId) && !low.some((l) => l.gross.some((g) => pointInPoly(f.p, g)))).map((f) => ({ p: f.p, worth: Math.min(3, 0.6 + (f.w * f.d) / 4e6), z: ground + Math.min(900, f.h / 2) }));
   return out?.own ? [...own, ...thingsOf(out.own).map((q) => ({ ...q, z: ground + q.z }))] : own;
@@ -84,7 +84,7 @@ export function standAt(d: BuildingData, m: BuildingModel, w: WalkWorld, g: Goal
   if (g.kind === 'room') {
     const lm = m.levels.find((l) => l.level.id === g.levelId), r = lm?.rooms.find((x) => x.room.id === g.id);
     if (!lm || !r?.net) return null;
-    const views = roomViews(d, m, g.id, n + 1), v = views[n];
+    const z = lm.level.elevation, can = roomViews(d, m, g.id, n + 1, { fits: (x, y) => w.free(x, y, z, true, 130) }), views = can.length ? can : roomViews(d, m, g.id, n + 1), v = views[n];
     if (n && !v) return null;
     const c = v ? v2(v.pos[0], v.pos[1]) : r.center, place = w.near(c.x, c.y, lm.level.elevation, 3000);
     return place && pointInPoly(place, r.net) ? { place, look: v?.target ?? [place.x, place.y + 3000, place.z + 1300] } : null;

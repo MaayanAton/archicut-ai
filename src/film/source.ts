@@ -61,10 +61,10 @@ export function siteFilm(model: SiteModel, near: Nearby | null): FilmSource {
 }
 
 /** The whole project from above: as low as it can still be seen over what stands around it. */
-export function fromAbove(w: Whole, air: Air, fov = 45): { eye: Point3; target: Point3; fov: number } {
-  const half = Math.max(w.r, (w.top - w.ground) * 0.7) + 1500, dist = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
+export function fromAbove(w: Whole, air: Air, fov = 45, turns = [0.55, -0.55, 0.15], close = 1): { eye: Point3; target: Point3; fov: number } {
+  const half = (Math.max(w.r, (w.top - w.ground) * 0.7) + 1500) * close, dist = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
   let best: { eye: Point3; seen: number } | null = null;
-  for (const up of [30, 38, 46, 55]) for (const turn of [0.55, -0.55, 0.15]) {
+  for (const up of [30, 38, 46, 55]) for (const turn of turns) {
     const a = from + turn, h = (up * Math.PI) / 180, eye: Point3 = [w.c.x + Math.cos(a) * Math.cos(h) * dist, w.c.y + Math.sin(a) * Math.cos(h) * dist, target[2] + Math.sin(h) * dist];
     // How much of the way to the house is free (the last part of it is the house itself).
     let n = 0;

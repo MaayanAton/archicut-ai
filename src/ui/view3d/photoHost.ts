@@ -10,6 +10,7 @@ import type { Box } from '../../film/paint';
 import type { Angles } from '../../photo/angles';
 import type { VizEngine } from '../../render6/engine';
 import { fovOfLens, lensMm, type LensCamera } from '../../render6/lens';
+import type { RoomsSource } from '../../render6/light/rooms';
 import type { Live } from '../../render6/live';
 import type { SeatOrtho } from '../../render6/seatOrtho';
 import { AROUND } from '../../render6/wideShadow';
@@ -27,6 +28,8 @@ export interface Pose {
   foot: boolean;
   /** The house as the view shows it, without its ceilings, or also without its roof; missing: all of it. */
   open?: 'view' | 'open' | 'bare';
+  /** Only the storeys up to this one. */
+  upTo?: string;
   /** A parallel projection. */
   flat?: boolean;
 }
@@ -43,11 +46,16 @@ export interface PhotoHooks {
   fade(fn: () => void): void;
   /** Is anything still on its way: models, neighbours, joined parts? */
   calm(): boolean;
-  /** What belongs to the closed house and is not in the view now (for small pictures of it); null: these cannot be made now. */
-  lid(): THREE.Object3D[] | null;
+  /** For small pictures of the whole house, or of it without its ceilings or roof: what is not in the view now, and what is but should not be; null: these cannot be made now. */
+  lid(open: 'open' | 'bare' | undefined, upTo: string | undefined): Lid | null;
+  /** Takes something out of the view for a moment, or puts it back. */
+  hide(o: THREE.Object3D, on: boolean): void;
   /** The height of the ground around. */
   ground(): number;
 }
+
+/** A house as a small picture wants it: what is added to the view and what is taken out of it, and the rooms whose light it needs (missing: that of the view will do). */
+export interface Lid { more: THREE.Object3D[]; less: THREE.Object3D[]; rooms?: RoomsSource; /** The rooms of the view itself. */ own?: RoomsSource }
 
 interface Old { fov: number }
 /** The view before the first angle was chosen. */
@@ -71,6 +79,8 @@ export class PhotoHost {
   /** A picture is being made with the view's own camera. */
   private held = false;
   private home: Home | null = null;
+  /** The light meter: what was asked of the view, and whether its rooms were still dark, when it last measured; the exposure found for each angle. */
+  private metered = { asked: -1, dark: false }; private timer = 0; private found = new Map<string, number>();
   private readonly view: () => PhotoView | null;
   private readonly hooks: PhotoHooks;
 
@@ -94,6 +104,20 @@ export class PhotoHost {
     this.old = { fov: v.persp.fov };
     this.seen(v.persp.fov);
     this.hooks.shooting(true);
+    this.metered.asked = -1;
+    this.timer = window.setInterval(() => this.meter(), 150);
+  }
+
+  /** The light meter of the camera: measures what is in the frame whenever the view rests. True: the picture becomes another. */
+  private meter(): boolean {
+    const v = this.view(), { box: b, size: z, metered: m } = this;
+    if (!v || !this.on || !b || v.eng.busy || !v.live.calm) return false;
+    const dark = v.eng.lighting;
+    if (m.asked === v.live.asked && m.dark === dark) return false;
+    m.asked = v.live.asked; m.dark = dark;
+    if (Math.abs(v.eng.measureLight(b.x / z.w, b.y / z.h, b.w / z.w, b.h / z.h)) < 0.07) return false;
+    v.live.request();
+    return true;
   }
 
   /** The view gets its own camera back; if an angle was chosen, the view is the one it was before. */
@@ -101,9 +125,11 @@ export class PhotoHost {
     const v = this.view(), { old } = this;
     if (!this.on) return;
     this.on = false; this.old = null; this.box = null; this.focusing = null; this.small = null;
+    window.clearInterval(this.timer);
     this.hooks.shooting(false);
     if (!v || !old) { this.home = null; return; }
     const { persp: p, ortho: o } = v;
+    v.eng.photoLight = 0; v.eng.arrive();
     p.upright = false; p.seat.x = p.seat.y = 0; p.fov = old.fov; p.updateProjectionMatrix();
     o.seat.x = o.seat.y = 0; o.zoom /= this.zoom; this.zoom = 1; o.updateProjectionMatrix();
     this.back();
@@ -275,30 +301,48 @@ export class PhotoHost {
       await pause(wait);
       const v = this.view();
       if (stop() || !v || !this.on) return;
-      if (document.hidden || v.eng.busy || !v.live.calm || !this.hooks.calm() || (v.eng.lighting && performance.now() < dark)) continue;
-      const lid = this.hooks.lid();
-      if (!lid) continue;
-      await this.series(v, lid, todo, w, h, got, stop);
+      if (document.hidden || v.eng.busy || !v.live.calm || !this.hooks.calm() || (v.eng.lighting && performance.now() < dark) || this.meter()) continue;
+      await this.series(v, todo, w, h, got, stop);
     }
   }
 
-  private async series(v: PhotoView, lid: THREE.Object3D[], todo: { key: string; pose: Pose }[], w: number, h: number, got: (key: string, c: HTMLCanvasElement) => void, stop: () => boolean) {
-    const { eng, persp: p, live } = v, { canvas } = eng, more = new THREE.Group();
-    more.add(...lid);
-    // (Its programs are made beside the work, as for everything that is new in a view.)
-    if (lid.length) for (let i = 0; i < 100 && !eng.ahead(more); i++) { await pause(50); if (stop() || this.view() !== v) return; }
-    if (!live.calm || eng.busy) return;
+  private async series(v: PhotoView, todo: { key: string; pose: Pose }[], w: number, h: number, got: (key: string, c: HTMLCanvasElement) => void, stop: () => boolean) {
+    const { eng, persp: p, live } = v, { canvas } = eng;
+    /** The house as the next pictures want it: with its ceilings and its roof, without them, or only up to a storey. */
+    let now: { key: string; more: THREE.Group; less: THREE.Object3D[]; on: boolean; own?: RoomsSource } | null = null;
+    const house = async (a: Pose): Promise<boolean> => {
+      const key = `${a.open ?? ''}|${a.upTo ?? ''}`;
+      if (now?.key === key) return true;
+      const lid = this.hooks.lid(a.open === 'view' ? undefined : a.open, a.upTo);
+      if (!lid) return false;
+      now = { key, more: new THREE.Group(), less: lid.less, on: false, own: now?.own };
+      if (lid.more.length) now.more.add(...lid.more);
+      // (Its programs are made beside the work, as for everything that is new in a view.)
+      if (lid.more.length) for (let i = 0; i < 100 && !eng.ahead(now.more); i++) { await pause(50); if (gone()) return false; }
+      // Without its roof a house is lit by the sky: that light is worked out first. (It is kept, for when the angle is chosen.)
+      if (lid.rooms) {
+        now.own = lid.own;
+        eng.setRooms(lid.rooms);
+        for (const end = performance.now() + 20_000; eng.lighting && performance.now() < end;) { await pause(60); if (gone()) return false; }
+      } else if (now.own) eng.setRooms(now.own);
+      return true;
+    };
+    const dress = (on: boolean) => { if (!now || now.on === on) return; now.on = on; if (on) eng.scene.add(now.more); else now.more.removeFromParent(); for (const o of now.less) this.hooks.hide(o, on); eng.touchShadows(); };
+    const { asked } = live, gone = () => stop() || !this.on || live.asked !== asked || this.view() !== v;
     const cover = document.createElement('canvas');
     cover.className = 'photo-cover'; cover.width = canvas.width; cover.height = canvas.height;
     cover.getContext('2d')!.drawImage(canvas, 0, 0);
     canvas.parentElement!.appendChild(cover);
-    const old = { cam: v.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, up: p.upright, x: p.seat.x, y: p.seat.y }, { asked } = live;
-    const back = () => { v.camera = old.cam; p.position.copy(old.pos); p.quaternion.copy(old.q); p.fov = old.fov; p.upright = old.up; p.seat.x = old.x; p.seat.y = old.y; p.updateProjectionMatrix(); this.small = null; if (more.parent) { more.removeFromParent(); eng.touchShadows(); } eng.busy = false; eng.arrive(); };
+    const old = { cam: v.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, up: p.upright, x: p.seat.x, y: p.seat.y, light: eng.photoLight };
+    const back = () => { v.camera = old.cam; p.position.copy(old.pos); p.quaternion.copy(old.q); p.fov = old.fov; p.upright = old.up; p.seat.x = old.x; p.seat.y = old.y; p.updateProjectionMatrix(); this.small = null; dress(false); eng.busy = false; eng.photoLight = old.light; eng.arrive(); };
     try {
-      while (todo.length && !stop() && this.on && live.asked === asked && this.view() === v) {
+      // (Pictures that need the same light and the same parts of the house follow each other.)
+      const kind = (a: Pose) => (a.open && a.open !== 'view' ? `1${a.open}${a.upTo ?? ''}` : '0');
+      todo.sort((a, b) => kind(a.pose).localeCompare(kind(b.pose)));
+      while (todo.length && !gone()) {
         const { key, pose: a } = todo[0], W = canvas.clientWidth, H = canvas.clientHeight, A = w / h, part = Math.min(1, (A * H) / W);
-        if (!a.open && lid.length && !more.parent) { eng.scene.add(more); eng.touchShadows(); }
-        if (a.open && more.parent) { more.removeFromParent(); eng.touchShadows(); }
+        if (!(await house(a)) || gone()) break;
+        dress(true);
         eng.busy = true;
         this.small = a.foot ? 'foot' : 'air';
         v.camera = p; p.up.set(0, 0, 1);
@@ -307,10 +351,13 @@ export class PhotoHost {
         const fov = fovOfLens(a.mm, A), fh = part < 1 ? 1 : W / H / A;
         p.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) / fh));
         p.updateProjectionMatrix();
-        eng.arrive();
-        v.before();
-        eng.renderQuick(Math.min(1, Math.max(0.3, (1.5 * h) / (canvas.height * fh))));
-        const c = document.createElement('canvas'), sh = canvas.height * fh, sw = sh * A;
+        const c = document.createElement('canvas'), sh = canvas.height * fh, sw = sh * A, draw = (k: number) => { eng.arrive(); v.before(); eng.renderQuick(k); };
+        // First with few pixels, for the light meter.
+        eng.photoLight = this.found.get(key) ?? 0;
+        draw(0.2);
+        eng.measureLight((1 - sw / canvas.width) / 2, (1 - fh) / 2, sw / canvas.width, fh);
+        this.found.set(key, eng.photoLight);
+        draw(Math.min(1, Math.max(0.3, (1.5 * h) / (canvas.height * fh))));
         c.width = w; c.height = h;
         const g = c.getContext('2d')!;
         g.imageSmoothingQuality = 'high';
@@ -323,6 +370,8 @@ export class PhotoHost {
       }
     } finally {
       back();
+      const own = (now as { own?: RoomsSource } | null)?.own;
+      if (own) eng.setRooms(own);
       this.fit();
       live.request();
       // (Until the view has drawn itself again.)
@@ -338,7 +387,7 @@ export function usePhotoHost(view: () => PhotoView | null, hooks: PhotoHooks): P
   now.current = hooks;
   const [host] = useState(() => new PhotoHost(view, {
     angles: () => now.current.angles(), stand: (p) => now.current.stand(p), shooting: (on) => now.current.shooting(on), fade: (fn) => now.current.fade(fn),
-    calm: () => now.current.calm(), lid: () => now.current.lid(), ground: () => now.current.ground(),
+    calm: () => now.current.calm(), lid: (open, upTo) => now.current.lid(open, upTo), hide: (o, on) => now.current.hide(o, on), ground: () => now.current.ground(),
   }));
   return host;
 }

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { VizEngine } from '../render6/engine';
 import { coneOf, DOWN, lampI } from '../render6/engine';
+import { mostFor } from '../render6/light/eye';
 import type { GroundHole } from '../render6/groundHoles';
 import type { TraceCamera, TracePortal, TraceScene } from './core';
 import { rgb9e5 } from './core';
@@ -87,16 +88,13 @@ export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
 
 export interface ShotOpts { w: number; h: number; /** Radius of the lens opening and distance of the sharp plane, mm. */ lens: number; focus: number; /** A 360° picture. */ pano?: boolean }
 
-/** The most light a photo lets in, as a multiple of what the view does: by day (a shady yard, a dark corner), and at night (which has to stay night) in a room and outside. */
-const MOST = { day: 4, room: 2, night: 1.4 };
-
 /** What a render job needs to know about the view: the camera at any size, the background behind the scene, and how bright the picture may become. */
 export function renderSource(eng: VizEngine, view: THREE.PerspectiveCamera | THREE.OrthographicCamera, scene: TraceScene, o: ShotOpts): Pick<JobSpec, 'w' | 'h' | 'scene' | 'camera' | 'plate' | 'dim' | 'most'> {
   const cam = view.clone() as THREE.PerspectiveCamera, seen = eng.seenFrom(cam.getWorldPosition(new THREE.Vector3()));
   let around: { w: number; px: Uint16Array } | null = null;
   return {
     w: o.w, h: o.pano ? o.w >> 1 : o.h, scene,
-    dim: seen?.dim, most: seen && seen.exposure * MOST.day * ((seen.inside ? MOST.room : MOST.night) / MOST.day) ** eng.night,
+    dim: seen?.dim, most: seen && seen.exposure * mostFor(seen.inside, eng.night),
     camera: (w, h) => (o.pano ? panoCamera(cam, w) : traceCamera(cam, w, h, o.lens, o.focus)),
     plate: (W, H, x, y, w, h) => {
       if (!o.pano) {

@@ -164,7 +164,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     shooting: (on) => { setShooting(on); if (!on) walkHow(st.current?.walk, how); },
     fade: (fn) => fadeOver(fadeRef.current, fn),
     calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending); },
-    lid: () => [],
+    lid: () => ({ more: [], less: [] }),
+    hide: () => {},
     ground: () => { const s = st.current; return s ? modelRef.current.terrain.z(v2(s.persp.position.x, s.persp.position.y)) : 0; },
   });
   /** Another field of view for the view (in the photo tab: the lens that shows as much). */

@@ -316,6 +316,7 @@ export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']>
     if ('upright' in cam && cam.upright !== true) delete cam.upright;
     if ('aspect' in cam && !(isStr(cam.aspect) && cam.aspect.length <= 12)) delete cam.aspect;
     if ('open' in cam && cam.open !== 'open' && cam.open !== 'bare') delete cam.open;
+    if ('upTo' in cam && !(isStr(cam.upTo) && cam.upTo.length <= 60)) delete cam.upTo;
     if ('pic' in cam && !(isStr(cam.pic) && cam.pic.length <= 40_000 && /^data:image\/(webp|jpeg|png);base64,[\w+/=]+$/.test(cam.pic))) delete cam.pic;
     out.push(cam as unknown as NonNullable<BuildingData['cameras']>[number]);
   }

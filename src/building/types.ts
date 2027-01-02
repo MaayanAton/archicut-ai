@@ -760,6 +760,8 @@ export interface SavedCamera {
   aspect?: string;
   /** 6.1: taken of the house without its ceilings, or also without its roof (missing: the whole house). */
   open?: 'open' | 'bare';
+  /** 6.1: … and only up to this storey. */
+  upTo?: string;
   /** 6.1: a small picture of it (a data address). */
   pic?: string;
 }

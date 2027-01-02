@@ -25,7 +25,8 @@ import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './
 import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
 import { setGlow, toneTint } from './light/glow';
-import { eyeIn, lightOf } from './light/eye';
+import { eyeIn, lightOf, mostFor } from './light/eye';
+import { Meter } from './meter';
 import './light/attach';
 import { AROUND, WideShadow, type WideArea } from './wideShadow';
 import { LEAF } from './plants/leaves';
@@ -178,7 +179,7 @@ export class VizEngine {
   private inRooms: Rooms | null = null;
   private roomSource: RoomsSource | null = null;
   /** 6.1: how the camera is used to the room it is in: how much brighter than outside it sees (as a power of e), the tint of the light it takes out, how much it evens out bright and dark places; when that changed last, and whether it still changes. */
-  private seen = { gain: 0, tint: 0, green: 0, even: 0 }; private seenAt = 0; private knew = false;
+  private seen = { gain: 0, tint: 0, green: 0, even: 0, photo: 0 }; private seenAt = 0; private knew = false;
   settling = false;
   private landKey = '';
   /** 6.1: blades of grass around the camera (null: the level has none). */
@@ -498,7 +499,7 @@ export class VizEngine {
 
   /** How long the camera collects light: by the hour, the project's own setting, and the room it is in. */
   private expose() {
-    this.renderer.toneMappingExposure = Math.pow(2, this.env.exposure) * this.air.light.exposure * Math.exp(this.seen.gain);
+    this.renderer.toneMappingExposure = Math.pow(2, this.env.exposure) * this.air.light.exposure * Math.exp(this.seen.gain + this.seen.photo);
     this.glow();
     // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
     if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
@@ -589,8 +590,8 @@ export class VizEngine {
   private look(smooth: boolean): number {
     const c = this.inRooms && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera ? this.inRooms.around(this.camera.position) : null, S = this.seen;
     const l = c ? lightOf(c) : 0;
-    const to = c ? { gain: Math.log(eyeIn(c, this.air.light).gain), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN } : { gain: 0, tint: 0, green: 0, even: 0 };
-    const now = performance.now(), F = this.film, dt = F ? (F.jump ? 9 : F.dt) : (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2);
+    const to = c ? { gain: Math.log(eyeIn(c, this.air.light).gain), ...tintOf(c.map((v) => Math.log(v + l * 0.02))), even: EVEN, photo: this.photoLight } : { gain: 0, tint: 0, green: 0, even: 0, photo: this.photoLight };
+    const now = performance.now(), F = this.film, dt = F ? (F.jump ? 9 : F.dt) : (now - this.seenAt) / 1000, way = Math.max(Math.abs(to.gain - S.gain), Math.abs(to.tint - S.tint) * 3, Math.abs(to.green - S.green) * 3, Math.abs(to.even - S.even) * 2, Math.abs(to.photo - S.photo));
     this.seenAt = now;
     // (At once also when the light of the rooms has just come.)
     const known = !!this.inRooms?.known, slow = F ? dt < 0.6 && way > 1e-4 && known === this.knew : smooth && dt < 0.6 && way > 0.03 && known === this.knew;
@@ -600,12 +601,29 @@ export class VizEngine {
     if (wait !== this.early) this.fillIn(wait);
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
     const k = slow ? 1 - Math.exp(-dt / (F ? 0.45 : 0.3)) : 1;
-    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
+    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k; S.photo += (to.photo - S.photo) * k;
     this.expose();
     const r = Math.exp(-S.tint), g = Math.exp(-S.green), b = 1 / r, n = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if (S.even < 0.01) this.finish.room = null;
-    else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain), even: S.even, white: [r / n, g / n, b / n] };
-    return Math.min(1, Math.exp(-S.gain * OUTSIDE));
+    else this.finish.room = { around: (this.balance ??= new Balance()).map, at: WHOLE, ...this.balanceAt, measured: this.air.light.exposure * Math.exp(S.gain + S.photo), even: S.even, white: [r / n, g / n, b / n] };
+    return Math.min(1, Math.exp(-(S.gain + (S.photo * S.even) / EVEN) * OUTSIDE));
+  }
+
+  /** 6.1: how much more light a photo lets in than the eye does here (a power of e). 0: none, the view is no photo. */
+  photoLight = 0;
+  private meter: Meter | null = null;
+  /** The light of the picture that was drawn last (before its exposure), and the share of the buffer that holds it. */
+  private lightDrawn: { rt: THREE.WebGLRenderTarget; part: number } | null = null;
+  /**
+   * For a photo: measures what a part of the picture that was drawn last shows (shares of its width and height, from the
+   * top left), and lets in as much light as the professional render will. Returns by how many stops this is another.
+   */
+  measureLight(x: number, y: number, w: number, h: number): number {
+    const d = this.lightDrawn, old = this.photoLight, l = d && (this.meter ??= new Meter()).read(this.renderer, d.rt.texture, new THREE.Vector4(x * d.part, (1 - y - h) * d.part, w * d.part, h * d.part));
+    if (l === null) return 0;
+    const seen = this.seenFrom(this.camera.getWorldPosition(new THREE.Vector3())) ?? { exposure: this.air.light.exposure, inside: false, dim: 1 };
+    this.photoLight = Math.log(Math.max(0.75, Math.min(mostFor(seen.inside, this.air.light.night), ((0.2 / 2 ** l) * seen.dim) / seen.exposure)));
+    return (this.photoLight - old) / Math.LN2;
   }
 
   /**
@@ -1068,6 +1086,7 @@ export class VizEngine {
     let at = A;
     if (f.ao && this.gtao) { const to = this.spare(at); const g = this.gtao; g.camera = cam; this.plainly(() => g.render(r, to, at, 0, false)); at = to; }
     if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); const b = this.bokeh; b.camera = cam; this.plainly(() => b.render(r, to, at, 0, false)); at = to; }
+    this.lightDrawn = { rt: at, part: f.scale };
     if (this.finish.room && !this.balanceAt) this.balance!.measure(r, at, new THREE.Vector2(f.scale, f.scale), this.finish.room.measured);
     if (f.glow && this.bloom) this.bloom.render(r, at, at, 0, false);
     const last = f.aa ? this.aaPass : null;
@@ -1360,6 +1379,7 @@ export class VizEngine {
     this.veilMat.dispose(); this.veil?.dispose();
     this.wideQuad?.geometry.dispose(); this.wideQuad?.material.dispose();
     this.balance?.dispose();
+    this.meter?.dispose();
     this.landscape?.dispose();
     this.meadow?.dispose();
     this.envRT?.dispose();

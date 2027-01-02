@@ -8,6 +8,10 @@ const MOST_SEEN = 32, LEAST_SEEN = 0.25;
 /** The average light of a well lit room in the evening. At night the eye gets used to less than that only by half: dimmed lamps look dimmer, and a dark room stays dark. */
 export const LIT = 0.1;
 
+/** The most light a photo lets in, as a multiple of what the eye does: by day (a shady yard, a dark bathroom), and at night (which has to stay night) in a room and outside. */
+const MOST = { day: 4, room: 2, night: 1.4 };
+export const mostFor = (inside: boolean, night: number) => MOST.day * ((inside ? MOST.room : MOST.night) / MOST.day) ** night;
+
 /** The brightness of a colour of light. */
 export const lightOf = (c: ArrayLike<number>) => Math.max(1e-6, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
 
