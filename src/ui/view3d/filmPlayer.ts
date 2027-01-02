@@ -28,8 +28,8 @@ export class FilmPlayer {
   /** Another film (it was changed): stays at the same moment, if there is one. */
   show(film: Film | null, t = this.t) { this.film = film; this.part = -2; this.heldPart = -1; this.seek(t); }
 
-  play() { if (!this.film?.end) return; if (this.t > this.film.end - 0.05) this.seek(0); this.playing = true; this.last = 0; cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.tick); this.tell?.(); }
-  pause() { this.playing = false; cancelAnimationFrame(this.raf); this.paint(); this.tell?.(); }
+  play() { if (!this.film?.end) return; if (this.t > this.film.end - 0.05) this.seek(0); this.playing = this.host.rolling = true; this.last = 0; cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.tick); this.tell?.(); }
+  pause() { this.playing = this.host.rolling = false; cancelAnimationFrame(this.raf); this.paint(); this.tell?.(); }
 
   /** To another moment of the film. */
   seek(t: number) {
@@ -45,7 +45,7 @@ export class FilmPlayer {
     this.last = now;
     this.t = Math.min(this.film.end, this.t + dt);
     this.put(dt);
-    if (this.t >= this.film.end) { this.playing = false; this.tell?.(); return; }
+    if (this.t >= this.film.end) { this.playing = this.host.rolling = false; this.tell?.(); return; }
     if (now - this.told > 100) { this.told = now; this.tell?.(); }
     this.raf = requestAnimationFrame(this.tick);
   };
@@ -91,5 +91,5 @@ export class FilmPlayer {
     g.strokeStyle = 'rgba(255, 255, 255, 0.85)'; g.lineWidth = k; g.strokeRect(b.x * k - k / 2, b.y * k - k / 2, b.w * k + k, b.h * k + k);
   }
 
-  close() { this.playing = false; cancelAnimationFrame(this.raf); this.film = null; this.tell = null; }
+  close() { this.playing = this.host.rolling = false; cancelAnimationFrame(this.raf); this.film = null; this.tell = null; }
 }

@@ -31,6 +31,7 @@ import { markMesh, streetMeshes } from '../town/streetMesh';
 import { hiddenStrip, inYard, stonesOf, yardMesh } from '../town/yardMesh';
 import { loadModels, modelNow, viewLook } from '../library/store';
 import type { QualityMode } from '../render6/quality';
+import { breathe } from '../render6/breath';
 import { detailGroup } from '../render6/models';
 import { designsIn, homeOf, NO_SOLID } from './homeItems';
 
@@ -425,7 +426,7 @@ export async function finalSiteObjects(model: SiteModel, step: number): Promise<
   let mark = performance.now();
   for (const it of model.items) {
     out.push(inFinalMaterials(() => elementGroup(it.e.id, it.s, model.terrain, step, { kind: it.e.kind, wind: false, fresh: true, e: it.e, detail: 2 }, layers.get(it.s))));
-    if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
+    if (performance.now() - mark > 40) { await breathe(); mark = performance.now(); }
   }
   return out;
 }

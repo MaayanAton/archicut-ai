@@ -39,6 +39,7 @@ import { FinishPass } from './finish';
 import { LensCamera } from './lens';
 import { Balance } from './balance';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { pause } from './breath';
 import { Programs } from './programs';
 
 export interface EnvSettings {
@@ -601,7 +602,9 @@ export class VizEngine {
     if (wait !== this.early) this.fillIn(wait);
     this.settling = slow || (smooth && !!this.inRooms?.shadesLeft);
     const k = slow ? 1 - Math.exp(-dt / (F ? 0.45 : 0.3)) : 1;
-    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k; S.photo += (to.photo - S.photo) * k;
+    S.gain += (to.gain - S.gain) * k; S.tint += (to.tint - S.tint) * k; S.green += (to.green - S.green) * k; S.even += (to.even - S.even) * k;
+    // (The meter of a film follows slowly: what passes by in front of the camera does not make the light flicker.)
+    S.photo += (to.photo - S.photo) * (F && slow ? 1 - Math.exp(-dt / 1.2) : k);
     this.expose();
     const r = Math.exp(-S.tint), g = Math.exp(-S.green), b = 1 / r, n = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if (S.even < 0.01) this.finish.room = null;
@@ -1154,6 +1157,8 @@ export class VizEngine {
   async filmFrame(n: number, dt: number, jump: boolean, place: (k: number) => void): Promise<void> {
     const W = this.canvas.width, H = this.canvas.height, ao = this.q.ao || this.q.restAo;
     this.film = { dt, jump };
+    // (Somewhere else all at once: how much light it needs there is measured first.)
+    if (jump) { place(0); this.mirrorNow(); this.draw(n === 1 ? { ao } : { aa: false, ao }); this.measureLight(0, 0, 1, 1); this.film = { dt: 0, jump }; }
     for (let i = 0; i < n; i++) {
       place(i / n);
       if (!i) this.mirrorNow();
@@ -1161,6 +1166,7 @@ export class VizEngine {
       // (A page in the background is not asked: there its clocks are slow, and nobody waits for it.)
       if (!document.hidden && (i % 4 === 3 || i === n - 1)) await this.drawn();
     }
+    this.measureLight(0, 0, 1, 1);
     this.film = null;
   }
 
@@ -1172,7 +1178,7 @@ export class VizEngine {
     for (let i = 0; i < 20000; i++) {
       const w = gl.clientWaitSync(s, 0, 0);
       if (w !== gl.TIMEOUT_EXPIRED) break;
-      await new Promise((r) => { setTimeout(r, 2); });
+      await pause(2);
     }
     gl.deleteSync(s);
   }

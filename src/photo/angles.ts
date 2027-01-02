@@ -12,6 +12,7 @@ import { roomViews } from '../building/viewpoints';
 import type { Air, Point3, Whole } from '../film/air';
 import { type FilmSource, fromAbove } from '../film/source';
 import { centroid, pointInPoly } from '../site/poly';
+import { linAt } from '../site/prims';
 import type { Sight } from '../site/views';
 
 export interface Angle {
@@ -61,7 +62,7 @@ export function fromGround(pts: Vec2[], w: Whole, air: Air, turn: number): { eye
 
 const WORTH: Partial<Record<RoomUse, number>> = { living: 10, kitchen: 8, dining: 7.5, bedroom: 6, balcony: 4.5, bath: 4, kids: 3.5, office: 3, hall: 1.5, other: 1, wc: 0.2 };
 /** From above. right: rather from the right of who looks at the front (-1: from the left). */
-const above = (id: string, name: string, w: Whole, air: Air, more: Partial<Angle> = {}, right = 1): Angle => { const v = fromAbove(w, air, 45, [0.6 * right, -0.6 * right, 0.15], 0.8); return { id, name, eye: v.eye, target: v.target, mm: 24.5, upright: false, foot: false, ...more }; };
+const above = (id: string, name: string, w: Whole, air: Air, more: Partial<Angle> = {}, right = 1, see?: (eye: Point3) => number): Angle => { const v = fromAbove(w, air, 45, [0.6 * right, -0.6 * right, 0.15], 0.8, see); return { id, name, eye: v.eye, target: v.target, mm: 24.5, upright: false, foot: false, ...more }; };
 
 /** How much of what lies right before a camera is free: the share of a fan of short ways. */
 function clear(air: Air, x: number, y: number, z: number, dir: number, mm: number): number {
@@ -138,6 +139,32 @@ function onBalcony(d: BuildingData, m: BuildingModel, air: Air, id: string): Pic
   return best;
 }
 
+/** How much of the floors of the topmost storey is seen from a place above it, over its walls: 0 to 1. */
+export function floorsSeen(m: BuildingModel): (eye: Point3) => number {
+  const lm = [...m.levels].filter((l) => l.rooms.some((r) => r.net)).sort((a, b) => b.level.elevation - a.level.elevation)[0], pts: Vec2[] = [];
+  if (!lm) return () => 1;
+  for (const r of lm.rooms) if (r.net) { const xs = r.net.map((p) => p.x), ys = r.net.map((p) => p.y), step = 700; for (let x = Math.min(...xs) + 300; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 300; y < Math.max(...ys); y += step) if (pointInPoly(v2(x, y), r.net)) pts.push(v2(x, y)); }
+  const walls = m.solids.filter((s) => s.type === 'wall' && s.levelId === lm.level.id).flatMap((s) => s.prims.flatMap((p) => (p.t === 'prism' && p.poly.length > 2 ? [p] : []))), z = lm.level.elevation;
+  return ([ex, ey, ez]) => {
+    let n = 0;
+    for (const p of pts) {
+      const dx = ex - p.x, dy = ey - p.y;
+      if (!walls.some((w) => {
+        // Where the way from the floor to the eye is over this piece of a wall, and whether it is lower than its top there.
+        let t0 = Infinity, t1 = -Infinity;
+        for (let i = 0, j = w.poly.length - 1; i < w.poly.length; j = i++) {
+          const a = w.poly[j], gx = w.poly[i].x - a.x, gy = w.poly[i].y - a.y, k = dx * gy - dy * gx;
+          if (Math.abs(k) < 1e-9) continue;
+          const t = ((a.x - p.x) * gy - (a.y - p.y) * gx) / k, q = ((a.x - p.x) * dy - (a.y - p.y) * dx) / k;
+          if (q >= 0 && q <= 1) { t0 = Math.min(t0, t); t1 = Math.max(t1, t); }
+        }
+        return t1 > 0 && t0 < 1 && [Math.max(0, t0), Math.min(1, t1)].some((t) => z + (ez - z) * t < linAt(w.z1, v2(p.x + dx * t, p.y + dy * t)) - 20 && z + (ez - z) * t > linAt(w.z0, v2(p.x + dx * t, p.y + dy * t)));
+      })) n++;
+    }
+    return pts.length ? n / pts.length : 1;
+  };
+}
+
 /** The storeys from straight above, without what lies over them: plans in which one sees the rooms as they are. */
 function fromTop(m: BuildingModel): Angle[] {
   const all = [...m.levels].filter((l) => l.gross.length && l.rooms.some((r) => r.net)).sort((a, b) => a.level.elevation - b.level.elevation), mm = 40;
@@ -170,7 +197,7 @@ export function houseAngles(d: BuildingData, m: BuildingModel, src: FilmSource, 
     // From above one wants to see the better one of the two long sides, and with it the better one of the others.
     const [face, right] = [[0, 1], [0, -1], [180, 1], [180, -1]].map(([f, r]) => ({ f, r, see: sees(at(f + r * 34)) + (f ? 0 : 0.25) })).reduce<[number, number, number]>((a, b) => (b.see > a[2] + 0.02 ? [b.f, b.r, b.see] : a), [0, 1, -1]), side = at(face);
     if (house) high.push(above('above', 'הבית מלמעלה', { ...w, front: side }, air, {}, right), above('above-back', 'מלמעלה, מהצד השני', { ...w, front: v2(-side.x, -side.y) }, air, {}, right));
-    high.push(above('bare', house ? 'הבית בלי גג' : 'מבט מלמעלה, בלי תקרה', { ...w, front: side }, air, { open: 'bare' }, right));
+    high.push(above('bare', house ? 'הבית בלי גג' : 'מבט מלמעלה, בלי תקרה', { ...w, front: side }, air, { open: 'bare' }, right, floorsSeen(m)));
   }
   for (const g of src.places.flatMap((p) => p.list)) if (g.kind === 'room') {
     const worth = WORTH[roomUseOf(g.name)] ?? 1;
@@ -180,13 +207,14 @@ export function houseAngles(d: BuildingData, m: BuildingModel, src: FilmSource, 
     });
   }
   const yard = [...stands(src, ['balcony']).map((a): Angle => ({ ...a, ...(onBalcony(d, m, air, a.id) ?? {}), mm: 21 })), ...stands(src, ['garden'], 1, 2), ...stands(src, ['street'])];
-  const first = rooms.filter((r) => !r.n).sort((a, b) => b.worth - a.worth), sides = [...out].sort((a, b) => b.mark - a.mark);
+  // (A room of which there is no good picture is in the whole list only.)
+  const main = rooms.filter((r) => !r.n).sort((a, b) => b.worth - a.worth), first = main.filter((r) => r.score > 0.45), sides = [...out].sort((a, b) => b.mark - a.mark);
   // The best side, and another one that is not the same again.
   const second = sides.find((x) => sides[0] && Math.cos(((x.turn - sides[0].turn) * Math.PI) / 180) < 0.9), view = sides.slice(0, 1).concat(second ?? []);
   const best: Angle[] = house ? [...view, ...first.slice(0, 3), ...high.slice(0, 1)] : [...first.slice(0, 4), ...tops.slice(0, 1), ...high.slice(0, 1)];
   const clean = (l: Angle[]): Angle[] => l.map(({ id, name, eye, target, mm, upright, foot, open, upTo }) => ({ id, name, eye, target, mm, upright, foot, ...(open ? { open } : {}), ...(upTo ? { upTo } : {}) }));
   return {
-    best: clean(best.length < 6 ? [...best, ...[...first, ...yard, ...out, ...high].filter((x) => !best.includes(x))].slice(0, 6) : best),
+    best: clean(best.length < 6 ? [...best, ...[...first, ...yard, ...out, ...high, ...main].filter((x) => !best.includes(x))].slice(0, 6) : best),
     groups: [{ name: 'החדרים', list: clean(rooms) }, { name: 'הבית מבחוץ', list: clean([...out, ...high.filter((a) => !a.open)]) }, { name: 'מרפסות, גינה ורחוב', list: yard }, { name: 'מלמעלה, בלי גג', list: clean([...tops, ...high.filter((a) => a.open)]) }].filter((g) => g.list.length),
   };
 }

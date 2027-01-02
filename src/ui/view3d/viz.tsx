@@ -210,29 +210,40 @@ export function LandscapePick({ value, onChange, className = 'input level-pick' 
   );
 }
 
-/** The time of day over the 3D view: a slider with the hour, quick presets, night mode and the landscape. */
+/**
+ * The time of day over the 3D view: a slider with the hour, the ready hours, night mode and the landscape.
+ * Where there is no room for the buttons of the ready hours, they are in the list of the clock (index.css, .hud-area).
+ */
 export function VizHud({ s, set, night, setNight, compact = false }: { s: VizState; set: (p: Partial<VizState>) => void; night: boolean; setNight: (v: boolean) => void; compact?: boolean }) {
   const t = sunTimes(s.day, s.lat);
-  const hour = night ? nightHour(s) : s.hour, hand = !night && sunByHand(s);
+  const hour = night ? nightHour(s) : s.hour, hand = !night && sunByHand(s), now = hand ? 'ידני' : fmtHour(hour);
+  const hours = TIME_PRESETS.map((p) => { const h = Math.round(presetHour(p.id, s.day, s.lat) * 20) / 20, dark = p.id === 'night'; return { ...p, h, dark, on: dark ? night : !night && !hand && Math.abs(s.hour - h) < 0.08 }; });
+  const go = (p: (typeof hours)[number], off: boolean) => { if (p.dark) { setNight(!off); return; } setNight(false); set({ hour: p.h, ...BY_HOUR }); };
   return (
-    <div className={`viz-hud ${compact ? 'compact' : ''}`} role="group" aria-label="שעה ונוף">
-      <span className="hud-ic" aria-hidden="true">{night || hour < t.rise || hour > t.set ? Icons.moon : Icons.sun}</span>
-      <input type="range" min={4.5} max={23.5} step={0.05} value={hour} aria-label="שעה ביום" aria-valuetext={fmtHour(hour)}
-        onChange={(e) => { if (night) setNight(false); set({ hour: Number(e.target.value), ...BY_HOUR }); }} />
-      <output className="hud-time" aria-live="off" title={hand ? 'השמש הוצבה ידנית. הזזת השעון מחזירה אותה למקומה לפי השעה.' : undefined}>{hand ? 'ידני' : fmtHour(hour)}</output>
-      {!compact && (
-        <div className="hud-chips" role="group" aria-label="שעות מוכנות">
-          {TIME_PRESETS.map((p) => {
-            const h = presetHour(p.id, s.day, s.lat), dark = p.id === 'night';
-            const on = dark ? night : !night && !hand && Math.abs(s.hour - h) < 0.08;
-            return <button key={p.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} title={dark ? 'לילה עם תאורה מלאכותית. לחיצה נוספת מחזירה את השעה שנבחרה.' : undefined} onClick={() => { if (dark) { setNight(!night); return; } setNight(false); set({ hour: Math.round(h * 20) / 20, ...BY_HOUR }); }}>{p.label}</button>;
-          })}
-        </div>
-      )}
-      <LandscapePick value={s.landscape} className="input hud-land" onChange={(v) => {
-        const def = LANDSCAPES.find((l) => l.id === v);
-        set({ landscape: v, ...(def?.hour ? { hour: Math.round(presetHour('sunset', s.day, s.lat) * 20) / 20, ...BY_HOUR } : {}) });
-      }} />
+    <div className="hud-area">
+      <div className={`viz-hud ${compact ? 'compact' : ''}`} role="group" aria-label="שעה ונוף">
+        <span className="hud-ic" aria-hidden="true">{night || hour < t.rise || hour > t.set ? Icons.moon : Icons.sun}</span>
+        <input type="range" min={4.5} max={23.5} step={0.05} value={hour} aria-label="שעה ביום" aria-valuetext={fmtHour(hour)}
+          onChange={(e) => { if (night) setNight(false); set({ hour: Number(e.target.value), ...BY_HOUR }); }} />
+        <output className="hud-time" aria-live="off" title={hand ? 'השמש הוצבה ידנית. הזזת השעון מחזירה אותה למקומה לפי השעה.' : undefined}>{now}</output>
+        {!compact && (
+          <>
+            <div className="hud-chips" role="group" aria-label="שעות מוכנות">
+              {hours.map((p) => (
+                <button key={p.id} type="button" className={`chip ${p.on ? 'on' : ''}`} aria-pressed={p.on} title={p.dark ? 'לילה עם תאורה מלאכותית. לחיצה נוספת מחזירה את השעה שנבחרה.' : undefined} onClick={() => go(p, night)}>{p.label}</button>
+              ))}
+            </div>
+            <select className="input hud-pick" value="" aria-label="שעות מוכנות" onChange={(e) => { const p = hours.find((x) => x.id === e.target.value); if (p) go(p, false); }}>
+              <option value="" hidden>{now}</option>
+              {hours.map((p) => <option key={p.id} value={p.id}>{p.label}{p.on ? ' ✓' : ''}</option>)}
+            </select>
+          </>
+        )}
+        <LandscapePick value={s.landscape} className="input hud-land" onChange={(v) => {
+          const def = LANDSCAPES.find((l) => l.id === v);
+          set({ landscape: v, ...(def?.hour ? { hour: Math.round(presetHour('sunset', s.day, s.lat) * 20) / 20, ...BY_HOUR } : {}) });
+        }} />
+      </div>
     </div>
   );
 }

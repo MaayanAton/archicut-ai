@@ -5,7 +5,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog, Seg, toast } from '../common';
 import { Icons } from '../icons';
+import { useAlone } from './alone';
 import { FINAL, developOf, dropPro, fmtSpan, setAdjust, usePro, working, type Adjust, type Info, type ProShot } from './proStore';
+import { endSeries, type Series, seriesLeft, useSeries } from './series';
+import { SeriesWindow } from './SeriesWindow';
 
 const PHASE: Record<string, string> = { scene: 'מכין את הסצנה', look: 'תמונה ראשונה', render: 'מחשב את האור', clean: 'מנקה גרעיניות', done: 'התמונה מוכנה', stopped: 'הרינדור בוטל', failed: 'הרינדור לא הושלם' };
 const clock = (ms: number) => { const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? `${h}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
@@ -22,8 +25,8 @@ const SLIDERS: { k: keyof Adjust; label: string; min: number; max: number; step:
 ];
 
 export function ProLayer() {
-  const { shot, info, open, preparing } = usePro();
-  const busy = preparing || working(info);
+  const { shot, info, open, preparing } = usePro(), series = useSeries((s) => s.now);
+  const busy = preparing || working(info) || !!series;
   // Closing the browser tab would lose a render that may have taken long.
   useEffect(() => {
     if (!busy) return;
@@ -36,6 +39,8 @@ export function ProLayer() {
     if (was.current && was.current !== 'done' && info?.phase === 'done' && !usePro.getState().open) toast('הרינדור המקצועי מוכן.');
     was.current = info?.phase ?? '';
   }, [info?.phase]);
+  if (series?.done) return <SeriesWindow s={series} />;
+  if (series) return <ProWindow shot={shot} info={info} preparing={preparing} series={series} />;
   if (!shot && !preparing && !info) return null;
   return open ? <ProWindow shot={shot} info={info} preparing={preparing} /> : <ProTag info={info} preparing={preparing} />;
 }
@@ -51,7 +56,7 @@ function ProTag({ info, preparing }: { info: Info | null; preparing: boolean }) 
   );
 }
 
-function ProWindow({ shot, info, preparing }: { shot: ProShot | null; info: Info | null; preparing: boolean }) {
+function ProWindow({ shot, info, preparing, series }: { shot: ProShot | null; info: Info | null; preparing: boolean; series?: Series }) {
   const [full, setFull] = useState(false);
   const [type, setType] = useState<'image/png' | 'image/jpeg'>('image/png');
   const [saving, setSaving] = useState<number | null>(null);
@@ -68,15 +73,12 @@ function ProWindow({ shot, info, preparing }: { shot: ProShot | null; info: Info
 
   const aside = () => usePro.setState({ open: false });
   const close = async () => {
+    if (series) { if (await confirmDialog('לעצור את הסדרה?', series.taken.length ? 'התמונה הנוכחית תיעצר. התמונות שכבר מוכנות יישארו, ואפשר יהיה לשמור אותן.' : 'התמונה הנוכחית תיעצר, ושאר התמונות לא ייווצרו.', 'עצירת הסדרה', true)) endSeries(true); return; }
     if (run && shot && info && info.worked > 5000 && !(await confirmDialog('לבטל את הרינדור?', 'מה שחושב עד עכשיו יימחק. אפשר גם ללחוץ "סיום עכשיו" ולקבל את התמונה כמו שהיא.', 'ביטול הרינדור', true))) return;
     if (done && !(await confirmDialog('לסגור את התמונה?', 'אם התמונה לא הורדה ולא נוספה לגיליון, היא תימחק.', 'סגירה'))) return;
     dropPro();
   };
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.overlay')) aside(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, []);
+  useAlone(series ? undefined : aside);
 
   const make = async (t: 'image/png' | 'image/jpeg') => {
     const { pictureFile } = await import('../../tracer/export');
@@ -107,12 +109,13 @@ function ProWindow({ shot, info, preparing }: { shot: ProShot | null; info: Info
       </div>
       <div className="pro-side">
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2>רינדור מקצועי</h2>
+          <h2>{series ? <>תמונה <span className="val">{series.at + 1}</span> מתוך <span className="val">{series.names.length}</span></> : 'רינדור מקצועי'}</h2>
           <span className="row" style={{ gap: 4 }}>
-            {phase !== 'failed' && <button className="btn ghost sm" onClick={aside} title="הרינדור ממשיך ברקע בזמן העבודה על הפרויקט">{run ? 'המשך עבודה' : 'חזרה לפרויקט'}</button>}
-            <button className="btn ghost icon sm" onClick={close} aria-label="סגירת הרינדור">{Icons.close}</button>
+            {phase !== 'failed' && !series && <button className="btn ghost sm" onClick={aside} title="הרינדור ממשיך ברקע בזמן העבודה על הפרויקט">{run ? 'המשך עבודה' : 'חזרה לפרויקט'}</button>}
+            <button className="btn ghost icon sm" onClick={close} aria-label={series ? 'עצירת הסדרה' : 'סגירת הרינדור'}>{Icons.close}</button>
           </span>
         </div>
+        {series && <b data-testid="series-name">{series.names[series.at]}</b>}
         {shot && <div className="small muted"><bdi className="val" dir="ltr">{shot.w}×{shot.h}</bdi> · איכות {FINAL[shot.level].label}{shot.dpi ? ` · ${shot.dpi} DPI` : ''}</div>}
         {phase !== 'failed' && <div className="pro-status">
           <div className="row" style={{ justifyContent: 'space-between' }}><b>{info?.paused ? 'בהשהיה' : PHASE[phase]}</b><span className="val">{pct}%</span></div>
@@ -124,10 +127,11 @@ function ProWindow({ shot, info, preparing }: { shot: ProShot | null; info: Info
           {run && shot && <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             <button className="btn sm" onClick={() => (info?.paused ? shot.job.resume() : shot.job.pause())}>{info?.paused ? 'המשך' : 'השהיה'}</button>
             <button className="btn sm" disabled={phase !== 'render'} onClick={() => shot.job.finish()} title="מנקה את מה שכבר חושב ומסיים">סיום עכשיו</button>
-            <button className="btn sm danger" onClick={close}>ביטול</button>
+            {!series && <button className="btn sm danger" onClick={close}>ביטול</button>}
           </div>}
         </div>}
-        {shot && phase !== 'scene' && phase !== 'look' && phase !== 'failed' && <>
+        {series && <SeriesState s={series} info={info} close={close} />}
+        {shot && !series && phase !== 'scene' && phase !== 'look' && phase !== 'failed' && <>
           <div className="pro-adjust">
             <div className="row" style={{ justifyContent: 'space-between' }}><b>כוונון התמונה</b><button className="btn ghost sm" onClick={() => setAdjust(shot.base)}>איפוס</button></div>
             {SLIDERS.slice(0, more ? undefined : 4).map((s) => (
@@ -147,5 +151,21 @@ function ProWindow({ shot, info, preparing }: { shot: ProShot | null; info: Info
         </>}
       </div>
     </div>
+  );
+}
+
+/** How far a series is, and the pictures that are ready. */
+function SeriesState({ s, info, close }: { s: Series; info: Info | null; close: () => void }) {
+  const left = seriesLeft(s, info), more = s.names.length - s.at - 1;
+  return (
+    <>
+      <div className="small muted" data-testid="series-left">{s.last ? 'הסדרה תיעצר אחרי התמונה הזאת.' : more ? <>{more === 1 ? 'אחריה עוד תמונה אחת' : <>אחריה עוד <span className="val">{more}</span> תמונות</>}{left !== null && left > 0 ? `, ${fmtSpan(left)} לכולן.` : '.'}</> : 'זו התמונה האחרונה.'}</div>
+      {s.taken.length > 0 && <ul className="shots">{s.taken.map((t) => <li key={t.url}><div className="shot"><img src={t.small} alt="" /><span>{t.name}</span></div></li>)}</ul>}
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {(more > 0 || s.last) && <button className="btn sm" aria-pressed={s.last} onClick={() => endSeries(false)}>{s.last ? 'להמשיך את הסדרה' : 'לעצור אחרי התמונה הזאת'}</button>}
+        <button className="btn sm danger" onClick={close}>עצירת הסדרה</button>
+      </div>
+      <p className="small muted">אפשר לעבור לתוכנות אחרות ואפילו לעזוב את המחשב, אבל לא לסגור את הלשונית הזאת. כל תמונה שמוכנה נשמרת בצד עד הסוף.</p>
+    </>
   );
 }

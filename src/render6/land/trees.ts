@@ -11,6 +11,7 @@ import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
 import type { Land } from './land';
 import { landMatrix, type FarLand, type LandPlace } from './view';
+import { breathe } from '../breath';
 import { SHADE } from '../wideShadow';
 
 const size = (dia: number, h: number, trunkH: number, trunkD: number): PlantSize => ({ dia, h, trunkH, trunkD });
@@ -120,7 +121,7 @@ async function photograph(r: THREE.WebGLRenderer, list: Subject[], cell: number,
       r.setRenderTarget(to); r.render(flat, cam);
     }
     r.setRenderTarget(old); r.autoClear = auto; r.setClearColor(clear, alpha);
-    await new Promise<void>((ok) => { setTimeout(ok, 0); });
+    await breathe();
   }
   for (const t of half) t.dispose();
   small.material.uniforms.map.value = null;
@@ -318,7 +319,7 @@ export class Trees {
     await leavesHere();
     if (this.gone || !LEAF.levels) return;
     const shapes: Shapes[] = [];
-    for (const k of kinds) { shapes.push(plantShapes(k, GROWN[k]!, 1, 1)); await new Promise<void>((ok) => { setTimeout(ok, 0); }); if (this.gone) return; }
+    for (const k of kinds) { shapes.push(plantShapes(k, GROWN[k]!, 1, 1)); await breathe(); if (this.gone) return; }
     const pics = subjects(kinds, shapes, woods, 3), p = await photograph(renderer, pics, CELL[mode], () => !this.gone);
     if (!p) return;
     this.bin.push(p.colour, p.normal);

@@ -216,8 +216,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const how = { levels: storeys(upTo), roofs: open !== 'bare', ceilings: !open, furniture: true }, solids = visibleSolids(model, how), here = new Set<THREE.Object3D>(s.content.children), want = new Set<THREE.Object3D>(solids.map((x) => solidObject(d, x, madeRef.current)));
       const less = [...here].filter((o) => !want.has(o));
       // (Where the roof or a storey goes away, daylight comes in.)
-      return { more: [...want].filter((o) => !here.has(o)), less, ...(open && less.length ? { rooms: roomsOf(solids, how), own: roomsOf(visibleSolids(model, opts), opts) } : {}) };
+      return { more: [...want].filter((o) => !here.has(o)), less, ...(open && less.length ? { rooms: roomsOf(solids, how) } : {}) };
     },
+    light: () => st.current?.eng.setRooms(roomsOf(visibleSolids(model, opts), opts)),
     hide: (o, on) => { const b = st.current?.batcher; if (on) b?.lend(o); else b?.back(o); },
     ground: () => dataRef.current.groundLevel,
   });
@@ -882,9 +883,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s || s.camera !== s.persp) return null;
     const p = s.persp.position;
-    const tg = s.walk.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const tg = s.walk.on ? p.clone().addScaledVector(s.persp.aim(), 3000) : s.controls.target.clone();
     const r = (x: number) => Math.round(x);
-    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(s.walk.on ? { eye: true } : {}) };
+    return { pos: [r(p.x), r(p.y), r(p.z)], target: [r(tg.x), r(tg.y), r(tg.z)], fov: Math.round(s.persp.fov), ...lightOf(viz, night), ...(s.walk.on ? { eye: true } : {}), ...(closed || ceilings ? {} : { open: roofs ? 'open' as const : 'bare' as const }), ...(!closed && levelShow === 'upto' && !cutNow ? { upTo: levelId } : {}) };
   };
   const saveCam = () => {
     const v = currentView();
@@ -904,8 +905,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     goLight(c);
     if (c.eye) { startWalk({ pos, target }); lens(c.fov); setPreset('cam'); return; }
     if (walk) stopWalk();
-    // A view without the roof is kept as it was saved (dollhouse).
-    if (c.open === 'bare' || /ללא גג/.test(c.name)) { setRoofs(false); setCeilings(false); }
+    // A view without the roof is kept as it was saved (dollhouse); 6.1: also one that ends at a storey.
+    if (c.open || /ללא גג/.test(c.name)) { if (c.open !== 'open') setRoofs(false); setCeilings(false); }
+    if (c.upTo && d.levels.some((l) => l.id === c.upTo)) { useBldUi.setState({ levelId: c.upTo }); setLevelShow('upto'); }
     setProj('persp');
     const switched = s.camera !== s.persp;
     s.camera = s.persp;
@@ -930,8 +932,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
-          <button className={`btn sm ${preset === 'doll' ? 'active' : ''}`} aria-pressed={preset === 'doll'} onClick={dollhouse} title="מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם">{Icons.dollhouse} בית בובות</button>
+          <Seg value={(walk ? 'cam' : preset) as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
+          <button className={`btn sm ${preset === 'doll' && !walk ? 'active' : ''}`} aria-pressed={preset === 'doll' && !walk} onClick={dollhouse} title="מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם">{Icons.dollhouse} בית בובות</button>
           <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} aria-label="סיור בגובה העיניים" title="הליכה בגובה העיניים" onClick={() => startWalk()}>{Icons.walk} סיור</button>
           <ViewMenu>
             <label className="env-row two"><span>קומות</span>

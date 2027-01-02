@@ -15,12 +15,12 @@ interface Props {
 
 export function Studio({ onClose, photo, film }: Props) {
   const [tab, setTab] = useState<'photo' | 'film'>('photo');
-  const head = <>
-    <div className="row" style={{ justifyContent: 'space-between' }}>
+  const head = (
+    <div className="row studio-head">
       <strong>סטודיו להדמיה</strong>
+      <Seg value={tab} options={[{ v: 'photo' as const, label: 'תמונה' }, { v: 'film' as const, label: 'סרטון' }]} onChange={setTab} ariaLabel="תמונה או סרטון" />
       <button className="btn ghost icon sm" onClick={onClose} aria-label="סגירת הסטודיו">{Icons.close}</button>
     </div>
-    <Seg value={tab} options={[{ v: 'photo' as const, label: <>{Icons.photo} תמונה</> }, { v: 'film' as const, label: <>{Icons.film} סרטון</> }]} onChange={setTab} ariaLabel="תמונה או סרטון" />
-  </>;
+  );
   return tab === 'photo' ? <PhotoPanel {...photo} head={head} /> : <FilmPanel {...film} head={head} />;
 }

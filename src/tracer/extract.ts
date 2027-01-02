@@ -3,6 +3,7 @@
 // landscape are exactly the ones on the screen.
 
 import * as THREE from 'three';
+import { breathe } from '../render6/breath';
 import type { GroundHole } from '../render6/groundHoles';
 import { SurfaceMaterial } from '../surface/material';
 import type { Level } from '../surface/pack';
@@ -244,8 +245,6 @@ function matOf(m0: THREE.Material, tex: Textures, lampObj: boolean, lampK: numbe
   return out;
 }
 
-const tick = () => new Promise<void>((r) => setTimeout(r, 0));
-
 /** The scene as arrays. Runs in small steps so the page stays responsive. */
 export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<TraceScene> {
   const ids = new Map<string, number>();
@@ -332,7 +331,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
       inst.push({ m: [e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14]], mesh: s.mesh, obj: p.d.obj, tint: p.tint ? [p.tint.r, p.tint.g, p.tint.b] : undefined });
     } else world.push({ d: p.d, mat: mi });
   }
-  await tick();
+  await breathe();
 
   const all = [...world, ...sharedList];
   let nIdx = 0;
@@ -392,7 +391,7 @@ export async function extractScene(input: TraceInput, o: ExtractOpts): Promise<T
     tmat.fill(mat, at / 3, (at + n3) / 3); tobj.fill(inWorld ? d.obj : 65535, at / 3, (at + n3) / 3);
     at += n3;
     meshes[meshes.length - 1] += n3 / 3;
-    if ((k & 15) === 15 && performance.now() - mark > 40) { await tick(); mark = performance.now(); }
+    if ((k & 15) === 15 && performance.now() - mark > 40) { await breathe(); mark = performance.now(); }
   }
   if (!all.length || !world.length) meshes.unshift(0, 0);
   bubble.dispose();

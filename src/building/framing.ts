@@ -16,6 +16,7 @@ interface Box {
   /** What it is worth to see it in a picture of the room (0: it is only in the way). */ worth: number;
   /** Where its front looks, for what is best seen from the front. */ fx: number; fy: number;
   /** The piece that it is a part of, and whether that stands in the room itself. */ of: number; here: boolean;
+  /** Panes of glass: one sees through them, but close before the camera they lie like a veil over the picture. */ glass?: boolean;
 }
 interface Side { ax: number; ay: number; bx: number; by: number; /** Openings that one sees through: shares of the length, and heights. out: to the outside; door: through a door, where what lies behind is not what the picture is of. */ holes: { s0: number; s1: number; z0: number; z1: number; out: boolean; door: boolean }[] }
 /** What can be seen from a room. */
@@ -67,6 +68,7 @@ export function stageOf(d: BuildingData, m: BuildingModel, lm: LevelModel, net: 
     }
     const thin = HANGS.test(f.kind) ? 0.5 : 1, poly = furnitureOutline(f).map((q) => v2(f.p.x + (q.x - f.p.x) * thin, f.p.y + (q.y - f.p.y) * thin));
     boxes.push(box(poly, LEGS.test(f.kind) ? Math.max(f.elev, top - 130) : f.elev, GLASS.test(f.kind) ? f.elev + 150 : HANGS.test(f.kind) ? Math.min(top, f.elev + 400) : top, worth, Math.sin(r) * k, -Math.cos(r) * k, of, here));
+    if (GLASS.test(f.kind)) boxes.push({ ...box(poly, f.elev + 150, top), glass: true });
   }
   for (const c of d.columns) if (c.levelId === lv && shownEl(d, c)) boxes.push(box(columnOutline(c), 0, lm.level.ceilingHeight));
   // Stairs, those that come up from below included: as the pieces they are built of.
@@ -138,15 +140,18 @@ export function judge(s: Stage, x: number, y: number, eye: number, dir: number, 
         if (h.t < best) { best = h.t; kind = WALL; }
         break;
       }
+      let veil = Infinity;
       for (let a = 0; a < at.length; a++) {
         const t0 = tin[a];
         if (t0 === Infinity) continue;
         const b = s.boxes[at[a]], z = eye + t0 * sy;
         const t = z >= b.z0 && z <= b.z1 ? t0 : z > b.z1 && sy < 0 ? (b.z1 - eye) / sy : z < b.z0 && sy > 0 ? (b.z0 - eye) / sy : Infinity;
         if (t > tout[a] && t !== t0) continue;
+        if (b.glass) { if (t < veil) veil = t; continue; }
         if (b.worth) alone[at[a]]++;
         if (t < best) { best = t; kind = at[a]; }
       }
+      if (veil < best && veil < 1900) blank += 0.6 * smooth((1900 - veil) / 1000);
       if (best > door) { deep += Math.min(8000, door); continue; }
       if (kind >= 0) { got[kind]++; if (best < near[kind]) near[kind] = best; }
       if (kind === OUT) out++;

@@ -24,6 +24,12 @@ describe('the camera of the photo mode', () => {
     expect(ray.ray.distanceToPoint(new THREE.Vector3(4000, 9000, 7000))).toBeLessThan(0.01);
   });
 
+  it('tells where it is turned to, also when it is held level', () => {
+    const target = new THREE.Vector3(6000, 9000, 5200), to = target.clone().sub(new THREE.Vector3(0, 0, 1600)).normalize();
+    for (const c of [cam(false), cam(true)]) expect(c.aim().distanceTo(to)).toBeLessThan(1e-9);
+    expect(cam(true).getWorldDirection(new THREE.Vector3()).z).toBeCloseTo(0, 6);
+  });
+
   it('a level view and a view from high above are not changed', () => {
     for (const t of [new THREE.Vector3(6000, 9000, 1600), new THREE.Vector3(600, 900, -3000)]) {
       const a = cam(false, t), b = cam(true, t);

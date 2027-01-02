@@ -10,6 +10,7 @@ import type { SavedCamera } from '../../building/types';
 import { uid } from '../../document/factory';
 import type { Box } from '../../film/paint';
 import type { Angle, Angles } from '../../photo/angles';
+import { fileSafe } from '../../photo/zip';
 import type { VizEngine } from '../../render6/engine';
 import { fovOfLens, lensMm } from '../../render6/lens';
 import { fmtHour } from '../../render6/sun';
@@ -20,6 +21,7 @@ import { frameBox } from './box';
 import { type PhotoHost, type Pose, WIDE } from './photoHost';
 import type { VizState } from './viz';
 import { FINAL, FINAL_ORDER, expected, fmtSpan, startPro, type FinalLevel, type ProRequest } from './proStore';
+import { runSeries, useSeries } from './series';
 
 const SIZES = [{ v: 1920, label: 'Full HD' }, { v: 2560, label: '2K' }, { v: 3840, label: '4K' }];
 /** 6.1: sheets of paper at 300 dots per inch (long side, short side, px). */
@@ -94,6 +96,8 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   const [tab, setTab] = useState<'good' | 'mine'>('good');
   const [all, setAll] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
+  /** Saved angles are being picked for a series of renders. */
+  const [pick, setPick] = useState<string[] | null>(null);
   const [angles, setAngles] = useState<Found | null>(() => found.get(stamp) ?? null);
   /** Counts what the host and the small pictures changed. */
   const [, tell] = useState(0), again = () => tell((k) => k + 1);
@@ -124,26 +128,30 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   const camKey = (c: SavedCamera) => `${c.id}|${c.pos.join()}|${c.target.join()}|${c.fov}`;
   const groups = angles?.angles.groups ?? [], best = angles?.angles.best ?? [], more = groups.reduce((n, g) => n + g.list.length, 0) - best.length;
   const wanted = !angles ? [] : tab === 'good' ? (all ? groups.flatMap((g) => g.list) : best).map((a) => ({ key: a.id, pose: { ...poseOf(a), mm: a.mm } })) : cams.filter((c) => !c.pic).map((c) => ({ key: camKey(c), pose: poseOfCam(c) }));
+  const waits = useSeries((s) => !!s.now) || !!busy;
   const need = wanted.filter((x) => angles!.pics.get(x.key)?.look !== look), needKey = need.map((x) => x.key).join();
   useEffect(() => {
-    if (!angles || !need.length || busy) return;
+    if (!angles || !need.length || waits) return;
     let off = false;
     const t = window.setTimeout(() => void host.pictures(need, W * 2, H * 2, (key, c) => { angles.pics.set(key, { look, url: c.toDataURL('image/jpeg', 0.82) }); again(); }, () => off), need.some((x) => !angles.pics.has(x.key)) ? 60 : 1000);
     return () => { off = true; window.clearTimeout(t); };
-  }, [angles, needKey, look, !busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [angles, needKey, look, waits]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const go = (id: string, p: Pose) => { setChosen(id); host.choose(p, () => { again(); if (dof) window.setTimeout(sharpen, 60); }); };
+  const go = (id: string, p: Pose) => { setChosen(id); host.choose(p, () => { again(); if (dof) window.setTimeout(sharpen, 60); }, id); };
   /** The picture's shape as a saved angle keeps it. */
   const shape = paper ? `${proSize}${upright ? '|tall' : ''}` : aspect;
-  const goCam = (c: SavedCamera) => {
-    if (c.aspect) {
-      const [v, tall] = c.aspect.split('|');
-      if (PAPER[v]) { setWay('pro'); setProSize(v); setUpright(!!tall); } else if (ASPECTS.some((x) => x.v === v)) { setAspect(v); if (paper) setProSize('1920'); }
-    }
+  /** The shape and the size of a saved angle's picture. */
+  const sizeOf = (c: SavedCamera): { proSize: string; upright: boolean; aspect: string } => {
+    const [v, tall] = (c.aspect ?? '').split('|');
+    return PAPER[v] ? { proSize: v, upright: !!tall, aspect } : ASPECTS.some((x) => x.v === v) ? { proSize: paper ? '1920' : proSize, upright, aspect: v } : { proSize, upright, aspect };
+  };
+  const goCam = (c: SavedCamera, as = sizeOf(c)) => {
+    if (PAPER[as.proSize]) setWay('pro');
+    setProSize(as.proSize); setUpright(as.upright); setAspect(as.aspect);
     goLight(c);
     if (c.blur !== undefined) { setDof(c.blur > 0); if (c.blur) { setBlur(c.blur); setFocus(c.focus ?? focus); } }
     setChosen(c.id);
-    host.choose(poseOfCam(c), again);
+    host.choose(poseOfCam(c), again, camKey(c));
   };
   /** The picture in the frame now, small. */
   const small = (): string | undefined => {
@@ -181,20 +189,35 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   };
 
   // ---------------------------------------------------------------- the picture
-  const fileBase = (kind: string) => `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'ArchiCut'} - ${kind} ${fmtHour(viz.hour).replace(':', '-')}`;
+  const fileBase = (kind: string) => `${fileSafe(name) || 'ArchiCut'} - ${fileSafe(kind)} ${fmtHour(viz.hour).replace(':', '-')}`;
   const fileName = (kind: string, ext: string) => `${fileBase(kind)}.${ext}`;
 
   /** 6.1: the professional render of the framed view (or of everything around the camera). */
-  const pro = async (around: boolean) => {
+  const pro = async (around: boolean, called = 'רינדור') => {
     const at = around ? { w: PANO[level], h: PANO[level] / 2 } : proOut;
     const camera = await host.framed(async (c) => c.clone() as ProRequest['camera']);
     if ('aspect' in camera) camera.aspect = A;
     await startPro({
-      eng, camera, scene, ...at, pano: around, level, dpi: !around && paper ? 300 : null, file: fileBase(around ? 'פנורמה 360' : 'רינדור'),
+      eng, camera, scene, ...at, pano: around, level, dpi: !around && paper ? 300 : null, file: fileBase(around ? 'פנורמה 360' : called),
       lens: dof && !around ? blur * 45 : 0, focus: focus * 1000,
       adjust: { exposure: viz.exposure, balance: 0.5, white: 0.4, glow: 0.4, contrast: viz.contrast, saturation: viz.saturation, warmth: viz.warmth, vignette: around ? 0 : viz.vignette },
       toSheet: around ? undefined : onToSheet,
     });
+  };
+
+  /** Pictures of several saved angles, one after the other, each in its own light and shape. */
+  const now = useRef({ goCam, pro });
+  now.current = { goCam, pro };
+  const outOf = (x: { proSize: string; upright: boolean; aspect: string }) => { const p = PAPER[x.proSize]; return p ? { w: x.upright ? p.short : p.long, h: x.upright ? p.long : p.short } : outSize(Number(x.proSize) || 1920, ratio(x.aspect)); };
+  const timesOf = (list: SavedCamera[]) => list.map((c) => { const o = outOf(sizeOf(c)); return expected(o.w * o.h, level); });
+  const series = async (list: SavedCamera[]) => {
+    const sizes = list.map(sizeOf);
+    setWay('pro'); setPick(null);
+    await runSeries(`${fileSafe(name) || 'ArchiCut'} - הדמיות`, list.map((c) => c.name), timesOf(list), async (i) => {
+      now.current.goCam(list[i], sizes[i]);
+      await host.there();
+      await now.current.pro(false, list[i].name);
+    }, onToSheet);
   };
 
   const finish = async (c: HTMLCanvasElement, kind: 'still' | 'pano', t0: number, n: number) => {
@@ -251,34 +274,37 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
   const flat = host.flat, mm = Math.round(host.mm), at = LENSES.reduce((b, x, i) => (Math.abs(Math.log(x / host.mm)) < Math.abs(Math.log(LENSES[b] / host.mm)) ? i : b), 0);
   const wideAngle = Math.round((2 * Math.atan((18 / host.mm) * Math.min(1, A)) * 180) / Math.PI);
   const step = (right: number, ahead: number, up: number) => (first: boolean) => { const k = first ? 1 : 0.28; host.step(right * k, ahead * k, up * k); again(); };
-  const tile = (id: string, label: string, url: string | undefined, onClick: () => void) => (
-    <li key={id}><button className="shot" aria-pressed={chosen === id} onClick={onClick} title={label}>{url ? <img src={url} alt="" draggable={false} /> : <i className="shot-wait" aria-hidden="true">{Icons.camera}</i>}<span>{label}</span></button></li>
+  const tile = (id: string, label: string, url: string | undefined, onClick: () => void, picked?: boolean) => (
+    <li key={id}><button className="shot" {...(picked === undefined ? { 'aria-pressed': chosen === id } : { role: 'checkbox', 'aria-checked': picked })} onClick={onClick} title={label}>
+      {url ? <img src={url} alt="" draggable={false} /> : <i className="shot-wait" aria-hidden="true">{Icons.camera}</i>}<span>{label}</span>{picked && <i className="shot-tick" aria-hidden="true">{Icons.check}</i>}
+    </button></li>
   );
+  const picked = pick ? cams.filter((c) => pick.includes(c.id)) : [], times = timesOf(picked), total = times.some((x) => x === null) ? null : times.reduce<number>((n, x) => n + x!, 0);
   const shots = (list: Angle[]) => <ul className="shots">{list.map((a) => tile(a.id, a.name, angles?.pics.get(a.id)?.url, () => go(a.id, poseOf(a))))}</ul>;
   return (
     <>
       <StudioFrame box={box} />
       <div className="env-panel studio-panel photo-panel" role="dialog" aria-label="סטודיו להדמיה" ref={panel}>
         {head}
-        <p className="small muted">התמונה נוצרת מהפרויקט עצמו, מהמבט שבמסגרת. כוונו את המבט, השעה והנוף והתחילו.</p>
-
-        <h3 className="studio-h">מאיפה מצלמים</h3>
-        <Seg value={tab} options={[{ v: 'good' as const, label: 'זוויות מומלצות' }, { v: 'mine' as const, label: `השמורות (${cams.length})` }]} onChange={setTab} ariaLabel="זוויות צילום" />
+        {pick ? <p className="small">סמנו את הזוויות לצילום. כל תמונה נוצרת באור ובצורה שנשמרו איתה, אחת אחרי השנייה, גם בלי להשגיח.</p>
+          : <Seg value={tab} options={[{ v: 'good' as const, label: 'זוויות מומלצות' }, { v: 'mine' as const, label: `השמורות (${cams.length})` }]} onChange={setTab} ariaLabel="זוויות צילום" />}
         {tab === 'good' && (!angles ? <p className="small muted" role="status">מחפש זוויות טובות…</p> : !best.length ? <p className="small muted">עדיין אין מה לצלם: ציירו חדר או הוסיפו בית, והזוויות יופיעו כאן.</p> : <>
           {all ? groups.map((g) => <div key={g.name}><b className="small">{g.name}</b>{shots(g.list)}</div>) : shots(best)}
           {more > 0 && <button className="btn ghost sm" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? 'רק המומלצות ביותר' : `עוד ${more} זוויות`}</button>}
         </>)}
-        {tab === 'mine' && (cams.length ? <ul className="shots">{cams.map((c) => tile(c.id, c.name, c.pic ?? angles?.pics.get(camKey(c))?.url, () => goCam(c)))}</ul> : <p className="small muted">עדיין אין זוויות שמורות. בחרו זווית, כוונו את המצלמה ולחצו "שמירת הזווית".</p>)}
-        {tab === 'mine' && mine && <div className="shot-edit">
+        {tab === 'mine' && (cams.length ? <ul className="shots">{cams.map((c) => tile(c.id, c.name, c.pic ?? angles?.pics.get(camKey(c))?.url, pick ? () => setPick(pick.includes(c.id) ? pick.filter((x) => x !== c.id) : [...pick, c.id]) : () => goCam(c), pick ? pick.includes(c.id) : undefined))}</ul> : <p className="small muted">עדיין אין זוויות שמורות. בחרו זווית, כוונו את המצלמה ולחצו "שמירת הזווית".</p>)}
+        {!pick && tab === 'mine' && mine && <div className="shot-edit">
           <input className="input" value={mine.name} maxLength={60} aria-label="שם הזווית" onChange={(e) => setCams((cs) => cs.map((c) => (c.id === mine.id ? { ...c, name: e.target.value } : c)), false)} />
           <button className="btn sm" onClick={update} title="שומר את המצלמה, האור והמיקוד כמו שהם עכשיו במקום הקודמים">עדכון</button>
           <button className="btn ghost icon sm" aria-label={`מחיקת ${mine.name}`} onClick={() => { setCams((cs) => cs.filter((c) => c.id !== mine.id)); setChosen(null); }}>{Icons.trash}</button>
         </div>}
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {!pick && <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <button className="btn sm" data-testid="shot-save" onClick={save}>{Icons.plus} שמירת הזווית</button>
           {host.away && <button className="btn ghost sm" data-testid="shot-back" onClick={() => { host.back(); setChosen(null); again(); }}>{Icons.back} למבט הקודם</button>}
-        </div>
+          {tab === 'mine' && cams.length > 1 && <button className="btn sm" data-testid="series-pick" onClick={() => setPick(cams.map((c) => c.id))}>{Icons.photo} רינדור של כמה זוויות…</button>}
+        </div>}
 
+        {!pick && <>
         {!flat && <>
           <h3 className="studio-h">המצלמה</h3>
           <label className="env-row"><span>שדה ראייה</span><input type="range" min={0} max={LENSES.length - 1} step={1} value={LENSES.length - 1 - at} aria-label="שדה הראייה" aria-valuetext={`${wideAngle} מעלות, עדשה ${mm} מ״מ`} onChange={(e) => { host.mm = LENSES[LENSES.length - 1 - Number(e.target.value)]; host.fit(); again(); }} /><output>{wideAngle}°</output></label>
@@ -303,13 +329,14 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
           <div className="env-row"><span>ניגודיות</span><input type="range" min={-0.4} max={0.4} step={0.02} value={viz.contrast} aria-label="ניגודיות בסטודיו" onChange={(e) => setViz({ contrast: Number(e.target.value) })} /><output>{viz.contrast.toFixed(2)}</output></div>
           <div className="env-row"><span>חום</span><input type="range" min={-1} max={1} step={0.05} value={viz.warmth} aria-label="חום הצבע בסטודיו" onChange={(e) => setViz({ warmth: Number(e.target.value) })} /><output>{viz.warmth.toFixed(2)}</output></div>
         </details>
+        </>}
 
-        <h3 className="studio-h">התמונה</h3>
-        <Seg value={way} options={[{ v: 'pro' as const, label: 'רינדור מקצועי' }, { v: 'fast' as const, label: 'מהיר, כמו בתצוגה' }]} onChange={setWay} ariaLabel="שיטת הרינדור" />
-        {way === 'pro' ? <>
-          <p className="small muted">חישוב אור אמיתי: השמש, השמיים והמנורות מוחזרים מכל קיר ורצפה. לוקח יותר זמן, והעבודה על הפרויקט יכולה להימשך בינתיים.</p>
-          <div className="env-row"><span>איכות סופית</span><Seg value={level} options={FINAL_ORDER.map((l) => ({ v: l, label: FINAL[l].label }))} onChange={setLevel} ariaLabel="איכות הרינדור הסופי" /></div>
-          <p className="small muted">{FINAL[level].hint} {time ? `במחשב הזה ${fmtSpan(time)}.` : 'הזמן המשוער יוצג אחרי כמה שניות של חישוב.'}</p>
+        <h3 className="studio-h">{pick ? 'התמונות' : 'התמונה'}</h3>
+        {!pick && <Seg value={way} options={[{ v: 'pro' as const, label: 'רינדור מקצועי' }, { v: 'fast' as const, label: 'מהיר, כמו בתצוגה' }]} onChange={setWay} ariaLabel="שיטת הרינדור" />}
+        {way === 'pro' || pick ? <>
+          {!pick && <p className="small muted">חישוב אור אמיתי: השמש, השמיים והמנורות מוחזרים מכל קיר ורצפה. לוקח יותר זמן, והעבודה על הפרויקט יכולה להימשך בינתיים.</p>}
+          <div className="env-row tall"><span>איכות סופית</span><Seg value={level} options={FINAL_ORDER.map((l) => ({ v: l, label: FINAL[l].label }))} onChange={setLevel} ariaLabel="איכות הרינדור הסופי" /></div>
+          <p className="small muted">{FINAL[level].hint} {pick ? (total ? `במחשב הזה ${fmtSpan(total)} לכל התמונות.` : '') : time ? `במחשב הזה ${fmtSpan(time)}.` : 'הזמן המשוער יוצג אחרי כמה שניות של חישוב.'}</p>
           <div className="env-row"><span>גודל</span><select className="input" value={proSize} onChange={(e) => setProSize(e.target.value)} aria-label="גודל הרינדור">{PRO_SIZES.map((x) => <option key={x.v} value={x.v}>{x.label}</option>)}</select><output dir="ltr">{proOut.w}×{proOut.h}</output></div>
           {paper ? <div className="env-row"><span>כיוון הדף</span><Seg value={upright ? 1 : 0} options={[{ v: 0, label: 'לרוחב' }, { v: 1, label: 'לאורך' }]} onChange={(v) => setUpright(v === 1)} ariaLabel="כיוון הדף" /></div>
             : <div className="env-row"><span>יחס</span><select className="input" value={aspect} onChange={(e) => setAspect(e.target.value)} aria-label="יחס התמונה">{ASPECTS.map((a) => <option key={a.v} value={a.v}>{a.label}</option>)}</select></div>}
@@ -335,11 +362,14 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
             {res.kind === 'still' && onToSheet && <button className="btn sm" data-testid="studio-to-sheet" onClick={() => onToSheet(res.url)}>{Icons.sheet} הוספה לגיליון ההגשה</button>}
           </div>
         )}
-        <div className="shot-go">
-          {way === 'pro' ? <button className="btn primary" data-testid="pro-start" disabled={!!busy} onClick={() => void pro(false)}>{Icons.photo} התחלת רינדור</button>
+        {pick ? <div className="shot-go">
+          <button className="btn primary" data-testid="series-start" disabled={!picked.length} onClick={() => void series(picked)}>{Icons.photo} {picked.length === 1 ? 'רינדור תמונה אחת' : `רינדור ${picked.length} תמונות`}</button>
+          <button className="btn" onClick={() => setPick(null)}>ביטול</button>
+        </div> : <div className="shot-go">
+          {way === 'pro' ? <button className="btn primary" data-testid="pro-start" disabled={!!busy} onClick={() => void pro(false, groups.flatMap((g) => g.list).find((a) => a.id === chosen)?.name ?? mine?.name)}>{Icons.photo} התחלת רינדור</button>
             : <button className="btn primary" disabled={!!busy} onClick={render}>{Icons.photo} יצירת תמונה</button>}
           <button className="btn" disabled={!!busy || flat} onClick={() => void (way === 'pro' ? pro(true) : pano())} title="תמונה שווה־מלבנית (equirectangular) מנקודת המצלמה, לצפייה בצופה 360°">{Icons.pano} פנורמה 360°</button>
-        </div>
+        </div>}
       </div>
     </>
   );

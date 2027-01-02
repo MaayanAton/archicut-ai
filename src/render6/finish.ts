@@ -19,7 +19,7 @@ const GRAIN = /* glsl */ `
 const FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tDiffuse;
-  uniform vec2 part, texel;
+  uniform vec2 part, texel; uniform vec4 pic;
   uniform float brightness, contrast, saturation, warmth, vignette, aspect, grainy;
   #ifdef ROOM
     uniform sampler2D around; uniform vec4 aroundAt; uniform float measured, even; uniform vec3 white;
@@ -64,7 +64,7 @@ const FRAG = /* glsl */ `
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, 1.0 + saturation);
       c *= vec3(1.0 + warmth * 0.08, 1.0 + warmth * 0.01, 1.0 - warmth * 0.09);
-      vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
+      vec2 d = ((vUv - pic.xy) / pic.zw - 0.5) * vec2(aspect, 1.0);
       c *= 1.0 - vignette * smoothstep(0.35, 1.05, length(d) * 1.25);
     #endif
     gl_FragColor = vec4(clamp(c, 0.0, 1.0) + grainy * grain(gl_FragCoord.xy) / 255.0, 1.0);
@@ -86,6 +86,8 @@ const FLAT = new THREE.PlaneGeometry(2, 2);
 export class FinishPass extends Pass {
   readonly grade: GradeValues = { brightness: 0, contrast: 0, saturation: 0, warmth: 0, vignette: 0 };
   aspect = 1;
+  /** 6.1: the part of the view that will be the picture, from the top left, 0 to 1 (null: all of it): its edges get darker, as they will in the file. */
+  frame: { x: number; y: number; w: number; h: number } | null = null;
   /** Share of the buffer's width and height that holds the scene. */
   part = 1;
   /** Averaging: the target that collects the frames, the share of the new frame in it, and whether the average is shown (null: draw as usual). */
@@ -99,7 +101,7 @@ export class FinishPass extends Pass {
   constructor() {
     super();
     const n = () => ({ value: 0 });
-    this.mat = new THREE.RawShaderMaterial({ name: 'Finish', vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, defines: { TONE: 0 }, uniforms: { tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, part: { value: new THREE.Vector2(1, 1) }, texel: { value: new THREE.Vector2() }, brightness: n(), contrast: n(), saturation: n(), warmth: n(), vignette: n(), aspect: { value: 1 }, grainy: { value: 1 }, around: { value: null }, aroundAt: { value: new THREE.Vector4() }, measured: n(), even: n(), white: { value: new THREE.Vector3() } } });
+    this.mat = new THREE.RawShaderMaterial({ name: 'Finish', vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, defines: { TONE: 0 }, uniforms: { tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, part: { value: new THREE.Vector2(1, 1) }, texel: { value: new THREE.Vector2() }, pic: { value: new THREE.Vector4(0, 0, 1, 1) }, brightness: n(), contrast: n(), saturation: n(), warmth: n(), vignette: n(), aspect: { value: 1 }, grainy: { value: 1 }, around: { value: null }, aroundAt: { value: new THREE.Vector4() }, measured: n(), even: n(), white: { value: new THREE.Vector3() } } });
     this.show = new THREE.RawShaderMaterial({ name: 'FinishShow', vertexShader: VERT, fragmentShader: SHOW, depthTest: false, depthWrite: false, uniforms: { tDiffuse: { value: null } } });
     this.mat.blendEquation = THREE.AddEquation;
     this.mat.blendSrc = THREE.ConstantAlphaFactor; this.mat.blendDst = THREE.OneMinusConstantAlphaFactor;
@@ -134,7 +136,9 @@ export class FinishPass extends Pass {
     // The part is a whole number of pixels.
     u.part.value.set(Math.round(readBuffer.width * this.part) / readBuffer.width, Math.round(readBuffer.height * this.part) / readBuffer.height);
     u.texel.value.set(1 / readBuffer.width, 1 / readBuffer.height);
-    u.aspect.value = this.aspect;
+    const f = this.frame;
+    if (f) u.pic.value.set(f.x, 1 - f.y - f.h, f.w, f.h); else u.pic.value.set(0, 0, 1, 1);
+    u.aspect.value = f ? (this.aspect * f.w) / f.h : this.aspect;
     let any = false;
     for (const k of ['brightness', 'contrast', 'saturation', 'warmth', 'vignette'] as const) { u[k].value = g[k]; if (Math.abs(g[k]) > 1e-4) any = true; }
     this.define('GRADE', any ? '' : undefined);

@@ -18,6 +18,7 @@ import { leavesHere } from './plants/leaves';
 import type { LampDef, WindowLight } from './engine';
 import type { SpaceLevel } from './light/spaces';
 import type { RoomsSource } from './light/rooms';
+import { breathe } from './breath';
 import { holesOf } from './groundHoles';
 
 export interface SceneOpts {
@@ -46,7 +47,7 @@ export async function finalObjects(d: BuildingData, solids: BSolid[], cutZ?: num
   let mark = performance.now();
   for (const s of solids) {
     out.push(inFinalLook(() => solidObject(d, s, { detail: true, wind: false, texKey: 'final', fresh: true, cutZ, dark })));
-    if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); }
+    if (performance.now() - mark > 40) { await breathe(); mark = performance.now(); }
   }
   return out;
 }

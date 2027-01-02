@@ -1,15 +1,9 @@
 // 6.1: a finished render as a file: full size, PNG or JPEG, with its print size written into it (300 dots per inch for
 // an A4 or A3 picture), so that Word, Photoshop and print shops place it at the right size.
 
+import { crc32 } from '../photo/zip';
+import { breathe } from '../render6/breath';
 import { develop, type Aids, type Develop, type Picture } from './picture';
-
-let crcTable: Uint32Array | null = null;
-function crc(b: Uint8Array): number {
-  if (!crcTable) { crcTable = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; } }
-  let c = 0xffffffff;
-  for (const v of b) c = crcTable[(c ^ v) & 255] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
 
 /** Writes the print density into a PNG or JPEG file. Other data is returned as it is. */
 export function withDpi(file: Uint8Array, dpi: number): Uint8Array {
@@ -18,7 +12,7 @@ export function withDpi(file: Uint8Array, dpi: number): Uint8Array {
     // PNG: a "pHYs" part (dots per metre) right after the header part.
     const part = new Uint8Array(21), p = new DataView(part.buffer), n = Math.round(dpi / 0.0254);
     p.setUint32(0, 9); part.set([0x70, 0x48, 0x59, 0x73], 4); p.setUint32(8, n); p.setUint32(12, n); part[16] = 1;
-    p.setUint32(17, crc(part.subarray(4, 17)));
+    p.setUint32(17, crc32(part.subarray(4, 17)));
     const out = new Uint8Array(file.length + 21);
     out.set(file.subarray(0, 33)); out.set(part, 33); out.set(file.subarray(33), 54);
     return out;
@@ -42,7 +36,7 @@ export async function pictureFile(pic: Picture, d: Develop, aids: Aids | null, t
     develop(pic, 0, y, pic.w, h, d, aids, img.data);
     g.putImageData(img, 0, y);
     step?.((y + h) / pic.h);
-    if ((y >> 6) % 4 === 3) await new Promise((r) => { setTimeout(r, 0); });
+    if ((y >> 6) % 4 === 3) await breathe();
   }
   const blob = await new Promise<Blob | null>((r) => { c.toBlob(r, type, 0.95); });
   c.width = c.height = 0;

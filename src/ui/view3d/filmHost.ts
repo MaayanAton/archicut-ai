@@ -13,6 +13,7 @@ import type { LensCamera } from '../../render6/lens';
 import type { Live } from '../../render6/live';
 import type { QualityMode } from '../../render6/quality';
 import { surfacesOf } from '../../surface/store';
+import { pause } from '../../render6/breath';
 import { BY_HOUR } from './viz';
 
 /** The parts of a view's state that a film uses. */
@@ -36,7 +37,6 @@ export interface FilmHooks {
 /** The vertical angle of an upright or a square film: what is seen in a wide one, turned into a tall picture. */
 export const filmFov = (fov: number, aspect: number) => (aspect >= 1 ? fov : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect ** -0.8)));
 
-const pause = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
 export class FilmHost implements FilmStage {
   /** The view belongs to the film. */
@@ -51,6 +51,8 @@ export class FilmHost implements FilmStage {
   private readonly hooks: FilmHooks;
   private old: { cam: THREE.Camera; pos: THREE.Vector3; q: THREE.Quaternion; fov: number; upright: boolean; target: THREE.Vector3; enabled: boolean } | null = null;
   private lit = false;
+  /** What was asked of the view when its light was last measured. */
+  private metered = -1; private timer = 0;
 
   constructor(view: () => FilmView | null, hooks: FilmHooks) { this.view = view; this.hooks = hooks; }
 
@@ -65,6 +67,20 @@ export class FilmHost implements FilmStage {
     this.old = { cam: v.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, upright: p.upright, target: controls.target.clone(), enabled: controls.enabled };
     this.on = true;
     v.tween = null; v.camera = p; controls.object = p; controls.enabled = false;
+    this.metered = -1;
+    this.timer = window.setInterval(() => this.meter(), 150);
+  }
+
+  /** Is the film playing? (Then its light follows gently, otherwise a moment of it is shown at once as it will be.) */
+  rolling = false;
+  /** The light meter of the film's camera, for as long as it is only looked at: a recording measures for itself. */
+  private meter() {
+    const v = this.view(), { seat: s } = this;
+    if (!v || !this.on || !s || v.eng.busy || !v.live.shown || v.live.asked === this.metered) return;
+    this.metered = v.live.asked;
+    if (Math.abs(v.eng.measureLight(s.x, s.y, s.w, s.h)) < 0.05 || this.rolling) return;
+    v.eng.arrive();
+    v.render();
   }
 
   place({ pose: { x, y, z, yaw, pitch }, fov, upright, feet }: Shot, dt: number, jump: boolean) {
@@ -78,6 +94,7 @@ export class FilmHost implements FilmStage {
     p.upright = !!upright;
     p.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tall));
     p.seat.x = seat ? 2 * seat.x + seat.w - 1 : 0; p.seat.y = seat ? 1 - 2 * seat.y - seat.h : 0;
+    v.eng.finish.frame = seat;
     this.feet = !!feet;
     if (dt > 0 || jump) this.hooks.doors?.(dt, feet ?? null, jump);
     if (jump) v.eng.arrive();
@@ -108,8 +125,10 @@ export class FilmHost implements FilmStage {
   end() {
     const v = this.view(), { old } = this;
     if (!this.on) return;
-    this.on = this.feet = false; this.old = null;
+    this.on = this.feet = this.rolling = false; this.old = null;
+    window.clearInterval(this.timer);
     if (!v || !old) return;
+    v.eng.photoLight = 0; v.eng.finish.frame = null;
     this.hour(null);
     const { persp: p } = v;
     p.position.copy(old.pos); p.quaternion.copy(old.q); p.fov = old.fov; p.upright = old.upright; p.seat.x = p.seat.y = 0; p.updateProjectionMatrix();

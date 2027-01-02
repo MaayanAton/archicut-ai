@@ -49,6 +49,9 @@ export function fmtSpan(ms: number): string {
   return h <= 1 ? `כשעה${part}` : h === 2 ? `כשעתיים${part}` : `כ־${h} שעות${part}`;
 }
 
+/** Size of a file. */
+export const fmtSize = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`);
+
 // ---------------------------------------------------------------- one render
 
 export interface Adjust { exposure: number; balance: number; white: number; glow: number; contrast: number; saturation: number; warmth: number; vignette: number }

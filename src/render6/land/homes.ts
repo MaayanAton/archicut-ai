@@ -15,6 +15,7 @@ import { linear } from '../../surface/compose';
 import type { QualityMode } from '../quality';
 import { LAND_LIGHT_GLSL, SKY_AIR_GLSL, SKY_UNIFORMS_GLSL, type SkyUniforms } from '../sky';
 import type { Home, Plan } from './settle';
+import { breathe } from '../breath';
 import { landMatrix, type LandPlace } from './view';
 
 /** The kinds of houses of a town. */
@@ -186,8 +187,6 @@ void main() {
   return k;
 }
 
-const pause = () => new Promise<void>((ok) => { setTimeout(ok, 0); });
-
 /** Photographs the houses; one picture holds all of them. */
 async function photograph(r: THREE.WebGLRenderer, list: { form: Form; geo: THREE.BufferGeometry; wall: THREE.Color }[], plan: ReturnType<typeof layOut>, alive: () => boolean): Promise<THREE.WebGLRenderTarget | null> {
   const out = new THREE.WebGLRenderTarget(plan.w, plan.h, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
@@ -218,7 +217,7 @@ async function photograph(r: THREE.WebGLRenderer, list: { form: Form; geo: THREE
       r.setRenderTarget(out); r.render(flat, cam);
     }
     r.setRenderTarget(old); r.autoClear = auto; r.setClearColor(clear, alpha);
-    await pause();
+    await breathe();
   }
   big.depthTexture.dispose(); big.dispose(); u.map.value = u.depth.value = null; paint.uniforms.rooms.value = null;
   if (!alive()) { out.dispose(); return null; }
@@ -340,7 +339,7 @@ export class Homes {
 
   private async build(list: Home[], sorts: Sort[], renderer: THREE.WebGLRenderer, place: LandPlace, sky: SkyUniforms, fog: number, mode: QualityMode) {
     const things: ReturnType<typeof subject>[] = [];
-    for (const s of sorts) { things.push(subject(s)); await pause(); if (this.gone) return; }
+    for (const s of sorts) { things.push(subject(s)); await breathe(); if (this.gone) return; }
     const hulls = things.map((t) => ([0, 1, 2] as const).map((l) => hull(t.form, l))), plan = layOut(things.map((t) => t.form), hulls.map((h) => h[0]), sorts, SHARP[mode]);
     const map = await photograph(renderer, things, plan, () => !this.gone);
     for (const t of things) t.geo.dispose();

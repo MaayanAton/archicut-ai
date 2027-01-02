@@ -2,6 +2,7 @@
 // small look (which also measures the light and the computer's speed), then round after round of finer sampling where
 // the picture still needs it, and at the end the cleaning. It can pause, finish early with what there is, or stop.
 
+import { breathe } from '../render6/breath';
 import type { TraceCamera, TraceScene } from './core';
 import { lightScale } from './denoise';
 import { Film } from './film';
@@ -44,8 +45,6 @@ const BAND = 4_300_000;
 /** A piece of work; its order is written when a thread is free for it (large tiles do not pile up in memory). */
 interface Task { make(): Order; done(px: Float32Array, ms: number): void }
 interface Slot { th: Thread; tasks: Map<number, Task>; ready: boolean; dead: boolean }
-
-const pause = () => new Promise<void>((r) => { setTimeout(r, 0); });
 
 export class RenderJob {
   readonly spec: JobSpec;
@@ -193,7 +192,7 @@ export class RenderJob {
     for (let y = 0; y < h && !this.gone(); y += 512) for (let x = 0; x < w; x += 2048) {
       const tw = Math.min(2048, w - x), th = Math.min(512, h - y), p = spec.plate(w, h, x, y, tw, th);
       if (p) this.pic.put(x, y, tw, th, p);
-      await pause();
+      await breathe();
     }
     await crew;
     if (this.gone()) return;

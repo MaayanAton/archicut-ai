@@ -60,21 +60,28 @@ export function siteFilm(model: SiteModel, near: Nearby | null): FilmSource {
   };
 }
 
-/** The whole project from above: as low as it can still be seen over what stands around it. */
-export function fromAbove(w: Whole, air: Air, fov = 45, turns = [0.55, -0.55, 0.15], close = 1): { eye: Point3; target: Point3; fov: number } {
+/**
+ * The whole project from above: as low as it can still be seen over what stands around it. see: how much there is to
+ * see from a place (0 to 1), when that matters: then as low as enough of it is seen.
+ */
+export function fromAbove(w: Whole, air: Air, fov = 45, turns = [0.55, -0.55, 0.15], close = 1, see?: (eye: Point3) => number): { eye: Point3; target: Point3; fov: number } {
   const half = (Math.max(w.r, (w.top - w.ground) * 0.7) + 1500) * close, dist = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
   let best: { eye: Point3; seen: number } | null = null;
-  for (const up of [30, 38, 46, 55]) for (const turn of turns) {
+  for (const up of see ? [38, 46, 54, 62] : [30, 38, 46, 55]) for (const turn of turns) {
     const a = from + turn, h = (up * Math.PI) / 180, eye: Point3 = [w.c.x + Math.cos(a) * Math.cos(h) * dist, w.c.y + Math.sin(a) * Math.cos(h) * dist, target[2] + Math.sin(h) * dist];
     // How much of the way to the house is free (the last part of it is the house itself).
     let n = 0;
     const free = 1 - Math.min(0.9, half / dist);
     for (let i = 0; i < 24; i++) { const k = (i / 24) * free; if (air.free(eye[0] + (target[0] - eye[0]) * k, eye[1] + (target[1] - eye[1]) * k, eye[2] + (target[2] - eye[2]) * k, 300)) n++; }
-    if (n === 24) return { eye, target, fov };
-    if (!best || n > best.seen) best = { eye, seen: n };
+    const much = see ? see(eye) : 1;
+    if (n === 24 && much >= ENOUGH) return { eye, target, fov };
+    if (!best || n + 24 * much > best.seen + 0.5) best = { eye, seen: n + 24 * much };
   }
   return { eye: best!.eye, target, fov };
 }
+
+/** How much of the floors one wants to see of a house without its roof. */
+const ENOUGH = 0.6;
 
 /** What a short film shows first of all. */
 const WORTH: Partial<Record<RoomUse, number>> = { living: 10, kitchen: 8, dining: 7, bedroom: 6, balcony: 5, bath: 4, kids: 3.5, office: 3, hall: 1.5, other: 1, wc: 0 };

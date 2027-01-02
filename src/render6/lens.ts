@@ -22,6 +22,9 @@ export class LensCamera extends THREE.PerspectiveCamera {
   /** The projection's own middle (a picture that is made in parts has its own). */
   private middle = 0; private across = 0;
 
+  /** Where it is turned to. (getWorldDirection() tells how it is held: level, when upright lines stay upright.) */
+  aim(): THREE.Vector3 { return new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion); }
+
   override updateProjectionMatrix() {
     super.updateProjectionMatrix();
     this.across = this.projectionMatrix.elements[8]; this.middle = this.projectionMatrix.elements[9];

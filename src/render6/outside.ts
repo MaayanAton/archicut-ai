@@ -29,6 +29,7 @@ import { QUALITY, type QualityMode } from './quality';
 import { siteLamps } from './siteLamps';
 import { seedOf } from './vegetation';
 import { AROUND, SHADE, type WideArea } from './wideShadow';
+import { breathe } from './breath';
 
 /** Up to which distance from the house (mm) things are drawn finely, by level: houses, plants, cars, all other things; and beyond which one a car is only its outline. */
 const NEAR: Record<QualityMode, { house: number; plant: number; car: number; thing: number; plain: number }> = {
@@ -192,7 +193,7 @@ export async function finalOutside(o: Outside, camera: THREE.Camera, { all, hide
   const away = (c: Vec2, r: number) => (flat ? 60e3 : Math.hypot(Math.max(0, dist(c, at) - r), at.z - ground) * k);
   const onto = targets(o, house);
   let mark = performance.now();
-  const rest = async () => { if (performance.now() - mark > 40) { await new Promise((r) => { setTimeout(r, 0); }); mark = performance.now(); } };
+  const rest = async () => { if (performance.now() - mark > 40) { await breathe(); mark = performance.now(); } };
   for (const [model, covered] of [[o.around?.model, undefined], [o.own, o.covered]] as const) {
     if (!model) continue;
     await loadModels(designsIn(model), 'full');

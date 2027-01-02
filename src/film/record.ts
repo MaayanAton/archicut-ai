@@ -2,6 +2,7 @@
 // video encoder (H.264) and written as an MP4 file. A slow computer needs longer; the film is as smooth as on a fast one.
 
 import { surfacesHere, surfacesLeft } from '../surface/store';
+import { turn as breathe } from '../render6/breath';
 import type { VizEngine } from '../render6/engine';
 import type { QualityMode } from '../render6/quality';
 import { mp4, type Packed, type Track, vpcC } from './mp4';
@@ -62,9 +63,6 @@ function colorOf(c: VideoColorSpaceInit | undefined): Track['color'] {
   const P: Record<string, number> = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 }, T: Record<string, number> = { bt709: 1, smpte170m: 6, 'iec61966-2-1': 13, linear: 8 }, M: Record<string, number> = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 };
   return c?.matrix ? [P[c.primaries ?? ''] ?? 1, T[c.transfer ?? ''] ?? 1, M[c.matrix] ?? 1, !!c.fullRange] : undefined;
 }
-
-/** Lets the page answer, also when it is in the background (where timers hardly run). */
-const breathe = (() => { let go: (() => void) | null = null, port: MessagePort | null = null; return () => new Promise<void>((ok) => { if (!port) { const c = new MessageChannel(); c.port1.onmessage = () => { const f = go; go = null; f?.(); }; port = c.port2; } go = ok; port.postMessage(0); }); })();
 
 /** The packed pictures, kept as files of the browser rather than in the page's memory. */
 class Store {

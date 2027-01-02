@@ -7,16 +7,16 @@ import { STAY } from '../../film/data';
 import type { Film, Join } from '../../film/plan';
 import { FILM_LEVELS, filmBytes, filmTime, type FilmLevel } from '../../film/record';
 import { filmOf, type FilmSource, stopName, stopsOf } from '../../film/source';
+import { fileSafe } from '../../photo/zip';
 import { Check, Seg } from '../common';
 import { Icons } from '../icons';
 import { typing } from '../keys';
 import { type FilmJob, FilmWindow } from './FilmWindow';
 import type { FilmHost } from './filmHost';
 import { FilmPlayer } from './filmPlayer';
-import { fmtSpan } from './proStore';
+import { fmtSize, fmtSpan } from './proStore';
 
 export const clock = (s: number) => { const t = Math.max(0, Math.round(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-export const fmtSize = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`);
 
 const JOINS: Record<Join, string> = { walk: 'בהליכה', fly: 'במעוף', melt: 'במעבר רך' };
 const SIZES = [{ v: 1280, label: '720p' }, { v: 1920, label: '1080p' }, { v: 3840, label: '4K' }];
@@ -107,7 +107,7 @@ export function FilmPanel({ host, name, film, cams, setFilm, stamp, eye, night, 
   const record = () => {
     if (!made?.end) return;
     player.current?.pause();
-    setJob({ film: made, host, over, ...size, fps: file.fps, level: file.level, name: `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'ArchiCut'} - סרטון` });
+    setJob({ film: made, host, over, ...size, fps: file.fps, level: file.level, name: `${fileSafe(name) || 'ArchiCut'} - סרטון` });
   };
   const end = made?.end ?? 0, time = filmTime(file.level, size.w * size.h, Math.round(end * file.fps)), toggle = () => { const p = player.current; if (p?.playing) p.pause(); else p?.play(); };
   const many = cams.filter((c) => !/ללא גג/.test(c.name)).length, hours = new Set(list.flatMap((s) => (s.k === 'cam' ? cams.find((c) => c.id === s.id)?.hour ?? [] : [])).map((h) => h.toFixed(1))).size > 1;
@@ -172,7 +172,7 @@ export function FilmPanel({ host, name, film, cams, setFilm, stamp, eye, night, 
         <div className="env-row two"><span>תמונות בשנייה</span><Seg value={file.fps} options={[{ v: 24, label: '24' }, { v: 30, label: '30' }, { v: 60, label: '60' }]} onChange={(v) => choose({ fps: v })} ariaLabel="תמונות בשנייה" /></div>
       </details>
       <p className="small" data-testid="film-plan">אורך <b className="num">{clock(end)}</b> · <bdi dir="ltr">{size.w}×{size.h}</bdi> · כ־<bdi dir="ltr">{fmtSize(filmBytes(size.w, size.h, file.fps, end, file.level))}</bdi>. {time ? `במחשב הזה ${fmtSpan(time)}.` : 'הזמן המשוער יוצג אחרי כמה תמונות.'}</p>
-      <button className="btn primary" data-testid="film-start" disabled={!end || !!job} onClick={record}>{Icons.film} יצירת הסרטון</button>
+      <div className="shot-go"><button className="btn primary" data-testid="film-start" disabled={!end || !!job} onClick={record}>{Icons.film} יצירת הסרטון</button></div>
       </div>
       {job && <FilmWindow job={job} onClose={() => { setJob(null); player.current?.show(made); }} />}
     </>

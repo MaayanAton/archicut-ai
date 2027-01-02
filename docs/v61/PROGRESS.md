@@ -144,6 +144,25 @@ Nothing here is merged or published without the owner's explicit approval.
 - [x] Keys: undo, Delete and Esc also work while a tick box or a slider has the focus (`ui/keys.ts`).
 - Browser: all 43 suites passed on the build of 2027-01-02 (one needed a second run: three suites side by side were too slow for it).
 
+## Stage 7: photo mode and video
+- [x] The studio has two tabs, `ui/view3d/PhotoPanel.tsx` (pictures) and `FilmPanel.tsx` (video), which borrow the camera of
+      the view (`photoHost.ts`, `filmHost.ts`) and give it back as it was. The frame in the view is exactly the file: the
+      camera's picture is shifted into the free part beside the panel (`LensCamera.seat`), its darker edges too
+      (`FinishPass.frame`).
+- [x] Angles to take pictures from (`photo/angles.ts`): rooms (`building/viewpoints.ts`), the house from its best sides, from
+      above, every storey without what lies over it, balconies, the garden. Each one is judged before it is offered
+      (`building/framing.ts`: what is seen, depth, windows, what stands in the way). Small pictures of them are made while the
+      view rests; a light meter (`render6/meter.ts`) sets the exposure, so dark rooms can be seen.
+- [x] A lens in mm with upright walls (`render6/lens.ts`), steps of the camera, exposure, depth of field by a click, colours.
+      Saved angles keep all of it (optional fields of `SavedCamera`).
+- [x] A series: several saved angles are rendered one after the other (`series.ts`, `SeriesWindow.tsx`) and downloaded as one
+      ZIP (`photo/zip.ts`). Long work goes on in a tab that is not seen (`render6/breath.ts`: no timers there).
+- [x] Video (`src/film/*`): stops joined by a walk, a flight or a melt (`plan.ts`), made by itself from the project
+      (`source.ts`), with titles, hours that change, speed and length of stops; stored as `film` in the project. Every frame is
+      drawn by itself and encoded by the browser (WebCodecs, H.264), our own MP4 writer (`mp4.ts`) puts it into a file: no
+      dropped frames on a slow computer. Works in the offline file too.
+- [x] The strip of the hour keeps to the part of the view that no panel covers (`.hud-area`).
+
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
 It is not part of the build.

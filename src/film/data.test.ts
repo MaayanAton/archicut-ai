@@ -31,5 +31,10 @@ describe('the film as it is kept in a project', () => {
     const load = (c: unknown) => migrateBuilding(JSON.parse(JSON.stringify({ ...demoHouse(ids()), cameras: [c] })), ids()).data.cameras![0];
     expect(load(cam)).toEqual(cam);
     expect(load({ ...cam, upright: 'yes', focus: 'near', blur: 99, exposure: null, aspect: 'x'.repeat(40) })).toEqual({ id: 'c', name: 'סלון', pos: [1, 2, 3], target: [4, 5, 6], fov: 50, blur: 2, contrast: 0.1, warmth: -0.2 });
+    // The house without its roof, or only up to a storey; and the small picture.
+    const more: SavedCamera = { ...cam, open: 'bare', upTo: 'level-1', pic: 'data:image/webp;base64,UklGRg==' };
+    expect(load(more)).toEqual(more);
+    expect(load({ ...more, open: 'half', upTo: 7, pic: 'https://example.com/x.png' })).toEqual(cam);
+    expect(load({ ...more, upTo: 'x'.repeat(61), pic: `data:image/png;base64,${'A'.repeat(40_000)}` })).toEqual({ ...cam, open: 'bare' });
   });
 });

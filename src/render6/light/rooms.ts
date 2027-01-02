@@ -17,6 +17,7 @@ import BakeWorker from './bakeWorker?worker&inline';
 import { lookout, thingsOf } from './lookout';
 import { EMPTY, FAR_IN, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
 import { LampShades, ROW, type ShadeLamp } from './shades';
+import { pause } from '../breath';
 import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
 
 /** What the view shows of the building. */
@@ -108,7 +109,7 @@ export class Rooms {
   get times() { return this.baker.times; }
 
   /** Resolves when the light does not get better any more, or after ms. */
-  async settled(ms: number) { for (const end = performance.now() + ms; this.busy && performance.now() < end;) await new Promise((r) => { setTimeout(r, 40); }); }
+  async settled(ms: number) { for (const end = performance.now() + ms; this.busy && performance.now() < end;) await pause(40); }
 
   // ------------------------------------------------------------ what is asked for, and when
 

@@ -8,10 +8,11 @@ import type { Film } from '../../film/plan';
 import { FILM_LEVELS, type FilmFile, type FilmLevel, type Progress, record } from '../../film/record';
 import { confirmDialog } from '../common';
 import { Icons } from '../icons';
+import { useAlone } from './alone';
 import { stayAwake } from './awake';
-import { clock, fmtSize } from './FilmPanel';
+import { clock } from './FilmPanel';
 import type { FilmHost } from './filmHost';
-import { fmtSpan } from './proStore';
+import { fmtSize, fmtSpan } from './proStore';
 
 export interface FilmJob { film: Film; host: FilmHost; over: Over; w: number; h: number; fps: number; level: FilmLevel; /** Of the file, without its ending. */ name: string }
 
@@ -57,6 +58,7 @@ export function FilmWindow({ job, onClose }: { job: FilmJob; onClose: () => void
     return () => { off = true; canvas.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); };
   }, [job]);
 
+  useAlone();
   // Closing the browser's tab would lose the film.
   useEffect(() => {
     if (!running) return;

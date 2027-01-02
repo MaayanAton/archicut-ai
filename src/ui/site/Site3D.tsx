@@ -165,6 +165,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     fade: (fn) => fadeOver(fadeRef.current, fn),
     calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending); },
     lid: () => ({ more: [], less: [] }),
+    light: () => {},
     hide: () => {},
     ground: () => { const s = st.current; return s ? modelRef.current.terrain.z(v2(s.persp.position.x, s.persp.position.y)) : 0; },
   });
@@ -685,7 +686,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s || s.camera !== s.persp) { toast('אפשר לשמור מבט בפרספקטיבה בלבד.'); return; }
     const p = s.persp.position;
-    const tg = s.walk.on ? p.clone().add(s.persp.getWorldDirection(new THREE.Vector3()).multiplyScalar(3000)) : s.controls.target.clone();
+    const tg = s.walk.on ? p.clone().addScaledVector(s.persp.aim(), 3000) : s.controls.target.clone();
     const r = (x: number) => Math.round(x);
     let n = cams.length + 1;
     while (cams.some((c) => c.name === `מבט ${n}`)) n++;
@@ -725,7 +726,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     <div className="stage-col three-stage v6">
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
-          <Seg value={preset as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
+          <Seg value={(walk ? 'cam' : preset) as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
           <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} aria-label="סיור בגובה העיניים" title="הליכה בגובה העיניים" onClick={() => startWalk()}>{Icons.walk} סיור</button>
           <ViewMenu>
             <Check checked={shadows} onChange={setShadows}>צללים</Check>
