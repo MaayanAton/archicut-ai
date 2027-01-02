@@ -138,6 +138,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [cut, setCut] = useState(false);
   const [night, setNight] = useState(false);
   const [labels, setLabels] = useState(false);
+  /** 6.1: the house was opened as a dollhouse, and how it was shown before. */
+  const [doll, setDoll] = useState(false), closedBy = useRef<{ roofs: boolean; ceilings: boolean; cut: boolean; labels: boolean; preset: ViewPreset | 'cam'; at: { flat: boolean; zoom: number; pos: THREE.Vector3; target: THREE.Vector3 } | null } | null>(null);
+  const dolled = doll && !roofs && !walk;
   const [panel, setPanel] = useState<Panel>(null);
   /** 6.1: measuring between two points of the model. */
   const measuring = panel === 'ruler', { ruler, svg: rulerSvg } = useRuler(() => st.current!.camera, measuring, d.units ?? 'm', model);
@@ -728,16 +731,19 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   useEffect(() => { tagList.current = tags; st.current?.render(); }, [tags]);
 
   /** 6.1: the view is moved by its own buttons: it no longer stands at an angle of the photo tab. */
-  const freely = () => { photo.leave(); setPosed(null); };
+  const freely = () => { photo.leave(); setPosed(null); called.current = null; };
+  /** What the view was called before the first angle was chosen: it gets that name back with its camera. */
+  const called = useRef<typeof preset | null>(null);
   /** 6.1: the camera of the photo tab stands there, at once. */
   const stand = (p: Pose) => {
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...p.eye), target = new THREE.Vector3(...p.target);
     setPosed(p.foot || p.open === 'view' ? null : { how: p.open ?? 'whole', ...(p.upTo ? { upTo: p.upTo } : {}) });
-    if (p.foot) { startWalk({ pos, target }); setPreset('cam'); return; }
+    if (p.open === 'view') { setPreset(called.current ?? 'cam'); called.current = null; } else { called.current ??= preset; setPreset('cam'); }
+    if (p.foot) { startWalk({ pos, target }); return; }
     if (s.walk.on) stopWalk();
-    setProj(p.flat ? 'ortho' : 'persp'); setPreset('cam');
+    setProj(p.flat ? 'ortho' : 'persp');
     s.camera = p.flat ? s.ortho : s.persp;
     s.controls.object = s.camera as THREE.PerspectiveCamera;
     moveTo(pos, target, false);
@@ -808,11 +814,29 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setPreset('cam');
   };
 
-  /** 6.0: the dollhouse view: no roof and no ceilings, seen from above at an angle, with room names and areas. */
+  /**
+   * 6.0: the dollhouse view: no roof and no ceilings, seen from above at an angle, with room names and areas.
+   * 6.1: pressed again, the house is closed as it was, and seen from where it was (unless someone turned to another side).
+   */
   const dollhouse = () => {
     const s = st.current;
     if (!s) return;
     leaveFilm(); freely();
+    if (dolled) {
+      const b = closedBy.current;
+      setDoll(false);
+      setRoofs(b?.roofs ?? true); setCeilings(b?.ceilings ?? false); setCut(b?.cut ?? false); setLabels(b?.labels ?? false);
+      if (preset !== 'doll') return;
+      if (!b?.at) { applyPreset('iso', 'persp'); return; }
+      const cam = b.at.flat ? s.ortho : s.persp, switched = s.camera !== cam;
+      setProj(b.at.flat ? 'ortho' : 'persp'); setPreset(b.preset);
+      s.camera = cam; s.controls.object = cam;
+      if (b.at.flat) { s.ortho.zoom = b.at.zoom; s.ortho.updateProjectionMatrix(); }
+      moveTo(b.at.pos, b.at.target, !switched);
+      return;
+    }
+    closedBy.current = { roofs, ceilings, cut, labels, preset: preset === 'doll' ? 'iso' : preset, at: walk ? null : { flat: s.camera === s.ortho, zoom: s.ortho.zoom, pos: s.camera.position.clone(), target: s.controls.target.clone() } };
+    setDoll(true);
     if (walk) stopWalk();
     setRoofs(false); setCeilings(false); setCut(false); setLabels(true);
     setProj('persp');
@@ -870,7 +894,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       if (e.code === 'KeyM') { setPanel(panel === 'ruler' ? null : 'ruler'); return; }
       if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
       const w = st.current?.walk;
-      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else stopWalk(); return; }
+      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else startWalk(); return; }
       if (e.code === 'KeyT' && !w?.on) { setProj('persp'); applyPreset('top', 'persp'); }
     };
     window.addEventListener('keydown', k);
@@ -933,7 +957,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       {!compact && (
         <div className="toolbar view3d-bar" role="toolbar" aria-label="מבטים">
           <Seg value={(walk ? 'cam' : preset) as ViewPreset} options={PRESETS.map((p) => ({ v: p.v, label: p.label }))} onChange={(v) => { if (walk) stopWalk(); applyPreset(v); }} ariaLabel="מבט" />
-          <button className={`btn sm ${preset === 'doll' && !walk ? 'active' : ''}`} aria-pressed={preset === 'doll' && !walk} onClick={dollhouse} title="מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם">{Icons.dollhouse} בית בובות</button>
+          <button className={`btn sm ${dolled ? 'active' : ''}`} aria-pressed={dolled} onClick={dollhouse} title={dolled ? 'סגירת הבית: הגג חוזר, והמבט חוזר למקומו' : 'מבט מלמעלה בלי גג ותקרות, עם שמות החדרים ושטחם'}>{Icons.dollhouse} בית בובות</button>
           <button className={`btn sm ${walk ? 'active' : ''}`} aria-pressed={walk} aria-label="סיור בגובה העיניים" title="הליכה בגובה העיניים" onClick={() => startWalk()}>{Icons.walk} סיור</button>
           <ViewMenu>
             <label className="env-row two"><span>קומות</span>

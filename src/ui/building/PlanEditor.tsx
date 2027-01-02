@@ -6,7 +6,7 @@ import type { Project } from '../../document/types';
 import { type Vec2, v2 } from '../../geometry/vec';
 import { useStill } from '../still';
 import { PanZoomCanvas, SCREEN_PU, type PointerApi } from '../PanZoomCanvas';
-import { addPt, boxValid, padBox, type ViewCtx } from '../../drawing/viewport';
+import { addPt, boxH, boxValid, boxW, padBox, type ViewCtx } from '../../drawing/viewport';
 import { renderBackground, renderGrid, bgWorldSize } from '../../drawing/drawingRender';
 import { add, dist, dot, mul, norm, pointInPoly, sub } from '../../site/poly';
 import { roofFrame } from '../../building/roofs';
@@ -66,7 +66,7 @@ export function toolHint(t: ReturnType<typeof useBldUi.getState>['tool'], drafti
 /** 6.1: what a new item takes from the chosen design. */
 const itemOf = (tool: { model?: string }): Partial<Furniture> => { const x = designById(tool.model); return x ? designPatch(x) : {}; };
 
-export function PlanEditor({ project, model, setData, levelId, plain = false }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string; /** 6.1: without the measurements (the small plan beside a section). */ plain?: boolean }) {
+export function PlanEditor({ project, model, setData, levelId, plain = false, whole = false }: { project: BProject; model: BuildingModel; setData: SetB; levelId: string; /** 6.1: without the measurements (the small plan beside a section). */ plain?: boolean; /** 6.1: the view begins with all lines of sections in sight. */ whole?: boolean }) {
   const d = project.data, noM = plain || !!d.measureView?.hide;
   const level = levelOf(d, levelId);
   const ui = useBldUi();
@@ -102,13 +102,18 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
   const ghost = ui.ghost && below ? model.levels.find((l) => l.level.id === below.id) ?? null : null;
   const phase = d.renovation ? d.drawPhase : 'new';
 
-  const box = useMemo(() => {
-    let b = levelBox(d, model, levelId, true);
-    if (level.background) { const { w, h } = bgWorldSize(level.background); b = addPt(addPt(b, level.bgOrigin), add(level.bgOrigin, v2(w, h))); }
-    for (const p of noM ? [] : shownMeasurePts(levelMeasures(d, model, levelId))) b = addPt(b, p);
-    if (!boxValid(b)) b = { minX: -1000, minY: -1000, maxX: 12000, maxY: 9000 };
-    return padBox(b, 1500);
-  }, [d, model, levelId, level.background, level.bgOrigin, noM]);
+  const [box, wide] = useMemo(() => {
+    const of = (lines: boolean) => {
+      let b = levelBox(d, model, levelId, lines);
+      if (level.background) { const { w, h } = bgWorldSize(level.background); b = addPt(addPt(b, level.bgOrigin), add(level.bgOrigin, v2(w, h))); }
+      for (const p of noM ? [] : shownMeasurePts(levelMeasures(d, model, levelId))) b = addPt(b, p);
+      if (!boxValid(b)) b = { minX: -1000, minY: -1000, maxX: 12000, maxY: 9000 };
+      return padBox(b, 1500);
+    };
+    // 6.1: the lines of elevations may lie far out. The house does not become small for them: they are one press away.
+    const all = of(true), house = of(false);
+    return whole || Math.max(boxW(all) / boxW(house), boxH(all) / boxH(house)) < 1.2 ? [all] : [house, all];
+  }, [d, model, levelId, level.background, level.bgOrigin, noM, whole]);
 
   const tolPx = 9;
   const snap = (w: Vec2, opts: { from?: Vec2 | null; free?: boolean } = {}) => {
@@ -474,7 +479,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false }: 
         {drafting && (LENGTH_TOOLS.has(tool.t) || ms.typed) && <LengthEntry inputRef={lenRef} onEnter={typedLength} />}
         {tool.t === 'furniture' && <span style={{ marginInlineStart: 'auto' }}>{designById(tool.model)?.label ?? furn(tool.kind).label} · סיבוב {ui.presets.furnRot}°</span>}
       </div>
-      <PanZoomCanvas box={box} fitKey={`${project.id}-${levelId}`}  margin={36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
+      <PanZoomCanvas box={box} wide={wide} fitKey={`${project.id}-${levelId}`} margin={36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
         label={<span>{level.name} · {d.renovation ? ({ existing: 'מצב קיים', demolition: 'תוכנית הריסה', proposed: 'מצב מוצע', compare: 'השוואה' } as const)[ui.state] : 'תוכנית'}</span>} />
       {calib && <CalibrateDialog meas={dist(calib[0], calib[1])} onClose={() => setCalib(null)} onSave={(mm) => {
         const bg = level.background;

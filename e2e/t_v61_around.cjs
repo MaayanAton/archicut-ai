@@ -35,8 +35,9 @@ const OUT = process.env.SHOTS || '', NAME = 'הדגמה: בית פרטי דו־�
   const hide = tick(/להסתיר שכנים/);
   check(await hide.isChecked() && Number(s1.aside) > 0, `what stands between the view and the house is left out (${s1.aside} things)`);
   await hide.uncheck();
+  const all = await page.waitForFunction(() => document.querySelector('canvas[data-state]')?.dataset.aside === '0', null, { timeout: 15000 }).then(() => true, () => false);
   await calm(page);
-  check((await state(page)).aside === '0', 'and comes back without that tick');
+  check(all && (await state(page)).aside === '0', 'and comes back without that tick');
   await hide.check();
   await calm(page);
   const one = await look(page);

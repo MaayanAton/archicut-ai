@@ -170,7 +170,7 @@ const options = (seats: number): FurnOpt[] => [
 ];
 
 const tub = (kind: string, label: string, keywords: string, [w, d, h]: [number, number, number], seats: number): FurnItem => ({
-  kind, label, cat: 'outdoor', sub: 'בריכות ומים', keywords: `ג׳קוזי ג'קוזי גקוזי ספא אמבט חם מים בועות ${keywords}`, w, d, h, elev: 0,
+  kind, label, cat: 'outdoor', sub: 'בריכות ומים', keywords: `ג׳קוזי ג'קוזי גקוזי ג׳אקוזי ג'אקוזי ספא אמבט חם מים בועות ${keywords}`, w, d, h, elev: 0,
   color: '#8f6a45', color2: '#f3f5f5', color3: '#58b7cf', material: 'ceramic', mats: ['fw-teak', null, null], slots: ['חיפוי חיצוני', 'אגן ושפה', 'צבע המים'], water: 3,
   v4: true, v6: true, mount: 'floor', family: 'spa', rooms: ['bath', 'any'], opts: options(seats),
   parts: (pw, pd, ph, o) => spaParts(kind, pw, pd, ph, o), lines: (pw, pd, o) => spaLines(kind, pw, pd, o),

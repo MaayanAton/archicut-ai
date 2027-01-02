@@ -152,7 +152,7 @@ export function SectionsTab({ project, model, setData, levelId }: { project: BPr
         </div>
         <div className="split sections-split">
           <div className={pane === 'plan' ? '' : 'hidden-mobile'}>
-            <PlanEditor project={project} model={model} setData={setData} levelId={levelId} plain={!measuring} />
+            <PlanEditor project={project} model={model} setData={setData} levelId={levelId} plain={!measuring} whole />
           </div>
           <div className={pane === 'section' ? '' : 'hidden-mobile'}>
             {res && box && boxValid(box) ? (

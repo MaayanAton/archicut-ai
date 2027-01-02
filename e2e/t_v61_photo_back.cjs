@@ -14,8 +14,9 @@ const NAME = 'הדגמה: בית פרטי דו־קומתי';
   const same = async (a, what) => { const s = shift(a, await look(page), 48, 27); check(s[0] === 0 && s[1] === 0 && s[2] > 0.9, `${what}: the closed studio gives it back (${s[2].toFixed(3)} at ${s[0]}, ${s[1]})`); };
   const shut = async () => { await page.getByLabel('סגירת הסטודיו').click(); await page.waitForTimeout(600); await lit(page); };
   /** Opens the studio, takes a room, and closes it again. */
+  const called = () => bar.evaluate((b) => [...b.querySelectorAll('[role=radio][aria-checked=true], button[aria-pressed=true]')].map((x) => x.textContent.trim()).join());
   const visit = async (what, shot) => {
-    const before = await look(page);
+    const before = await look(page), name = await called();
     await openPhoto(page);
     await page.waitForTimeout(600); await calm(page);
     const at = mean(await framed(page));
@@ -27,15 +28,20 @@ const NAME = 'הדגמה: בית פרטי דו־קומתי';
     check(at > 20 && lens === 1, `${what}: the studio shows it, and a room with a lens`);
     await shut();
     await same(before, what);
+    check(await called() === name, `and the bar tells what it is: ${name || 'nothing'}`);
   };
 
   await visit('the whole house', 'whole');
   await shown('מקבילי');
   await visit('a parallel view', 'flat');
   await shown('פרספקטיבה');
-  await bar.getByRole('button', { name: /בית בובות/ }).click(); await page.waitForTimeout(1200); await lit(page);
+  const doll = bar.getByRole('button', { name: /בית בובות/ }), closed = await look(page);
+  await doll.click(); await page.waitForTimeout(1200); await lit(page);
   await visit('the dollhouse', 'doll');
-  await bar.getByRole('button', { name: /בית בובות/ }).click(); await page.waitForTimeout(900); await lit(page);
+  check(await doll.getAttribute('aria-pressed') === 'true', 'the dollhouse is still open');
+  await doll.click(); await page.waitForTimeout(1200); await lit(page);
+  const again = shift(closed, await look(page), 48, 27);
+  check(again[0] === 0 && again[1] === 0 && again[2] > 0.95 && await doll.getAttribute('aria-pressed') === 'false', `pressed again, the house is closed and seen as before (${again[2].toFixed(3)})`);
   await bar.getByRole('button', { name: /^סיור/ }).click(); await page.waitForTimeout(1500); await lit(page);
   await visit('a walk', 'walk');
   check(await page.locator('.walk-card').count() === 1, 'and the walk goes on');

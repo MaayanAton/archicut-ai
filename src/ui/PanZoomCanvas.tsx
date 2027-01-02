@@ -15,6 +15,8 @@ export interface PointerApi {
 
 interface Props {
   box: Box;
+  /** A larger box: pressed again, the fit button shows this one (and then the first one again). */
+  wide?: Box;
   fitKey?: string | number;
   render: (ctx: ViewCtx, toWorld: (q: Vec2) => Vec2, size: { w: number; h: number }) => ReactNode;
   pointer?: PointerApi;
@@ -27,7 +29,7 @@ interface Props {
   keepInView?: boolean;
 }
 
-export function PanZoomCanvas({ box, fitKey, render, pointer, label, cursor, margin = 36, testId, keepInView }: Props) {
+export function PanZoomCanvas({ box, wide, fitKey, render, pointer, label, cursor, margin = 36, testId, keepInView }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<{ k: number; cx: number; cy: number } | null>(null);
@@ -46,14 +48,16 @@ export function PanZoomCanvas({ box, fitKey, render, pointer, label, cursor, mar
     return () => ro.disconnect();
   }, []);
 
-  const fit = useCallback(() => {
+  const fitted = useRef<'box' | 'wide'>('box');
+  const fit = useCallback((to: 'box' | 'wide' = 'box') => {
     if (!size.w || !size.h) return;
-    const b = boxValid(box) ? box : { minX: -50, minY: -50, maxX: 50, maxY: 50 };
+    const c = to === 'wide' && wide ? wide : box, b = boxValid(c) ? c : { minX: -50, minY: -50, maxX: 50, maxY: 50 };
+    fitted.current = to;
     const bw = Math.max(boxW(b), 1), bh = Math.max(boxH(b), 1);
     const k = Math.min((size.w - 2 * margin) / bw, (size.h - 2 * margin) / bh);
     userMoved.current = false;
     setView({ k: Math.max(k, 1e-4), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 });
-  }, [box, size.w, size.h, margin]);
+  }, [box, wide, size.w, size.h, margin]);
 
   // Fit when the canvas first gets a size or when the caller asks for a refit.
   const lastFit = useRef<string | number | undefined>(undefined);
@@ -171,7 +175,7 @@ export function PanZoomCanvas({ box, fitKey, render, pointer, label, cursor, mar
       <div className="canvas-tools" onPointerDown={(e) => e.stopPropagation()}>
         <button className="btn icon sm" aria-label="הגדלת התצוגה" title="הגדלה" onClick={() => zoomAt({ x: size.w / 2, y: size.h / 2 }, 1.3)}>{Icons.zoomIn}</button>
         <button className="btn icon sm" aria-label="הקטנת התצוגה" title="הקטנה" onClick={() => zoomAt({ x: size.w / 2, y: size.h / 2 }, 1 / 1.3)}>{Icons.zoomOut}</button>
-        <button className="btn icon sm" aria-label="התאמה למסך" title="התאמה למסך" onClick={fit}>{Icons.fit}</button>
+        <button className="btn icon sm" aria-label="התאמה למסך" title={wide ? 'התאמה למסך (לחיצה נוספת: גם קווי החתכים והחזיתות)' : 'התאמה למסך'} onClick={() => fit(wide && !userMoved.current && fitted.current === 'box' ? 'wide' : 'box')}>{Icons.fit}</button>
       </div>
       {size.w > 0 && view && (
         <svg className="canvas" width={size.w} height={size.h}>

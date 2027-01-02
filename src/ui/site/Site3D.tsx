@@ -567,14 +567,19 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.render();
   }, [sel, model]);
 
+  /** 6.1: the view is moved by its own buttons: it no longer stands at an angle of the photo tab. */
+  const freely = () => { photo.leave(); called.current = null; };
+  /** What the view was called before the first angle was chosen: it gets that name back with its camera. */
+  const called = useRef<typeof preset | null>(null);
   /** 6.1: the camera of the photo tab stands there, at once. */
   const stand = (p: Pose) => {
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...p.eye), target = new THREE.Vector3(...p.target);
-    if (p.foot) { startWalk({ pos, target }); setPreset('cam'); return; }
+    if (p.open === 'view') { setPreset(called.current ?? 'cam'); called.current = null; } else { called.current ??= preset; setPreset('cam'); }
+    if (p.foot) { startWalk({ pos, target }); return; }
     if (s.walk.on) stopWalk();
-    setProj(p.flat ? 'ortho' : 'persp'); setPreset('cam');
+    setProj(p.flat ? 'ortho' : 'persp');
     s.camera = p.flat ? s.ortho : s.persp;
     s.controls.object = s.camera as THREE.PerspectiveCamera;
     moveTo(pos, target, false);
@@ -590,7 +595,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
-    leaveFilm(); photo.leave();
+    leaveFilm(); freely();
     setPreset(v);
     const { c, R, pts } = s.bounds;
     const dir = presetDir(v);
@@ -629,7 +634,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s) return;
     leaveFilm();
-    if (!at) photo.leave();
+    if (!at) freely();
     if (walk && !at) { stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
@@ -672,7 +677,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const w = st.current?.walk;
       if (e.code === 'KeyM') { if (w?.on) stopWalk(); setPanel(panel === 'ruler' ? null : 'ruler'); return; }
       if (e.code === 'Escape' && ruler.on) { if (!ruler.cancel()) setPanel(null); return; }
-      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else stopWalk(); return; }
+      if (e.code === 'Escape' && w?.on) { if (w.task) w.stop(); else startWalk(); return; }
       if (e.code === 'KeyT' && !w?.on) { setProj('persp'); applyPreset('top', 'persp'); }
       if (e.code === 'KeyF' && !w?.on) focusSelection();
     };

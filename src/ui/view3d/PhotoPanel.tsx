@@ -290,7 +290,7 @@ export function PhotoPanel({ eng, name, viz, setViz, redraw, onToSheet, scene, h
           : <Seg value={tab} options={[{ v: 'good' as const, label: 'זוויות מומלצות' }, { v: 'mine' as const, label: `השמורות (${cams.length})` }]} onChange={setTab} ariaLabel="זוויות צילום" />}
         {tab === 'good' && (!angles ? <p className="small muted" role="status">מחפש זוויות טובות…</p> : !best.length ? <p className="small muted">עדיין אין מה לצלם: ציירו חדר או הוסיפו בית, והזוויות יופיעו כאן.</p> : <>
           {all ? groups.map((g) => <div key={g.name}><b className="small">{g.name}</b>{shots(g.list)}</div>) : shots(best)}
-          {more > 0 && <button className="btn ghost sm" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? 'רק המומלצות ביותר' : `עוד ${more} זוויות`}</button>}
+          {more > 0 && <button className="btn ghost sm" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? 'רק המומלצות ביותר' : more === 1 ? 'עוד זווית אחת' : `עוד ${more} זוויות`}</button>}
         </>)}
         {tab === 'mine' && (cams.length ? <ul className="shots">{cams.map((c) => tile(c.id, c.name, c.pic ?? angles?.pics.get(camKey(c))?.url, pick ? () => setPick(pick.includes(c.id) ? pick.filter((x) => x !== c.id) : [...pick, c.id]) : () => goCam(c), pick ? pick.includes(c.id) : undefined))}</ul> : <p className="small muted">עדיין אין זוויות שמורות. בחרו זווית, כוונו את המצלמה ולחצו "שמירת הזווית".</p>)}
         {!pick && tab === 'mine' && mine && <div className="shot-edit">
