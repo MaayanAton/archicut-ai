@@ -922,6 +922,7 @@ export class VizEngine {
       this.farCam.aspect = cam.aspect;
       this.farCam.zoom = cam.zoom;
       this.farCam.upright = cam instanceof LensCamera && cam.upright;
+      this.farCam.seat.x = cam instanceof LensCamera ? cam.seat.x : 0; this.farCam.seat.y = cam instanceof LensCamera ? cam.seat.y : 0;
       const view = cam.view;
       if (view?.enabled) this.farCam.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
       else this.farCam.clearViewOffset();

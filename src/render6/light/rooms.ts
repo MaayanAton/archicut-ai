@@ -28,7 +28,11 @@ export interface RoomsSource {
   lamps: Set<string>;
   /** Is it a curtain (cloth that lets some light through)? */
   soft: (id: string) => boolean;
+  /** The building this is a view of, and what of it is shown: the light of a view that was shown before is there at once. */
+  of?: object; as?: string;
 }
+/** A light that was worked out. */
+interface Kept { of: object; as: string; key: string; light: RoomsLight; ids: Map<string, number>; shell: THREE.BufferGeometry }
 
 type Shining = LitLamp & { k: number };
 
@@ -56,6 +60,10 @@ export class Rooms {
   private baker: Baker;
   private source: RoomsSource | null = null;
   private ids = new Map<string, number>();
+  /** The light of other views of the same building (the open house, while one walks or films in the closed one). */
+  private kept: Kept[] = [];
+  /** The threads do not hold the rooms that are shown. */
+  private apart = false;
   /** The rooms that are being worked out, and the light that is shown (with its own rooms: the last one stays until the next is here). */
   private map: SpaceMap | null = null;
   private light: RoomsLight | null = null;
@@ -108,10 +116,29 @@ export class Rooms {
   setSource(s: RoomsSource | null) {
     // (Another level of quality shows the same building: its light is there already, or on its way.)
     if (s && s === this.source && (this.light || this.busy)) return;
+    this.keep();
     this.source = s;
+    this.kept = this.kept.filter((k) => k.of === s?.of || void (k.shell === this.shell.geometry || k.shell.dispose()));
     if (!s) { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); return; }
+    const k = this.kept.find((x) => x.as === s.as);
+    if (k) {
+      clearTimeout(this.timer); clearTimeout(this.told); this.due = null; this.told = undefined;
+      this.baker.stop(); this.apart = true;
+      this.map = k.light.map; this.ids = k.ids; this.lightKey = k.key;
+      this.shape(k.shell);
+      this.take(k.light, 0);
+      if (this.stateKey() === k.key) return;
+    }
     this.due = 'all';
     this.wait(this.light ? REST : 0);
+  }
+
+  /** Keeps a finished light, in case the same is shown again. */
+  private keep() {
+    const { source: s, light: l } = this;
+    // (Whether the sun or the lamps are others by now is asked when it comes back.)
+    if (!s?.of || s.as === undefined || !l || l.map !== this.map || this.due === 'all' || this.baker.busy || this.told !== undefined) return;
+    this.kept = [{ of: s.of, as: s.as, key: this.lightKey, light: l, ids: this.ids, shell: this.shell.geometry }, ...this.kept.filter((k) => k.as !== s.as)].slice(0, 3);
   }
 
   /** The sun, the sky or the lamps may have changed. */
@@ -135,6 +162,7 @@ export class Rooms {
 
   private bake() {
     const s = this.source!, map = findSpaces(s.levels.slice(0, LEVELS)), g = this.eng.groundColor;
+    this.apart = false;
     this.map = map?.spaces.length ? map : null;
     this.lightKey = this.stateKey();
     if (!this.map) { this.baker.stop(); this.shell.visible = false; this.take(EMPTY_LIGHT, 0); return; }
@@ -153,15 +181,20 @@ export class Rooms {
       n.subVectors(b, a).cross(u.subVectors(c, a)).normalize().multiplyScalar(-INSET);
       for (const p of [a, b, c]) { p.add(n); out.push(p.x, p.y, p.z); }
     }
-    this.shell.geometry.dispose();
-    this.shell.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
-    this.shell.visible = out.length > 0;
+    this.shape(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(out, 3)));
+  }
+  private shape(g: THREE.BufferGeometry) {
+    const old = this.shell.geometry;
+    if (old !== g && !this.kept.some((k) => k.shell === old)) old.dispose();
+    this.shell.geometry = g;
+    this.shell.visible = g.getAttribute('position').count > 0;
     this.eng.touchShadows();
   }
 
   private again() {
     const key = this.stateKey();
     if (!this.map || key === this.lightKey) return;
+    if (this.apart) { this.bake(); return; }
     this.lightKey = key;
     this.baker.setLight(this.lightNow(), this.near);
   }
@@ -392,7 +425,7 @@ export class Rooms {
     try { draw(); } finally { RoomPicture.hide(); U.uRoomAt.value.w = 0; U.uRoomMap.value = EMPTY.map; U.uRoomTab.value = EMPTY.tab; U.uRoomSH.value = EMPTY.sh; U.uShade.value = null; }
   }
 
-  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.setShades(0); this.setPicture(0); this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
+  dispose() { clearTimeout(this.timer); this.due = null; this.baker.stop(); this.drop(); this.setShades(0); this.setPicture(0); for (const k of this.kept) k.shell.dispose(); this.kept = []; this.shell.geometry.dispose(); this.shell.material.dispose(); this.onChange = this.onFail = null; }
 }
 
 /** The average light that a lamp of strength 1 gives to its room (as the mean of all directions). */

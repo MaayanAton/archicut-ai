@@ -31,6 +31,15 @@ export function filmSize(long: number, shape: Shape): { w: number; h: number } {
 /** What was chosen for the file the last time (until the page is closed). */
 const last = { size: 1920, shape: 'wide' as Shape, level: 'medium' as FilmLevel, fps: 30 };
 
+/** A moment at stop i of the list (undefined: the film does not get there). */
+const momentOf = (f: Film, i: number) => { const s = f.stops.find((x) => x.id === `${i}`); return s && Math.min(f.end, s.from + Math.min(0.9, (s.to - s.from) / 2)); };
+/** Where a moment of a film is after its speed or its pauses were changed: as far between the same two stops. */
+function sameMoment(old: Film, f: Film, t: number): number {
+  if (old.stops.length !== f.stops.length) return t;
+  const from = (x: Film, i: number) => (i >= x.stops.length ? x.end : x.stops[i].from), i = Math.max(0, old.stops.findLastIndex((s) => s.from <= t)), a = from(old, i), b = from(old, i + 1), c = from(f, i);
+  return c + (b > a ? (t - a) / (b - a) : 0) * (from(f, i + 1) - c);
+}
+
 export interface FilmProps {
   host: FilmHost; name: string;
   film: FilmData | undefined; cams: SavedCamera[];
@@ -67,16 +76,25 @@ export function FilmPanel({ host, name, film, cams, setFilm, stamp, eye, night, 
   const list = useMemo(() => (src ? stopsOf(film, src, cams) : []), [src, film, cams]);
   const made: Film | null = useMemo(() => (src ? filmOf(film, list, src, cams, { eye, night }) : null), [src, film, list, cams, eye, night]);
   const over = useMemo(() => ({ title: film?.title, under: film?.under }), [film?.title, film?.under]);
-  useEffect(() => { const p = player.current; if (p && made) { p.over = over; p.show(made); } }, [made, over]);
+  /** The stop that was just changed: the film goes on showing it, wherever it is now. */
+  const aim = useRef<number | null>(null), shown = useRef<Film | null>(null);
+  useEffect(() => {
+    const p = player.current, old = shown.current;
+    if (!p || !made) return;
+    p.over = over;
+    const to = aim.current;
+    aim.current = null; shown.current = made;
+    p.show(made, to !== null ? momentOf(made, to) ?? p.t : old && old !== made ? sameMoment(old, made, p.t) : p.t);
+  }, [made, over]);
 
   const plan = film?.plan === 'own' && !film.stops ? 'short' : film?.plan ?? 'short', at = made?.stops.length ? made.stops[Math.max(0, made.at(now.t).stop)] : undefined, active = at ? Number(at.id) : -1;
   const put = (p: Partial<FilmData>, record = false) => { const f = { ...film, ...p }; for (const k of Object.keys(f) as (keyof FilmData)[]) if (f[k] === undefined) delete f[k]; setFilm(Object.keys(f).length ? f : undefined, record); };
-  const edit = (stops: FilmStop[]) => put({ plan: 'own', stops }, true);
-  const change = (i: number, p: Partial<FilmStop>) => edit(list.map((s, j) => { if (j !== i) return s; const n = { ...s, ...p }; if (!n.join) delete n.join; return n; }));
-  const go = (i: number) => { const s = made?.stops.find((x) => x.id === `${i}`); player.current?.pause(); if (s) player.current?.seek(Math.min(made!.end, s.from + Math.min(0.9, (s.to - s.from) / 2))); };
+  const edit = (stops: FilmStop[], at: number) => { player.current?.pause(); aim.current = Math.min(stops.length - 1, at); put({ plan: 'own', stops }, true); };
+  const change = (i: number, p: Partial<FilmStop>) => edit(list.map((s, j) => { if (j !== i) return s; const n = { ...s, ...p }; if (!n.join) delete n.join; return n; }), i);
+  const go = (i: number) => { const t = made && momentOf(made, i); player.current?.pause(); if (typeof t === 'number') player.current?.seek(t); };
   const add = (v: string) => {
     const [k, id] = v.split('|') as [FilmStop['k'], string], stop: FilmStop = { k, ...(id ? { id } : {}), stay: STAY[k] }, i = active < 0 ? list.length : active + 1;
-    edit([...list.slice(0, i), stop, ...list.slice(i)]);
+    edit([...list.slice(0, i), stop, ...list.slice(i)], i);
   };
 
   // Space plays and stops, as in every player.
@@ -105,7 +123,7 @@ export function FilmPanel({ host, name, film, cams, setFilm, stamp, eye, night, 
       <div className="env-panel studio-panel film-panel" role="dialog" ref={panel} aria-label="סטודיו להדמיה">
       {head}
       <p className="small muted">הסרטון נוצר מהפרויקט עצמו. הפעילו אותו, שנו מה שרוצים, ולחצו "יצירת הסרטון".</p>
-      <Seg value={plan} options={[{ v: 'short' as const, label: 'קצר' }, { v: 'full' as const, label: 'סיור מלא' }, ...(many > 1 || plan === 'cams' ? [{ v: 'cams' as const, label: 'המבטים שלי' }] : []), ...(film?.stops ? [{ v: 'own' as const, label: 'בבחירתי' }] : [])]} onChange={(v) => put({ plan: v === 'short' ? undefined : v })} ariaLabel="מסלול הסרטון" />
+      <Seg value={plan} options={[{ v: 'short' as const, label: 'קצר' }, { v: 'full' as const, label: 'סיור מלא' }, ...(many > 1 || plan === 'cams' ? [{ v: 'cams' as const, label: 'המבטים שלי' }] : []), ...(film?.stops ? [{ v: 'own' as const, label: 'בבחירתי' }] : [])]} onChange={(v) => { player.current?.pause(); player.current?.seek(0); put({ plan: v === 'short' ? undefined : v }); }} ariaLabel="מסלול הסרטון" />
       {!made && <div className="studio-busy" role="status"><span className="pro-spin" aria-hidden="true" />מכין את המסלול…</div>}
       {made && !made.stops.length && <p className="small muted">אין עדיין מה לצלם. ציירו חדר, או הוסיפו תחנה למסלול.</p>}
       {made && <ol className="film-stops" aria-label="תחנות הסרטון">
@@ -117,11 +135,11 @@ export function FilmPanel({ host, name, film, cams, setFilm, stamp, eye, night, 
                 <b>{n || 'כבר לא בפרויקט'}</b><small>{f > 0 ? JOINS[made.joins[f - 1]] : f === 0 ? 'ההתחלה' : n ? 'אין משם מבט' : ''}</small><span className="num">{f >= 0 ? clock(made.stops[f].from) : ''}</span>
               </button>
               {on && <div className="film-acts">
-                <button className="btn ghost icon sm" disabled={!i} onClick={() => edit(list.map((x, j) => (j === i - 1 ? list[i] : j === i ? list[i - 1] : x)))} aria-label={`הקדמת ${n}`} title="מוקדם יותר">{UP}</button>
-                <button className="btn ghost icon sm" disabled={i === list.length - 1} onClick={() => edit(list.map((x, j) => (j === i + 1 ? list[i] : j === i ? list[i + 1] : x)))} aria-label={`דחיית ${n}`} title="מאוחר יותר">{DOWN}</button>
+                <button className="btn ghost icon sm" disabled={!i} onClick={() => edit(list.map((x, j) => (j === i - 1 ? list[i] : j === i ? list[i - 1] : x)), i - 1)} aria-label={`הקדמת ${n}`} title="מוקדם יותר">{UP}</button>
+                <button className="btn ghost icon sm" disabled={i === list.length - 1} onClick={() => edit(list.map((x, j) => (j === i + 1 ? list[i] : j === i ? list[i + 1] : x)), i + 1)} aria-label={`דחיית ${n}`} title="מאוחר יותר">{DOWN}</button>
                 <label className="film-stay" title="כמה זמן נשארים כאן">{s.k === 'round' ? 'משך' : 'שהייה'}<input className="input num" type="number" min={s.k === 'round' ? 8 : 0} max={60} step={0.5} value={s.stay ?? STAY[s.k]} aria-label={`שניות ב${n}`} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) change(i, { stay: Math.min(60, Math.max(0, v)) }); }} />שנ׳</label>
                 {i > 0 && <label className="check film-melt" title="התמונה הקודמת נמסה אל הבאה, בלי הליכה ובלי מעוף"><input type="checkbox" checked={s.join === 'melt'} onChange={(e) => change(i, { join: e.target.checked ? 'melt' : undefined })} /><span>מעבר רך</span></label>}
-                <button className="btn ghost icon sm" onClick={() => edit(list.filter((_, j) => j !== i))} aria-label={`הסרת ${n} מהסרטון`} title="הסרה">{Icons.trash}</button>
+                <button className="btn ghost icon sm" onClick={() => edit(list.filter((_, j) => j !== i), i)} aria-label={`הסרת ${n} מהסרטון`} title="הסרה">{Icons.trash}</button>
               </div>}
             </li>
           );

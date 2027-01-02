@@ -2,7 +2,7 @@
 // is recorded into an MP4 file that another program reads; the project keeps it, and the view is given back.
 const fs = require('fs');
 const { check, start, openProject, done } = require('./lib.cjs');
-const { atLevel, to3d, state, calm, look, diff, mean, again } = require('./view_lib.cjs');
+const { atLevel, to3d, state, calm, lit, look, diff, mean, again } = require('./view_lib.cjs');
 const { press, openFilm, bar, length, now, stops, toStop, frame, filmed, record, keep, probe } = require('./film_lib.cjs');
 const OUT = process.env.SHOTS || '', NAME = 'הדגמה 4.0: דירה מודרנית עם ממ״ד';
 
@@ -13,7 +13,7 @@ const OUT = process.env.SHOTS || '', NAME = 'הדגמה 4.0: דירה מודרנ
   await atLevel(page);
   await openProject(page, NAME);
   await to3d(page);
-  await calm(page);
+  await lit(page);
   const before = await state(page), home = await look(page);
 
   // ---- it is there at once

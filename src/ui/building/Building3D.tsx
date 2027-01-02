@@ -613,7 +613,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.eng.setWindows(windowLights(model, opts.levels));
     s.lamps = lampDefs(model, opts.levels, dark);
     lampsNow();
-    s.eng.setRooms(roomsSource(d, model, solids, opts.levels));
+    s.eng.setRooms(roomsSource(d, model, solids, opts.levels, `${[...(opts.levels ?? [])].join()}|${opts.roofs}|${opts.ceilings}|${opts.furniture}|${opts.cutZ}|${d.groundLevel}`));
     tagList.current = roomLabels(model, opts.levels);
     if (!fitted.current || boundsChanged) { if (!fitted.current) { fitted.current = true; applyPreset('iso', proj, false); } }
     s.render();

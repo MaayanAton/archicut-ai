@@ -403,7 +403,7 @@ function coveLights(room: Room, net: Vec2[], levelId: string, top: number): Scen
 let cache: { parts: ReturnType<typeof partsOf>; state: ViewState; m: BuildingModel } | null = null;
 
 /** Parts of a project that the model is not made of: changing them (a dimension, a sheet, a title, the garden) keeps the model. */
-const NOT_BUILT = new Set<keyof BuildingData>(['annotations', 'measures', 'measureView', 'units', 'sections', 'sheets', 'info', 'grid', 'cameras', 'around', 'yard', 'lot', 'north', 'viz', 'underlay', 'alternatives', 'drawPhase']);
+const NOT_BUILT = new Set<keyof BuildingData>(['annotations', 'measures', 'measureView', 'units', 'sections', 'sheets', 'info', 'grid', 'cameras', 'around', 'yard', 'lot', 'north', 'viz', 'underlay', 'alternatives', 'drawPhase', 'film']);
 /** The parts of a project, with the lengths of its lists (a demo that is being put together adds to them in place). */
 const partsOf = (d: BuildingData) => new Map(Object.entries(d).filter(([k]) => !NOT_BUILT.has(k as keyof BuildingData)).map(([k, v]) => [k, [v, Array.isArray(v) ? v.length : 0] as const]));
 const sameParts = (a: ReturnType<typeof partsOf>, b: ReturnType<typeof partsOf>) => a.size === b.size && [...a].every(([k, [v, n]]) => { const o = b.get(k); return !!o && o[0] === v && o[1] === n; });

@@ -182,6 +182,7 @@ describe('sheets, storage and speed', () => {
     const { d } = house(), m = buildModel(d);
     expect(buildModel(withM(d, { pts: [v2(0, 0), v2(1000, 0)] }))).toBe(m);
     expect(buildModel({ ...d, units: 'cm', info: { ...d.info, student: 'x' } })).toBe(m);
+    expect(buildModel({ ...d, film: { plan: 'full', speed: 2 } as never, cameras: [], viz: { hour: 20 } as never })).toBe(m);
     expect(buildModel({ ...d, walls: [...d.walls] })).not.toBe(m);
   });
 

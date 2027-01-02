@@ -172,14 +172,14 @@ export function spaceLevels(m: BuildingModel, levels: Set<string> | null): Space
   }));
 }
 
-/** 6.1: what the light in the rooms is worked out from: the solids that are shown, and the ground around them. */
-export function roomsSource(d: BuildingData, m: BuildingModel, solids: BSolid[], levels: Set<string> | null): RoomsSource {
+/** 6.1: what the light in the rooms is worked out from: the solids that are shown, and the ground around them. as: what is shown of the building, in a few words. */
+export function roomsSource(d: BuildingData, m: BuildingModel, solids: BSolid[], levels: Set<string> | null, as?: string): RoomsSource {
   const cloth = new Set(d.furniture.flatMap((f) => (f.kind.startsWith('curtain') ? [f.id] : []))), list = spaceLevels(m, levels);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of list) for (const w of l.walls) for (const p of w.poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
   if (!(x1 > x0)) x0 = y0 = x1 = y1 = 0;
   return {
-    solids, levels: list, lamps: new Set(m.lights.flatMap((l) => (l.shaded ? [] : [l.item ?? l.id]))), soft: (id) => cloth.has(id),
+    of: m, as, solids, levels: list, lamps: new Set(m.lights.flatMap((l) => (l.shaded ? [] : [l.item ?? l.id]))), soft: (id) => cloth.has(id),
     ground: { z: d.groundLevel, x0, y0, x1, y1, below: list.some((l) => l.z < d.groundLevel - 500), holes: holesOf(d) },
   };
 }
