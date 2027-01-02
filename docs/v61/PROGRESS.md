@@ -203,6 +203,15 @@ Nothing here is merged or published without the owner's explicit approval.
       picture of a room finds the light of the rooms ready instead of having it worked out a second time
       (`data-baked` counts, guarded by `t_v61_walk`). Flats without a roof, a single storey, a cut view and a house whose
       roof is hidden keep a light of their own.
+- [x] Glow at the two upper levels (`expose()` in `render6/engine.ts`): by day, seen from a room, everything that lies in
+      the sun outside was brighter than the limit of the glow, and a white veil covered windows and the walls around them.
+      The limit now follows the eye; at night lamps glow as before. The sun itself counts as no more than four times that
+      limit, so that it does not veil half a room from a window.
+- [x] Contact shadows (`plainly()` in `render6/engine.ts`) leave out what is cut out by its picture: their pass knows nothing
+      of the picture, drew every leaf of a plant as a whole card, and a jagged frame stood on the wall behind it.
+- [x] Single bright dots along the line between ceiling and wall, in quick frames and far away: with several samples in a
+      pixel its middle can lie above the ceiling, and such a point of the wall had the light of outside. Upright faces now
+      belong to their room a little beyond its height (`roomGive` in `render6/light/roomShader.ts`).
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).

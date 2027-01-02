@@ -80,14 +80,15 @@ struct RoomHit { int id; int other; float share; };
 // Light on white surfaces along the three axes: the mean of both ways (a), and half of what one way has more (m).
 struct RoomSH { vec3 ar; vec3 mr; vec3 ag; vec3 mg; vec3 ab; vec3 mb; };
 
-RoomHit roomOf( const in highp vec3 p ) {
+// give: by so much (mm) a room may begin lower and end higher than the map says.
+RoomHit roomOf( const in highp vec3 p, const in highp float give ) {
 	highp vec2 q = ( p.xy - uRoomAt.xy ) * uRoomAt.z;
 	if ( q.x >= 0.0 && q.y >= 0.0 && q.x < uRoomSize.x && q.y < uRoomSize.y ) {
 		ivec2 c = ivec2( q );
 		for ( int l = int( uRoomAt.w ) - 2; l >= 0; l -- ) {
-			if ( p.z < uRoomZ[ l ].x ) continue;
+			if ( p.z + give < uRoomZ[ l ].x ) continue;
 			uvec4 m = texelFetch( uRoomMap, ivec3( c, l ), 0 );
-			if ( m.r > 0u && p.z < uRoomZ[ l ].y + float( m.g ) ) {
+			if ( m.r > 0u && p.z - give < uRoomZ[ l ].y + float( m.g ) ) {
 				if ( m.a == 0u ) return RoomHit( int( m.r ), 0, 0.0 );
 				// Near a door the light of both rooms blends, without steps from one cell of the map to the next.
 				highp vec2 f = q - 0.5, o = floor( f );
@@ -246,7 +247,10 @@ C.lights_fragment_begin += /* glsl */`
 	if ( uRoomAt.w > 0.5 ) {
 		highp vec3 roomP = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
 		vec3 roomG = normalize( ( vec4( nonPerturbedNormal, 0.0 ) * viewMatrix ).xyz );
-		roomHit = roomOf( roomP + 60.0 * roomG );
+		// Upright faces up to the line where they end: there the middle of a pixel can lie beyond it, and under a sloping
+		// ceiling the map knows the height only in the middle of its cells. Such a point had the light of outside: a bright dot.
+		highp float roomGive = clamp( fwidth( roomP.z ), 60.0, 120.0 );
+		roomHit = roomOf( roomP + 60.0 * roomG, abs( roomG.z ) < 0.5 ? roomGive : 0.0 );
 		if ( roomHit.id > 0 ) {
 			roomGrid( roomHit.id, roomP, 1.0 - roomHit.share, roomSH );
 			if ( roomHit.share > 0.0 ) roomGrid( roomHit.other, roomP, roomHit.share, roomSH );

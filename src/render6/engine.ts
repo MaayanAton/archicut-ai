@@ -124,6 +124,8 @@ const EVEN = 0.5, WHITE = 0.4;
 /** What is taken out of the tint of the light in a room (its colours as logarithms), as in the final picture. */
 const tintOf = ([r, g, b]: number[]) => ({ tint: WHITE * Math.max(-0.6, Math.min(1, (r - b) / 2)), green: greenShare(WHITE) * Math.max(-0.4, Math.min(0.4, g - (r + b) / 2)) });
 const WHOLE = new THREE.Vector4(0, 0, 1, 1);
+/** How strongly bright things glow, from how bright on (1: white paper in the sun), and how much brighter than that counts at most. */
+const GLOW = 0.22, GLOW_FROM = 2.4, GLOW_MOST = 4;
 /** For a picture all around: every point is balanced by its own brightness, so that no seams appear between its parts. */
 const ITSELF = new THREE.DataTexture(new Float32Array([1, 0]), 1, 1, THREE.RGFormat, THREE.FloatType);
 ITSELF.needsUpdate = true;
@@ -326,7 +328,12 @@ export class VizEngine {
     }
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 4000, aperture: 0.00002, maxblur: 0.006 });
     this.bokeh.enabled = false;
-    if (this.q.bloom) this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.5, 1.6);
+    if (this.q.bloom) {
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), GLOW, 0.5, GLOW_FROM);
+      // (The sun is thousands of times brighter than anything else: what it adds ends here, or it veils half a room.)
+      const pick = this.bloom.materialHighPassFilter;
+      pick.fragmentShader = pick.fragmentShader.replace('gl_FragColor =', `texel.rgb *= min( 1.0, luminosityThreshold * ${GLOW_MOST.toFixed(1)} / max( v, 1e-4 ) );\n gl_FragColor =`);
+    }
     this.aaPass = this.q.aa === 'smaa' ? new SMAAPass() : this.q.aa === 'fxaa' ? new FXAAPass() : null;
   }
 
@@ -503,10 +510,17 @@ export class VizEngine {
 
   /** How long the camera collects light: by the hour, the project's own setting, and the room it is in. */
   private expose() {
-    this.renderer.toneMappingExposure = Math.pow(2, this.env.exposure) * this.air.light.exposure * Math.exp(this.seen.gain + this.seen.photo);
+    const eye = Math.exp(this.seen.gain + this.seen.photo);
+    this.renderer.toneMappingExposure = Math.pow(2, this.env.exposure) * this.air.light.exposure * eye;
     this.glow();
-    // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky.
-    if (this.bloom) this.bloom.threshold = 2.4 / Math.max(0.05, this.renderer.toneMappingExposure);
+    // Bloom only for what is really bright after exposure (lamps, the sun, its glints), never for the whole sky. 6.1: nor
+    // by day for all that lies in the sun outside a window, when the eye has got used to a room: from there, what glows
+    // outside glows as it does for someone who stands outside.
+    if (this.bloom) {
+      const room = Math.max(1, eye ** (1 - this.night));
+      this.bloom.threshold = (GLOW_FROM * room) / Math.max(0.05, this.renderer.toneMappingExposure);
+      this.bloom.strength = GLOW / room;
+    }
   }
 
   // ------------------------------------------------------------ 6.1: light in the rooms
@@ -1064,11 +1078,12 @@ export class VizEngine {
 
   /**
    * Effects that draw the scene again with materials of their own: without the blades of grass, which need theirs, and
-   * without what one sees through (the folds of a sheer curtain would darken the view behind it).
+   * without what one sees through (the folds of a sheer curtain would darken the view behind it). leaves: also with what
+   * is cut out by its picture: such a material knows nothing of the picture, and every leaf would be the whole card.
    */
-  private plainly(fn: () => void) {
-    const off: THREE.Object3D[] = [];
-    this.scene.traverseVisible((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (o === this.inRooms?.shell || (m && (Array.isArray(m) ? m.every((x) => x.transparent) : m.transparent))) off.push(o); });
+  private plainly(fn: () => void, leaves = true) {
+    const off: THREE.Object3D[] = [], out = (m: THREE.Material) => m.transparent || (!leaves && m.alphaTest > 0);
+    this.scene.traverseVisible((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (o === this.inRooms?.shell || (m && (Array.isArray(m) ? m.every(out) : out(m)))) off.push(o); });
     for (const o of off) o.visible = false;
     try { if (this.meadow) this.meadow.without(fn); else fn(); } finally { for (const o of off) o.visible = true; }
   }
@@ -1102,7 +1117,7 @@ export class VizEngine {
     if (this.depthFirst) this.depthFirst.visible = false;
     // The effects: each one reads the picture and writes the next.
     let at = A;
-    if (f.ao && this.gtao) { const to = this.spare(at); const g = this.gtao; g.camera = cam; this.plainly(() => g.render(r, to, at, 0, false)); at = to; }
+    if (f.ao && this.gtao) { const to = this.spare(at); const g = this.gtao; g.camera = cam; this.plainly(() => g.render(r, to, at, 0, false), false); at = to; }
     if (f.dof && this.bokeh?.enabled) { const to = this.spare(at); const b = this.bokeh; b.camera = cam; this.plainly(() => b.render(r, to, at, 0, false)); at = to; }
     this.lightDrawn = { rt: at, part: f.scale };
     if (this.finish.room && !this.balanceAt) this.balance!.measure(r, at, new THREE.Vector2(f.scale, f.scale), this.finish.room.measured);
