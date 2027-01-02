@@ -154,6 +154,7 @@ function NeighbourhoodGen({ area, setData }: { area: SiteElement; setData: SetDa
             <MField label="גינה בכל מגרש n (0 = בלי)" kind="n" integer value={o.parkEvery} min={0} max={20} onChange={(v) => set({ parkEvery: v })} />
           </div>
           <Check checked={o.trees} onChange={(v) => set({ trees: v })}>עצים בגינות</Check>
+          <Check checked={!!o.detailed} onChange={(v) => set({ detailed: v })}>בניינים מפורטים עם חלונות, מרפסות וגינה</Check>
           <span className="small" data-testid="hood-count">ייווצרו <b className="num">{count('road')}</b> קטעי רחוב, <b className="num">{count('zone-res')}</b> מגרשי מגורים, <b className="num">{count('zone-open')}</b> גינות ו־<b className="num">{count('massing')}</b> בניינים (כ־<span className="num">{fmtArea(gfa)}</span> בנוי).</span>
           <button type="button" className="btn sm primary" disabled={!count('road')} onClick={() => addAll(setData, neighbourhood(area, o, uid), 'אלמנטים של השכונה')}>יצירת השכונה</button>
           <div className="note-demo">{URBAN_DISCLAIMER}</div>

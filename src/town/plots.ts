@@ -82,10 +82,11 @@ export class Yard {
   /** A tree with this crown, where its stem has room and its crown does not grow into another tree. */
   tree(kind: string, x: number, y: number, dia: number, room = 700): boolean {
     if (!this.free(x, y, room) || this.crowns.some(([cx, cy, r]) => Math.hypot(cx - x, cy - y) < (r + dia / 2) * 0.8)) return false;
-    const P = lib(kind).params, k = dia / P.dia, params: Record<string, number> = {};
+    // (A narrow tree, like a cypress, gets its height from the room there is, not its width; and no tree grows much larger than its kind.)
+    const P = lib(kind).params, k = Math.min(1.15, dia / Math.max(P.dia, P.h / 2.2)), params: Record<string, number> = {};
     for (const [n, v] of Object.entries(P)) params[n] = Math.round((v * k) / 10) * 10;
     this.point(kind, x, y, { params }, Math.floor(this.rnd() * 360));
-    this.crowns.push([x, y, dia / 2]);
+    this.crowns.push([x, y, (P.dia * k) / 2]);
     return true;
   }
 
@@ -206,9 +207,13 @@ export function joinGaps(gaps: [number, number][]): [number, number][] {
 }
 
 interface Placed { x: number; y: number; w: number; d: number; form: Form; wall: string }
-/** Puts a house with the front of its rectangle at y. */
-function place(Y: Yard, style: HouseStyle, x: number, y: number, size: Omit<HouseSize, 'look' | 'floorH'>): Placed {
-  const S = HOUSE_SIZES[style], look = Math.floor(Y.rnd() * 48), w = Math.round(Math.max(S.w[0], size.w) / 100) * 100, d = Math.round(Math.max(S.d[0], size.d) / 100) * 100, colors = usualColors(style, look);
+const hasGarage = (f: Form) => f.blocks.some((b) => b.holes.s.some((q) => q.kind === 'garage'));
+/** Puts a house with the front of its rectangle at y. foot: nobody drives there, so it is one without a garage. */
+function place(Y: Yard, style: HouseStyle, x: number, y: number, size: Omit<HouseSize, 'look' | 'floorH'>, foot = false): Placed {
+  const S = HOUSE_SIZES[style], w = Math.round(Math.max(S.w[0], size.w) / 100) * 100, d = Math.round(Math.max(S.d[0], size.d) / 100) * 100;
+  let look = Math.floor(Y.rnd() * 48);
+  if (foot) for (let i = 0; i < 12 && hasGarage(houseForm(style, { w, d, floors: size.floors, floorH: S.floorH, look, mirror: size.mirror, shops: size.shops })); i++) look = (look + 5) % 48;
+  const colors = usualColors(style, look);
   const params: Record<string, number> = { w, d, floors: size.floors, floorH: S.floorH, look, mirror: size.mirror ? 1 : 0, shops: size.shops ? 1 : 0, cover: ROOFED.has(style) ? Y.draw([[0, 5], [1, 2], [2, 2], [3, 1]]) : 0 };
   Y.point(houseKind(style), x, y + d / 2, { params, color: colors.wall, color2: ROOFED.has(style) ? colors.roof : colors.wall2 });
   Y.keep([x - w / 2 - 300, y - 200, x + w / 2 + 300, y + d + 200]);
@@ -243,8 +248,8 @@ export function plant(Y: Yard, kinds: string[], r: Rect, n: number, dia: [number
   for (let i = 0, left = n; i < n * 6 && left > 0; i++) if (Y.tree(Y.pick(kinds), Y.between(r[0], r[2]), Y.between(r[1], r[3]), Y.between(...dia), room)) left--;
 }
 
-/** Detached houses with a garden all around. */
-export function homePlot(Y: Yard, p: PlotIn, style: HouseStyle, T: Taste, setback: [number, number]) {
+/** Detached houses with a garden all around. foot: along a lane for people on foot, so without a driveway. */
+export function homePlot(Y: Yard, p: PlotIn, style: HouseStyle, T: Taste, setback: [number, number], foot = false) {
   const S = HOUSE_SIZES[style], W = p.w / 2;
   // The driveway is on the side away from a corner of two streets.
   const s = p.left ? 1 : p.right ? -1 : Y.chance(0.5) ? 1 : -1, big = style === 'farm';
@@ -252,11 +257,11 @@ export function homePlot(Y: Yard, p: PlotIn, style: HouseStyle, T: Taste, setbac
   const slack = Math.max(0, p.w - w - 6000), x = -s * Math.min(slack / 2, big ? 4000 : 1300);
   Y.area('lawn', plotOutline(p));
   sides(Y, p, T);
-  const h = place(Y, style, Math.round(x), front, { w, d, floors, mirror: s < 0 }), door = fronts(h, 'door')[0] ?? { x: h.x, y: h.y, w: 1200 }, garage = fronts(h, 'garage')[0];
+  const h = place(Y, style, Math.round(x), front, { w, d, floors, mirror: s < 0 }, foot), door = fronts(h, 'door')[0] ?? { x: h.x, y: h.y, w: 1200 }, garage = foot ? undefined : fronts(h, 'garage')[0];
   // The driveway: to the garage, or beside the house.
   const wide = Y.chance(0.35) && Math.abs(s * (W - 700 - 5500) - door.x) > 1900 && s * (s * (W - 700 - 5500) - door.x) > 0 ? 5500 : 3000, finish = Y.pick(T.drive);
-  let gap: [number, number];
-  if (garage) { gap = [garage.x - 1550, garage.x + 1550]; park(Y, gap[0], gap[1], garage.y, p.walk, finish, T.cars * 0.7); } else {
+  let gap: [number, number] | null = null;
+  if (foot) { /* Nothing to drive on. */ } else if (garage) { gap = [garage.x - 1550, garage.x + 1550]; park(Y, gap[0], gap[1], garage.y, p.walk, finish, T.cars * 0.7); } else {
     const out = s * (W - 700), inn = out - s * wide, beside = s * (inn - h.x) > h.w / 2 + 200;
     gap = [Math.min(out, inn), Math.max(out, inn)];
     park(Y, gap[0], gap[1], beside ? front + 4200 : Math.max(5000, front - 250), p.walk, finish, T.cars);
@@ -266,12 +271,13 @@ export function homePlot(Y: Yard, p: PlotIn, style: HouseStyle, T: Taste, setbac
   Y.line('path', [[door.x, 0], [door.x, door.y + 60]], { params: { width: pw }, ...made(...path) });
   Y.keep([door.x - pw / 2, 0, door.x + pw / 2, door.y]);
   if (Y.chance(T.court)) { const r: Rect = [door.x - 2600, front - 3000, door.x + 2600, front]; Y.rect('plaza', r, made(...path)); Y.keep(r); }
-  for (const run of streetEdge(p, i, [[door.x - pw / 2, door.x + pw / 2], gap])) Y.edge(kind, run, fh, h.wall);
+  const gaps: [number, number][] = [[door.x - pw / 2, door.x + pw / 2], ...(gap ? [gap] : [])];
+  for (const run of streetEdge(p, i, gaps)) Y.edge(kind, run, fh, h.wall);
   if (kind !== 'none' && Y.chance(0.75)) Y.point('gate', door.x, i, { params: { w: pw, d: 50, h: fh } });
   // Beds along the house and behind the wall.
   const shrubs = Y.pick(T.shrubs), x0 = h.x - h.w / 2, x1 = h.x + h.w / 2, clear = (a: number, b: number): [number, number][] => {
     let l: [number, number][] = [[a, b]];
-    for (const [q0, q1] of [[door.x - pw / 2 - 250, door.x + pw / 2 + 250], [gap[0] - 200, gap[1] + 200]]) l = l.flatMap(([u, v]): [number, number][] => (q1 <= u || q0 >= v ? [[u, v]] : [[u, q0], [q1, v]]));
+    for (const [q0, q1] of [[door.x - pw / 2 - 250, door.x + pw / 2 + 250], ...(gap ? [[gap[0] - 200, gap[1] + 200]] : [])]) l = l.flatMap(([u, v]): [number, number][] => (q1 <= u || q0 >= v ? [[u, v]] : [[u, q0], [q1, v]]));
     return l.filter(([u, v]) => v - u > 900);
   };
   if (style !== 'stone' && style !== 'farm') for (const [a, b] of clear(x0 + 200, x1 - 200)) { const r: Rect = [a, front - 950, b, front - 50]; if (Y.free((a + b) / 2, front - 1100, 100)) Y.bed(r, shrubs, T.soil); }

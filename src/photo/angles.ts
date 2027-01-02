@@ -222,7 +222,13 @@ export function houseAngles(d: BuildingData, m: BuildingModel, src: FilmSource, 
 /** The angles of a site: from above, and where one stands in front of what there is to see. */
 export function siteAngles(src: FilmSource): Angles {
   const { whole: w, air } = src, high = w ? [above('above', 'מבט מלמעלה', w, air), above('above-back', 'מלמעלה, מהצד השני', { ...w, front: v2(-w.front.x, -w.front.y) }, air)] : [], once = new Set<string>();
-  const main = src.tour().flatMap((p) => p.stops).filter((s) => !once.has(s.id) && once.add(s.id)).map((s): Angle => ({ id: s.id, name: s.name, eye: [s.place.x, s.place.y, s.place.z + EYE], target: s.look, mm: 24, upright: true, foot: true }));
+  const stops = src.tour().flatMap((p) => p.stops).filter((s) => !once.has(s.id) && once.add(s.id)), main = stops.map((s): Angle => ({ id: s.id, name: s.name, eye: [s.place.x, s.place.y, s.place.z + EYE], target: s.look, mm: 24, upright: true, foot: true }));
   const rest = stands(src, ['place'], 30).filter((a) => !once.has(a.id));
-  return { best: [...high.slice(0, 1), ...main].slice(0, 6), groups: [{ name: 'מהאוויר', list: high }, { name: 'בשטח', list: [...main, ...rest] }].filter((g) => g.list.length) };
+  // The best of them: where the walk begins, then what is most worth seeing, of each kind of place before a second one of a kind.
+  const kind = (id: string) => src.places.findIndex((g) => g.list.some((q) => q.id === id)), some = new Set<number>(main.length ? [0] : []), times = new Map<number, number>();
+  while (some.size < Math.min(5, main.length)) {
+    const mark = (i: number) => stops[i].stay - (times.get(kind(stops[i].id)) ?? 0) * 2, i = stops.map((_, k) => k).filter((k) => !some.has(k)).reduce((a, b) => (mark(b) > mark(a) + 1e-6 ? b : a));
+    some.add(i); times.set(kind(stops[i].id), (times.get(kind(stops[i].id)) ?? 0) + 1);
+  }
+  return { best: [...high.slice(0, 1), ...main.filter((_, i) => some.has(i))], groups: [{ name: 'מהאוויר', list: high }, { name: 'בשטח', list: [...main, ...rest] }].filter((g) => g.list.length) };
 }

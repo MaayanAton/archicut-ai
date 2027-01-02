@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { judge, leaves, stageOf, worthOf } from './framing';
+import { judge, leaves, postsAt, stageOf, worthOf } from './framing';
 import { buildModel } from './model';
 import { BUILDING_TEMPLATES } from './templates6';
 import type { Opening, Wall } from './types';
@@ -38,6 +38,19 @@ describe('6.1 a picture of a room is judged before it is drawn', () => {
     // A longer lens from the same place shows less.
     const sum = (q: Float32Array) => q.reduce((n, e) => n + e, 0);
     expect(sum(judge(s, v.pos[0], v.pos[1], eye, dir, slope, 60).seen)).toBeLessThan(sum(good.seen));
+  });
+
+  it('the end of a wall at the edge of a picture is in the way, a wall that runs along the edge is not', () => {
+    const n = 36, far = Array.from({ length: n }, () => 5000), x = (i: number) => (((i + 0.5) / n) * 2 - 1) * 0.78;
+    expect(postsAt(far)).toBe(0);
+    // A wall half a metre beside the camera, on the right.
+    expect(postsAt(far.map((t, i) => (x(i) > 0 ? Math.min(t, 500 / x(i)) : t)))).toBe(0);
+    // The end of a wall close by, over a sixth of the picture; the same far away; and on the left.
+    const post = (t0: number, a: number, b: number) => far.map((t, i) => (i >= a && i < b ? t0 : t));
+    expect(postsAt(post(900, 30, 36))).toBeCloseTo(6 / 36, 2);
+    expect(postsAt(post(900, 0, 6))).toBeCloseTo(6 / 36, 2);
+    expect(postsAt(post(2600, 30, 36))).toBe(0);
+    expect(postsAt(post(1700, 30, 36))).toBeGreaterThan(0.02);
   });
 
   it('small rooms are also seen from their doorway, with a wider lens', () => {

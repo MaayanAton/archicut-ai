@@ -10,8 +10,8 @@ import type { SiteData, SiteElement } from './types';
 import type { SiteModel } from './section';
 import type { ElementSolids, Prim } from './prims';
 import { linAt, primTop } from './prims';
-import { insetPolygon, pointInPoly, segmentInsideIntervals, signedArea, triangulate } from './poly';
-import { lowered } from './streets';
+import { insetPolygon, offsetPath, pointInPoly, segmentInsideIntervals, signedArea, triangulate } from './poly';
+import { KERB, lowered } from './streets';
 import { elementOutline } from './outline';
 import { groundGrid } from './drape';
 import { orderOf } from './order';
@@ -48,7 +48,30 @@ export function material(color: string, role: string): THREE.Material {
   return m;
 }
 
-function prismGeometry(pr: Extract<Prim, { t: 'prism' }>): THREE.BufferGeometry | null {
+/**
+ * 6.1: the sides of a thing's pieces that lie against another piece and are covered by it (the thin slices that make an
+ * arch): for each piece the numbers of these sides. Left in, they show as light lines where the pieces meet.
+ */
+export function coveredSides(prims: Prim[]): Map<Prim, Set<number>> {
+  const out = new Map<Prim, Set<number>>(), key = (p: Vec2) => `${Math.round(p.x * 5)},${Math.round(p.y * 5)}`;
+  const sides = new Map<string, { pr: Prim; i: number; b0: number; t0: number; b1: number; t1: number }[]>();
+  for (const pr of prims) {
+    if (pr.t !== 'prism' || pr.role !== 'solid' || pr.material === 'glass' || (pr.tex?.opacity ?? 1) < 1 || pr.poly.length < 3) continue;
+    const n = pr.poly.length, left = signedArea(pr.poly) > 0, ks = pr.poly.map(key);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, [p, q] = left ? [i, j] : [j, i], k = `${ks[p]}>${ks[q]}`, one = { pr, i, b0: linAt(pr.z0, pr.poly[p]), t0: linAt(pr.z1, pr.poly[p]), b1: linAt(pr.z0, pr.poly[q]), t1: linAt(pr.z1, pr.poly[q]) };
+      const old = sides.get(k);
+      if (old) old.push(one); else sides.set(k, [one]);
+    }
+  }
+  for (const [k, list] of sides) {
+    const [p, q] = k.split('>'), near = sides.get(`${q}>${p}`);
+    if (near) for (const a of list) if (near.some((b) => b.pr !== a.pr && b.b1 < a.b0 + 0.6 && b.t1 > a.t0 - 0.6 && b.b0 < a.b1 + 0.6 && b.t0 > a.t1 - 0.6)) { const s = out.get(a.pr); if (s) s.add(a.i); else out.set(a.pr, new Set([a.i])); }
+  }
+  return out;
+}
+
+function prismGeometry(pr: Extract<Prim, { t: 'prism' }>, hidden?: Set<number>): THREE.BufferGeometry | null {
   const poly = pr.poly;
   if (poly.length < 3) return null;
   const tris = triangulate(poly);
@@ -61,6 +84,7 @@ function prismGeometry(pr: Extract<Prim, { t: 'prism' }>): THREE.BufferGeometry 
   const n = poly.length;
   const ccw = tris.length ? (poly[tris[0][1]].x - poly[tris[0][0]].x) * (poly[tris[0][2]].y - poly[tris[0][0]].y) - (poly[tris[0][1]].y - poly[tris[0][0]].y) * (poly[tris[0][2]].x - poly[tris[0][0]].x) > 0 : true;
   for (let i = 0; i < n; i++) {
+    if (hidden?.has(i)) continue;
     const j = (i + 1) % n;
     const [p, q] = ccw ? [i, j] : [j, i];
     pos.push(poly[p].x, poly[p].y, b[p], poly[q].x, poly[q].y, b[q], poly[q].x, poly[q].y, t[q]);
@@ -72,8 +96,8 @@ function prismGeometry(pr: Extract<Prim, { t: 'prism' }>): THREE.BufferGeometry 
   return g;
 }
 
-function primGeometry(pr: Prim): THREE.BufferGeometry | null {
-  if (pr.t === 'prism') return prismGeometry(pr);
+function primGeometry(pr: Prim, hidden?: Set<number>): THREE.BufferGeometry | null {
+  if (pr.t === 'prism') return prismGeometry(pr, hidden);
   if (pr.t === 'sheet') return null; // only in the drawings
   if (pr.t === 'cyl') {
     const h = pr.z1 - pr.z0;
@@ -169,23 +193,34 @@ function coveredBy(e: SiteElement, s: ElementSolids): Vec2[][] {
   return COVERS.has(e.kind) && e.elevMode !== 'absolute' && !e.elev ? [elementOutline(e)] : [];
 }
 
+/** The ground under the kerb stones of a street, as strips: what lies below the street ends there too. */
+export function underKerbs(kerbs: { pts: Vec2[] }[]): Vec2[][] {
+  return kerbs.flatMap(({ pts }) => {
+    if (pts.length < 2) return [];
+    const back = offsetPath(pts, -KERB), shut = pts.length > 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1, half = Math.floor(pts.length / 2);
+    // (Around an island in two halves: each is a strip without a hole.)
+    return (shut ? [[0, half], [half, pts.length - 1]] : [[0, pts.length - 1]]).map(([a, b]) => [...pts.slice(a, b + 1), ...back.slice(a, b + 1).reverse()]);
+  });
+}
 /**
  * 6.1: the stacking of the surfaces that lie on the ground, in the plan's drawing order. Each surface gets the outlines
  * of the surfaces above it (and of the ponds and pools dug in the ground), which are cut out of it, so a lawn never
  * shows through a path. covered: ground under a building, where none of them is drawn.
  */
 export function surfaceLayers(model: SiteModel, covered: Vec2[][] = []): Map<ElementSolids, SurfaceLayer> {
-  const list: { s: ElementSolids; order: number; poly: Vec2[]; box: Bx }[] = [];
+  const list: { s: ElementSolids; order: number; poly: Vec2[]; box: Bx; /** Only a place that is taken, by the kerb stones of a street. */ taken?: true }[] = [];
   const dug: { poly: Vec2[]; box: Bx }[] = covered.map((poly) => ({ poly, box: boxOf(poly) }));
   for (const it of model.items) {
     const hole = dugOutline(it.e);
     if (hole && hole.length >= 3) dug.push({ poly: hole, box: boxOf(hole) });
     for (const poly of coveredBy(it.e, it.s)) if (poly.length >= 3) dug.push({ poly, box: boxOf(poly) });
     for (const sf of it.s.surfaces) if (sf.poly.length >= 3) list.push({ s: it.s, order: orderOf(it.e), poly: sf.poly, box: boxOf(sf.poly) });
+    for (const poly of it.s.street ? underKerbs(it.s.street.kerbs) : []) list.push({ s: it.s, order: orderOf(it.e), poly, box: boxOf(poly), taken: true });
   }
   list.sort((a, b) => a.order - b.order); // stable: equal orders keep the elements' own order, as in the plan
   const out = new Map<ElementSolids, SurfaceLayer>();
   list.forEach((a, i) => {
+    if (a.taken) return;
     // One list for all surfaces of an element (a street has many).
     const cut = out.get(a.s)?.cut ?? [], add = (p: Vec2[]) => { if (!cut.includes(p)) cut.push(p); };
     for (let k = i + 1; k < list.length; k++) if (list[k].s !== a.s && meet(a.box, list[k].box)) add(list[k].poly);
@@ -355,7 +390,8 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
   if (s.street) for (const m of streetMeshes(s.street, groundGrid(t, step), ROAD_LIFT, offsetMaterial(finishMaterial(s.street.paving)))) { m.userData.id = id; g.add(m); }
   const paint = s.marks ? markMesh(s.marks, groundGrid(t, step), ROAD_LIFT + 4) : null;
   if (paint) { paint.userData.id = id; g.add(paint); }
-  (s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car || home ? [] : s.prims).forEach((pr, i) => {
+  const drawn = s.house ? s.prims.slice(0, s.house.foot > 60 ? 1 : 0) : s.street || s.car || home ? [] : s.prims, hidden = coveredSides(drawn);
+  drawn.forEach((pr, i) => {
     // (What grows in a piece of the garden grows in its detailed shape too.)
     if (pr.role === 'void' || (yard && pr.role !== 'foliage')) return;
     if (grown && (pr.role === 'foliage' || pr.role === 'trunk')) return;
@@ -375,7 +411,7 @@ export function elementGroup(id: string, s: ElementSolids, t: TerrainModel, step
         return;
       }
     }
-    const geo = primGeometry(pr);
+    const geo = primGeometry(pr, hidden.get(pr));
     if (!geo) return;
     const tex = pr.tex ?? (veg && pr.role === 'solid' ? siteLook('body', veg.kind, pr.material, pr.color) : null);
     if (tex) {

@@ -2,7 +2,10 @@
 const VIEW = 'canvas[data-state]';
 
 /** A quality level of its own for the working view, so that software graphics keep up. Before the first project is opened. */
-async function atLevel(page, q = 'performance') {
+const LEVELS = { נמוכה: 'performance', בינונית: 'balanced', גבוהה: 'high', אולטרה: 'pro' };
+async function atLevel(page, level = 'performance') {
+  const q = LEVELS[level] ?? level;
+  if (!Object.values(LEVELS).includes(q)) throw new Error(`No such level: ${level}`);
   await page.evaluate((x) => { localStorage.setItem('archicut-6-quality', x); localStorage.setItem('archicut-6-quality-auto', '0'); }, q);
   await page.reload();
   await page.waitForSelector('.proj-card');

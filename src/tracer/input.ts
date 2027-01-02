@@ -86,11 +86,11 @@ export function traceInput(eng: VizEngine, o: InputOpts): TraceInput {
   };
 }
 
-export interface ShotOpts { w: number; h: number; /** Radius of the lens opening and distance of the sharp plane, mm. */ lens: number; focus: number; /** A 360° picture. */ pano?: boolean }
+export interface ShotOpts { w: number; h: number; /** Radius of the lens opening and distance of the sharp plane, mm. */ lens: number; focus: number; /** A 360° picture. */ pano?: boolean; /** The light of the rooms in the view is not that of this house: the picture alone tells how bright it becomes. */ other?: boolean }
 
 /** What a render job needs to know about the view: the camera at any size, the background behind the scene, and how bright the picture may become. */
 export function renderSource(eng: VizEngine, view: THREE.PerspectiveCamera | THREE.OrthographicCamera, scene: TraceScene, o: ShotOpts): Pick<JobSpec, 'w' | 'h' | 'scene' | 'camera' | 'plate' | 'dim' | 'most'> {
-  const cam = view.clone() as THREE.PerspectiveCamera, seen = eng.seenFrom(cam.getWorldPosition(new THREE.Vector3()));
+  const cam = view.clone() as THREE.PerspectiveCamera, seen = o.other ? undefined : eng.seenFrom(cam.getWorldPosition(new THREE.Vector3()));
   let around: { w: number; px: Uint16Array } | null = null;
   return {
     w: o.w, h: o.pano ? o.w >> 1 : o.h, scene,

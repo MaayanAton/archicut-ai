@@ -29,6 +29,8 @@ const MODELS: Record<string, Model> = { ...LIVING, ...KITCHEN61, ...APPLIANCES61
 export const DETAILED_KINDS = new Set(Object.keys(MODELS));
 /** Plants and parasols: drawn as they are at every quality (as in the site projects). */
 export const GROWN = new Set(Object.keys(GARDEN61));
+/** What is drawn with its own model at every quality: plants, and pictures (their plain blocks wear a wallpaper instead of the picture). */
+export const ALWAYS = new Set([...GROWN, 'wall-art', 'poster', 'frame-table']);
 
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 
@@ -87,7 +89,7 @@ export function detailGroup(f: Furniture, solid: BSolid, levelZ: number, o: Deta
     const g = place(shape, f, levelZ);
     return o.fresh ? g : kept(key, g);
   }
-  if (o.simple && !GROWN.has(f.kind)) return null;
+  if (o.simple && !ALWAYS.has(f.kind)) return null;
   // A worktop cut by another item (a sink set into it): models that can be cut are; for others the plain solid stays.
   const cuts = cutsOf(f, solid);
   if (cuts.length && !CUTTABLE.has(f.kind) && !CUTTABLE_BATH.includes(f.kind)) return null;

@@ -325,39 +325,46 @@ function farm(m: Maker, { w, d, floors, floorH: fh }: HouseSize) {
   m.chimney(-W + 2200, D * 0.4, H, H + ((D - front) / 2) * t + 700, 'stone');
 }
 
-/** A building with flats: a stone ground floor, a stair tower in the middle, balconies one over the other. */
+/** Behind the glass doors of a house with flats: a room with a picture and a lamp, without blinds or curtains (windows.ts). */
+const LOBBY = 2.5 / 16;
+/** A building with flats: a stone ground floor, a stair tower in the middle, balconies one over the other. A long one has an entrance with its own stairs every 20 m or so. */
 function flats(m: Maker, { w, d, floors, floorH: fh, shops }: HouseSize) {
-  const W = w / 2, D = d / 2, H = floors * fh, y0 = -D + 1600, high = floors > 9, core = Math.min(4200, w * 0.2), rail = m.pick<Rail['kind']>('glass', 'wall', 'glass', 'bars'), band = m.pick<Skin>('wall2', 'stone', 'wall2');
+  const W = w / 2, D = d / 2, H = floors * fh, y0 = -D + 1600, high = floors > 9, parts = w > 30000 ? Math.round(w / 21000) : 1, P = W / parts, core = Math.min(4200, (w / parts) * 0.2), rail = m.pick<Rail['kind']>('glass', 'wall', 'glass', 'bars'), band = m.pick<Skin>('wall2', 'stone', 'wall2');
   const G = m.block(-W + 300, y0 + 300, 0, W - 300, D - 300, fh, 'stone', { top: null }), A = m.block(-W, y0, fh, W, D, H + 1000, 'wall', { under: true });
   m.coping(A, 1000);
-  const C = m.block(-core / 2, y0 - 450, 0, core / 2, y0 + 10, H + 1900, band, { top: 'slab' });
-  m.hole(C, 's', 0, 2000, 0, 2400, 'window', { leaves: 2, shut: 0 }); m.bit(-1700, y0 - 1900, 2600, 1700, y0 - 450, 2760, 'slab'); m.f.lamps.push([0, y0 - 900, 2500]);
-  for (let k = 1; k < floors; k++) m.window(C, 's', 0, k * fh - 900, 1500, 1700, { leaves: 2, shut: 0 });
-  const side = W - core / 2, bw = Math.min(4600, side * 0.5), far = side - bw > 2600;
-  for (const s of [-1, 1]) {
-    const bx = s * (core / 2 + (far ? side * 0.62 : side / 2)), wx = s * (core / 2 + side * 0.18);
-    if (shops) { m.hole(G, 's', s * (core / 2 + side / 2), side - 1500, 60, 2650, 'window', { leaves: 4, shut: 0 }); m.bit(s * (core / 2 + 500), y0 - 700, 2750, s * (W - 500), y0 + 300, 2850, 'cloth'); m.bit(s * (core / 2 + 500), y0 + 230, 2850, s * (W - 500), y0 + 290, fh - 100, 'wall2'); } else { m.window(G, 's', wx, 0, 1300, 700); m.window(G, 's', bx, 0, 2400, 900); }
-    // Pillars carry the balconies of the first floor.
-    for (const q of [-1, 1]) m.bit(bx + q * (bw / 2 - 350) - 150, -D + 150, 0, bx + q * (bw / 2 - 350) + 150, -D + 450, fh - 200, 'stone');
-    for (let k = 1; k < floors; k++) {
-      const z = k * fh;
-      m.slide(A, 's', bx - s * bw * 0.12, z, bw * 0.62, { shut: m.chance(0.2) ? 0.35 : 0 });
-      if (far) m.window(A, 's', wx, z, 1400, 1250);
-      m.balcony(bx - bw / 2, bx + bw / 2, -D, y0, z, rail);
-      if (k > 1 || floors < 4) m.bit(bx + s * (bw / 2 - 60) - 60, -D + 300, z, bx + s * (bw / 2 - 60) + 60, y0, z + fh - 200, 'wall2', 1);
-      const f: Face = s < 0 ? 'w' : 'e';
-      m.windows(A, f, y0, D, d > 15000 ? 4 : 3, z, 1000, 1250);
-      // A screen of slats hides the washing.
-      if (!high) m.bit(s * W, D * 0.42, z + 500, s * (W + 700), D * 0.42 + 1900, z + 2300, 'shutter', 0);
+  const side = P - core / 2, rows = Math.max(1, Math.min(4, Math.floor(floors / 2)));
+  for (let part = 0; part < parts; part++) {
+    const c = P * (2 * part + 1 - parts), C = m.block(c - core / 2, y0 - 450, 0, c + core / 2, y0 + 10, H + 1900, band, { top: 'slab' });
+    m.hole(C, 's', c, 2000, 0, 2400, 'window', { leaves: 2, shut: 0, look: LOBBY }); m.bit(c - 1700, y0 - 1900, 2600, c + 1700, y0 - 450, 2760, 'slab'); m.f.lamps.push([c, y0 - 900, 2500]);
+    for (let k = 1; k < floors; k++) m.window(C, 's', c, k * fh - 900, 1500, 1700, { leaves: 2, shut: 0 });
+    const bw = Math.min(4600, side * 0.5), far = side - bw > 2600;
+    for (const s of [-1, 1]) {
+      const bx = c + s * (core / 2 + (far ? side * 0.62 : side / 2)), wx = c + s * (core / 2 + side * 0.18), end = part === (s < 0 ? 0 : parts - 1);
+      if (shops) { m.hole(G, 's', c + s * (core / 2 + side / 2), side - 1500, 60, 2650, 'window', { leaves: 4, shut: 0 }); m.bit(c + s * (core / 2 + 500), y0 - 700, 2750, c + s * (P - 500), y0 + 300, 2850, 'cloth'); m.bit(c + s * (core / 2 + 500), y0 + 230, 2850, c + s * (P - 500), y0 + 290, fh - 100, 'wall2'); } else { m.window(G, 's', wx, 0, 1300, 700); m.window(G, 's', bx, 0, 2400, 900); }
+      // Pillars carry the balconies of the first floor.
+      for (const q of [-1, 1]) m.bit(bx + q * (bw / 2 - 350) - 150, -D + 150, 0, bx + q * (bw / 2 - 350) + 150, -D + 450, fh - 200, 'stone');
+      for (let k = 1; k < floors; k++) {
+        const z = k * fh;
+        m.slide(A, 's', bx - s * bw * 0.12, z, bw * 0.62, { shut: m.chance(0.2) ? 0.35 : 0 });
+        if (far) m.window(A, 's', wx, z, 1400, 1250);
+        m.balcony(bx - bw / 2, bx + bw / 2, -D, y0, z, rail);
+        if (k > 1 || floors < 4) m.bit(bx + s * (bw / 2 - 60) - 60, -D + 300, z, bx + s * (bw / 2 - 60) + 60, y0, z + fh - 200, 'wall2', 1);
+        if (!end) continue;
+        const f: Face = s < 0 ? 'w' : 'e';
+        m.windows(A, f, y0, D, d > 15000 ? 4 : 3, z, 1000, 1250);
+        // A screen of slats hides the washing.
+        if (!high) m.bit(s * W, D * 0.42, z + 500, s * (W + 700), D * 0.42 + 1900, z + 2300, 'shutter', 0);
+      }
+      m.bit(bx - bw / 2, -D, H - 200, bx + bw / 2, y0, H, 'slab');
     }
-    m.bit(bx - bw / 2, -D, H - 200, bx + bw / 2, y0, H, 'slab');
   }
   const back = Math.max(4, Math.round(w / 3300));
   for (let k = 1; k < floors; k++) m.windows(A, 'n', -W, W, back, k * fh, 1400, 1250);
-  m.windows(G, 'n', -W + 300, W - 300, 4, 0, 1200, 600);
-  const T = m.block(-core / 2, y0 + 10, H + 1000, core / 2, y0 + 5200, H + 2900, 'wall'); m.coping(T, 200);
-  const rows = Math.max(1, Math.min(4, Math.floor(floors / 2)));
-  for (const s of [-1, 1]) for (let i = 0; i < rows; i++) if (core / 2 + 1500 + i * 2500 < W - 1400) m.heater(s * (core / 2 + 1600 + i * 2500), D - 3400, H + 40, 2);
+  m.windows(G, 'n', -W + 300, W - 300, 4 * parts, 0, 1200, 600);
+  for (let part = 0; part < parts; part++) {
+    const c = P * (2 * part + 1 - parts), T = m.block(c - core / 2, y0 + 10, H + 1000, c + core / 2, y0 + 5200, H + 2900, 'wall'); m.coping(T, 200);
+    for (const s of [-1, 1]) for (let i = 0; i < rows; i++) if (core / 2 + 1500 + i * 2500 < P - 1400) m.heater(c + s * (core / 2 + 1600 + i * 2500), D - 3400, H + 40, 2);
+  }
   m.cooler(-W + 1200, y0 + 1800, H + 40, 3);
 }
 
@@ -367,7 +374,7 @@ function tower(m: Maker, { w, d, floors, floorH: fh, shops }: HouseSize) {
   const G = m.block(-W + 300, -D + 300, 0, W - 300, D - 300, base * fh, 'stone', { top: 'slab' }), A = m.block(x0, y0, base * fh, x1, y1, H + 1200, 'wall');
   m.coping(A, 1200);
   for (const f of ['s', 'n', 'e', 'w'] as Face[]) { const a = f === 's' || f === 'n' ? -W + 300 : -D + 300, n = Math.max(2, Math.round((-2 * a) / 5200)); for (let k = 0; k < base; k++) for (let i = 0; i < n; i++) if (!(f === 's' && k === 0 && i === Math.floor(n / 2))) m.hole(G, f, a + ((-2 * a) * (i + 0.5)) / n, 4200, k * fh + 100, k * fh + fh - 500, 'window', { leaves: 3, shut: 0 }); }
-  m.hole(G, 's', 0, 2600, 0, 2500, 'window', { leaves: 2, shut: 0 }); m.bit(-2600, -D - 1500, 2750, 2600, -D + 300, 2950, 'slab');
+  m.hole(G, 's', 0, 2600, 0, 2500, 'window', { leaves: 2, shut: 0, look: LOBBY }); m.bit(-2600, -D - 1500, 2750, 2600, -D + 300, 2950, 'slab');
   const c = Math.min(7200, w * 0.36), band = m.pick<Skin>('wall2', 'stone');
   m.block(-1900, y0 - 320, base * fh, 1900, y0 + 10, H + 2200, band, { top: 'slab' }); m.block(-1900, y1 - 10, base * fh, 1900, y1 + 320, H + 2200, band, { top: 'slab' });
   for (let k = base; k < floors; k++) {
@@ -450,17 +457,18 @@ function mirrored(f: Form): Form {
 }
 
 /** Smallest and usual sizes of every style (mm), and its floors. */
-export const HOUSE_SIZES: Record<HouseStyle, { w: [number, number]; d: [number, number]; floors: [number, number, number]; floorH: number }> = {
+/** (least: how narrow one may be when it takes the size of a building that is there already.) */
+export const HOUSE_SIZES: Record<HouseStyle, { w: [number, number]; d: [number, number]; least?: number; floors: [number, number, number]; floorH: number }> = {
   modern: { w: [10500, 13500], d: [8500, 11000], floors: [1, 2, 3], floorH: 3200 }, tiled: { w: [10000, 12500], d: [8500, 10500], floors: [1, 2, 3], floorH: 3050 },
   stone: { w: [9500, 12000], d: [8500, 10500], floors: [1, 2, 3], floorH: 3300 }, row: { w: [12500, 28000], d: [8500, 11500], floors: [2, 3, 4], floorH: 3050 },
-  farm: { w: [9500, 14500], d: [8000, 10500], floors: [1, 1, 2], floorH: 3000 }, flats: { w: [15000, 24000], d: [11000, 15000], floors: [2, 5, 14], floorH: 3050 },
+  farm: { w: [9500, 14500], d: [8000, 10500], floors: [1, 1, 2], floorH: 3000 }, flats: { w: [15000, 24000], d: [11000, 15000], least: 8400, floors: [2, 5, 14], floorH: 3050 },
   tower: { w: [18000, 25000], d: [18000, 23000], floors: [6, 16, 40], floorH: 3150 },
 };
 
 const kept = new Map<string, Form>();
 /** The shape of a house (kept: many houses of a street share one). Not to be changed. */
 export function houseForm(style: HouseStyle, s: HouseSize): Form {
-  const L = HOUSE_SIZES[style], w = Math.max(L.w[0], s.w), d = Math.max(L.d[0], s.d), floors = Math.max(L.floors[0], Math.min(L.floors[2], Math.round(s.floors))), floorH = Math.max(2600, Math.min(5000, s.floorH));
+  const L = HOUSE_SIZES[style], w = Math.max(L.w[0], s.w), d = Math.max(L.least ?? L.d[0], s.d), floors = Math.max(L.floors[0], Math.min(L.floors[2], Math.round(s.floors))), floorH = Math.max(2600, Math.min(5000, s.floorH));
   const key = `${style}|${w}|${d}|${floors}|${floorH}|${s.look}|${s.mirror ? 1 : 0}|${s.shops ? 1 : 0}`, hit = kept.get(key);
   if (hit) return hit;
   const m = new Maker(w, d, floors, floorH, Math.max(0, Math.round(s.look)) + 1);

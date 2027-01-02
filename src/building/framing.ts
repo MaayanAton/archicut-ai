@@ -82,7 +82,7 @@ export function stageOf(d: BuildingData, m: BuildingModel, lm: LevelModel, net: 
       if (!def.glass && !o.leafGlass && o.variant !== 'passage' && openAmount(o, def) < 0.5) continue;
       // (It leads outside when there is no room on one of its sides.)
       const x = w.a.x + ((w.b.x - w.a.x) * o.pos) / L, y = w.a.y + ((w.b.y - w.a.y) * o.pos) / L, by = w.thickness / 2 + 120;
-      holes.push({ s0: (o.pos - o.width / 2) / L, s1: (o.pos + o.width / 2) / L, z0: o.sill, z1: o.sill + o.height, door: def.door && !def.glass && o.variant !== 'passage', out: [1, -1].some((k) => !rooms.some((r) => pointInPoly(v2(x + nx * by * k, y + ny * by * k), r))) });
+      holes.push({ s0: (o.pos - o.width / 2) / L, s1: (o.pos + o.width / 2) / L, z0: o.sill, z1: o.sill + o.height, door: def.door && o.variant !== 'passage', out: [1, -1].some((k) => !rooms.some((r) => pointInPoly(v2(x + nx * by * k, y + ny * by * k), r))) });
     }
     return { ax: w.a.x, ay: w.a.y, bx: w.b.x, by: w.b.y, holes };
   });
@@ -90,6 +90,23 @@ export function stageOf(d: BuildingData, m: BuildingModel, lm: LevelModel, net: 
 }
 
 const COLS = 36, ROWS = 20, N = COLS * ROWS, FLOOR = -1, WALL = -2, OUT = -3;
+/**
+ * The end of a wall or an open door close by, at the edge of a picture: it stands there like a dark post with the room
+ * behind it. (A wall that runs away along the edge is what every picture of a room has.) wall: how far the walls are in
+ * every column, mm.
+ */
+export function postsAt(wall: ArrayLike<number>): number {
+  const n = wall.length;
+  let sum = 0;
+  for (const side of [0, 1]) {
+    const at = (i: number) => wall[side ? n - 1 - i : i];
+    for (let i = 0, near = Infinity; i < n * 0.42; i++) {
+      near = Math.min(near, at(i));
+      if (at(i + 1) > at(i) * 1.6 + 300) { sum += ((i + 1) / n) * smooth((2300 - near) / 1300); break; }
+    }
+  }
+  return sum;
+}
 const smooth = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
 
 export interface Mark { score: number; /** How well each thing is shown. */ seen: Float32Array }
@@ -106,6 +123,7 @@ export function judge(s: Stage, x: number, y: number, eye: number, dir: number, 
   const at: number[] = [];
   for (let i = 0; i < n; i++) if (inCone(s.boxes[i])) at.push(i);
   const tin = new Float64Array(at.length), tout = new Float64Array(at.length), hits: { t: number; s: number; w: Side }[] = [];
+  const wall = new Float64Array(COLS).fill(9000);
   let blank = 0, out = 0, deep = 0;
   for (let i = 0; i < COLS; i++) {
     const sx = (((i + 0.5) / COLS) * 2 - 1) * W, dx = fx + rx * sx, dy = fy + ry * sx;
@@ -117,6 +135,7 @@ export function judge(s: Stage, x: number, y: number, eye: number, dir: number, 
       if (t > 1 && q >= 0 && q <= 1) hits.push({ t, s: q, w });
     }
     hits.sort((a, b) => a.t - b.t);
+    wall[i] = Math.min(9000, hits.find((h) => !h.w.holes.some((q) => h.s > q.s0 && h.s < q.s1 && eye > q.z0 && eye < q.z1))?.t ?? 9000);
     for (let a = 0; a < at.length; a++) {
       const p = s.boxes[at[a]].poly;
       let t0 = Infinity, t1 = -Infinity;
@@ -129,6 +148,9 @@ export function judge(s: Stage, x: number, y: number, eye: number, dir: number, 
         if (t < t0) t0 = t; if (t > t1) t1 = t;
       }
       tin[a] = t1 > 0 ? Math.max(0, t0) : Infinity; tout[a] = t1;
+      // The leaf of a door that stands open is like a wall there, tall furniture is a little less in the way.
+      const b = s.boxes[at[a]];
+      if (b.z0 < eye && b.z1 > eye + 150 && !b.glass) wall[i] = Math.min(wall[i], tin[a] + (b.of < 0 ? 0 : 600));
     }
     for (let j = 0; j < ROWS; j++) {
       const sy = (1 - ((j + 0.5) / ROWS) * 2) * T - slope;
@@ -175,5 +197,5 @@ export function judge(s: Stage, x: number, y: number, eye: number, dir: number, 
     // Something large in front, cut off by the edge of the picture, or seen from behind.
     clutter += Math.max(0, share - 0.045) * smooth((2600 - near[i]) / 1500) * (1 - inside * 0.8) * (1.2 - 0.5 * front) * 3.2;
   }
-  return { score: 1.5 * Math.min(1, things / s.total) + Math.min(0.2, 0.08 * beyond) + (0.6 * deep) / N / 8000 + 0.35 * smooth(out / N / 0.16) - clutter - (1.3 * blank) / N, seen };
+  return { score: 1.5 * Math.min(1, things / s.total) + Math.min(0.2, 0.08 * beyond) + (0.6 * deep) / N / 8000 + 0.35 * smooth(out / N / 0.16) - clutter - (1.3 * blank) / N - 1.2 * postsAt(wall), seen };
 }

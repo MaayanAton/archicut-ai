@@ -2,6 +2,7 @@
 // the walls themselves (rooms do not have to be marked), and an even grid of points in every space at which the light
 // is worked out (see bake.ts). Pure arithmetic, no three.js.
 
+import type { Sheet } from './cloth';
 import type { Vec2 } from '../../geometry/vec';
 
 /** An opening that one can walk or look through: the light of the two spaces goes over smoothly here. */
@@ -188,6 +189,8 @@ export interface Grid {
   space: number;
   /** Points along x, y and z, the first of them (mm), the way from one to the next, and where they start in the list. */
   n: [number, number, number]; o: [number, number, number]; step: [number, number, number]; at: number;
+  /** The points behind a curtain of thick cloth in that space (cloth.ts), not those of the space itself. */
+  sheet?: Sheet;
 }
 
 /**

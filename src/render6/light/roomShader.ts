@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { IN_CELL, REACH } from './field';
+import { PER_SHEET, RIM } from './cloth';
 import { FAR, ROW, SIDE, SPREAD } from './shades';
 
 /** Most levels of a building that the map holds. */
@@ -105,15 +106,41 @@ RoomHit roomOf( const in highp vec3 p ) {
 	return RoomHit( 0, 0, 0.0 );
 }
 
-void roomGrid( const in int id, const in highp vec3 p, const in float k, inout RoomSH s ) {
-	highp vec4 o = texelFetch( uRoomTab, ivec2( 0, id ), 0 ), d = texelFetch( uRoomTab, ivec2( 1, id ), 0 ), a = texelFetch( uRoomTab, ivec2( 2, id ), 0 ), q = texelFetch( uRoomTab, ivec2( 3, id ), 0 );
-	highp vec3 c = clamp( ( p - o.xyz ) * d.xyz, vec3( 0.0 ), vec3( a.zw, q.x ) - 1.0 ) + 0.5, t = 1.0 / vec3( textureSize( uRoomSH, 0 ) );
-	highp vec2 u = ( c.xy + a.xy ) * t.xy;
-	vec4 r = k * texture( uRoomSH, vec3( u, c.z * t.z ) ), g = k * texture( uRoomSH, vec3( u, ( c.z + q.y ) * t.z ) ), b = k * texture( uRoomSH, vec3( u, ( c.z + 2.0 * q.y ) * t.z ) );
-	vec4 v = k * texture( uRoomSH, vec3( u, ( c.z + 3.0 * q.y ) * t.z ) ); vec2 w = k * texture( uRoomSH, vec3( u, ( c.z + 4.0 * q.y ) * t.z ) ).xy;
+// A place in the picture of the light; deep: from one of its five parts to the next.
+void roomRead( const in highp vec3 u, const in highp float deep, const in float k, inout RoomSH s ) {
+	highp vec3 o = vec3( 0.0, 0.0, deep );
+	vec4 r = k * texture( uRoomSH, u ), g = k * texture( uRoomSH, u + o ), b = k * texture( uRoomSH, u + 2.0 * o ), v = k * texture( uRoomSH, u + 3.0 * o );
+	vec2 w = k * texture( uRoomSH, u + 4.0 * o ).xy;
 	s.ar += r.xyz; s.ag += g.xyz; s.ab += b.xyz;
 	s.mr += vec3( r.w, v.xy ); s.mg += vec3( g.w, v.zw ); s.mb += vec3( b.w, w );
 }
+
+void roomGrid( const in int id, const in highp vec3 p, const in float k, inout RoomSH s ) {
+	highp vec4 o = texelFetch( uRoomTab, ivec2( 0, id ), 0 ), d = texelFetch( uRoomTab, ivec2( 1, id ), 0 ), a = texelFetch( uRoomTab, ivec2( 2, id ), 0 ), q = texelFetch( uRoomTab, ivec2( 3, id ), 0 );
+	highp vec3 c = clamp( ( p - o.xyz ) * d.xyz, vec3( 0.0 ), vec3( a.zw, q.x ) - 1.0 ) + 0.5, t = 1.0 / vec3( textureSize( uRoomSH, 0 ) );
+	roomRead( vec3( ( c.xy + a.xy ) * t.xy, c.z * t.z ), q.y * t.z, k, s );
+}
+
+#ifdef THROUGH
+// Thick curtains: the light right behind the one that p is a part of, and which way that is (cloth.ts). false: p is none.
+bool roomCloth( const in int id, const in highp vec3 p, inout RoomSH s, out vec3 way ) {
+	highp vec2 q = texelFetch( uRoomTab, ivec2( 3, id ), 0 ).yw;
+	way = vec3( 0.0 );
+	for ( int i = 0; i < int( q.y ); i ++ ) {
+		int x = ${HEAD + IN_ROW * PER_LAMP} + i * ${PER_SHEET};
+		highp vec4 a = texelFetch( uRoomTab, ivec2( x, id ), 0 ), b = texelFetch( uRoomTab, ivec2( x + 1, id ), 0 ), c = texelFetch( uRoomTab, ivec2( x + 2, id ), 0 );
+		highp vec2 o = p.xy - a.xy, l = vec2( dot( o, a.zw ), p.z - b.x );
+		float off = dot( o, vec2( - a.w, a.z ) );
+		if ( off > 15.0 || off < - b.w - 15.0 || l.x < - 40.0 || l.x > b.y + 40.0 || l.y < - 40.0 || l.y > b.z + 40.0 ) continue;
+		highp vec3 t = 1.0 / vec3( textureSize( uRoomSH, 0 ) );
+		highp vec2 u = clamp( ( l - ${RIM.toFixed(1)} ) / ( b.yz - ${(2 * RIM).toFixed(1)} ), 0.0, 1.0 ) * ( c.zw - 1.0 ) + 0.5;
+		roomRead( vec3( ( u + c.xy ) * t.xy, 0.5 * t.z ), q.x * t.z, 1.0, s );
+		way = vec3( - a.w, a.z, 0.0 );
+		return true;
+	}
+	return false;
+}
+#endif
 
 // Light on a white surface that faces n (divided by PI). Exact for what faces along an axis: walls, floors, ceilings. For
 // all others it is exact for light from one half of all directions and for a single ray, and a mixture between them.
@@ -285,12 +312,18 @@ C.lights_fragment_maps = /* glsl */`
 		vec3 roomN = normalize( ( vec4( geometryNormal, 0.0 ) * viewMatrix ).xyz );
 		// (A dark room is not black: a little of the night's own light.)
 		irradiance *= uRoomSize.w * texelFetch( uRoomTab, ivec2( 3, roomHit.id ), 0 ).z;
+		highp vec3 roomQ = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
 		#ifdef THROUGH
-			iblIrradiance = PI * mix( roomOn( roomSH, roomN ), roomOn( roomSH, - roomN ), THROUGH );
+			RoomSH clothSH = RoomSH( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+			vec3 clothN;
+			if ( roomCloth( roomHit.id, roomQ, clothSH, clothN ) ) {
+				bool rear = dot( roomN, clothN ) > 0.0;
+				vec3 lit = rear ? roomOn( clothSH, roomN ) : roomOn( roomSH, roomN ), past = rear ? roomOn( roomSH, - roomN ) : roomOn( clothSH, - roomN );
+				iblIrradiance = PI * mix( lit, past, THROUGH );
+			} else iblIrradiance = PI * mix( roomOn( roomSH, roomN ), roomOn( roomSH, - roomN ), THROUGH );
 		#else
 			iblIrradiance = PI * roomOn( roomSH, roomN );
 		#endif
-		highp vec3 roomQ = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
 		vec3 roomR = normalize( ( vec4( mix( reflect( - geometryViewDir, geometryNormal ), geometryNormal, pow4( material.roughness ) ), 0.0 ) * viewMatrix ).xyz );
 		radiance = roomMirror( roomHit.id, roomQ, roomR, material.roughness, roomSeen( roomSH, roomR, material.roughness ) );
 		#ifdef USE_CLEARCOAT

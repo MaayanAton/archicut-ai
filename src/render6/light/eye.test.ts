@@ -10,7 +10,9 @@ describe('the eye in a room', () => {
 
   it('by day every room is shown as bright as another, as long as there is light at all', () => {
     for (const l of [0.03, 0.1, 0.4, 2]) { expect(shown(l, day)).toBeCloseTo(0.2 / 0.55, 5); expect(eyeIn(grey(l), day).dim).toBe(1); }
-    expect(eyeIn(grey(0), day).gain).toBe(32); expect(eyeIn(grey(50), day).gain).toBe(0.25);
+    // (Also one behind closed curtains, where hardly a hundredth of the light is left; a room with no light at all stays dark.)
+    expect(shown(0.004, day)).toBeCloseTo(0.2 / 0.55, 5);
+    expect(eyeIn(grey(0), day).gain).toBe(256); expect(eyeIn(grey(0), night).gain).toBeCloseTo(32, 5); expect(eyeIn(grey(50), day).gain).toBe(0.25);
   });
 
   it('at night a lit room looks as by day, dimmed lamps look dimmer, and a dark room stays dark', () => {

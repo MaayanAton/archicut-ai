@@ -424,7 +424,7 @@ function swords(s: PlantSize, seed: number, d: PlantDetail): Plant {
 
 /** A straight clipped hedge along x: length, depth and height; cards of small leaves over a dark body. */
 export function hedge(L: number, D: number, H: number, seed: number, d: PlantDetail, paint?: Paint): Plant {
-  const R = rng(seed + 81), leaves = part(paint), size = Math.max(200, Math.min(420, Math.min(D, H) * 0.7)) * (d ? 1 : 1.4), x = L / 2 - 30, y = D / 2 - 35, z = H - 35;
+  const R = rng(seed + 81), leaves = part(paint), size = Math.max(200, Math.min(420, Math.min(D, H) * 0.7)) * (d ? 1 : 1.4), x = L / 2 - 30, y = D / 2 - 35, z = H - 35, body: V3 = d ? DARK : [DARK[0] * 2, DARK[1] * 2, DARK[2] * 2];
   const faces: { o: V3; u: V3; v: V3; n: V3; l: number; h: number }[] = [
     { o: [-x, -y, 0], u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0], l: 2 * x, h: z }, { o: [x, y, 0], u: [-1, 0, 0], v: [0, 0, 1], n: [0, 1, 0], l: 2 * x, h: z },
     { o: [x, -y, 0], u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0], l: 2 * y, h: z }, { o: [-x, y, 0], u: [0, -1, 0], v: [0, 0, 1], n: [-1, 0, 0], l: 2 * y, h: z }, { o: [-x, -y, z], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1], l: 2 * x, h: 2 * y },
@@ -432,12 +432,14 @@ export function hedge(L: number, D: number, H: number, seed: number, d: PlantDet
   for (const f of faces) {
     const q: V3[] = [f.o, add(f.o, f.u, f.l), add(add(f.o, f.u, f.l), f.v, f.h), add(f.o, f.v, f.h)];
     const o = count(leaves);
-    for (const v of q) { leaves.pos.push(...add(v, f.n, -70)); leaves.nor.push(...f.n); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...DARK); leaves.sway.push(0); }
+    for (const v of q) { leaves.pos.push(...add(v, f.n, -70)); leaves.nor.push(...f.n); leaves.uv.push(CARD.solid.u0, CARD.solid.v0); leaves.col.push(...body); leaves.sway.push(0); }
     leaves.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-    const n = Math.min(4000, Math.max(3, Math.round(((f.l * f.h) / (size * size)) * [2.6, 4.8, 7.5][d]))), in1 = Math.min(f.l, size) * 0.24, in2 = Math.min(f.h, size) * 0.24;
-    for (let i = 0; i < n; i++) {
-      // An even spread over the face (R2 sequence), so far in from its edges that the leaves end there.
-      const a = (0.5 + i * 0.7548776662) % 1, b = (0.5 + i * 0.5698402909) % 1, at = add(add(f.o, f.u, in1 + a * (f.l - 2 * in1)), f.v, b * (f.h - in2)), g = R() * 6.28, j: V3 = [R() - 0.5, R() - 0.5, R() - 0.5], face = unit(add(f.n, j, 0.55)), up = unit(add([f.u[0] * Math.cos(g) + f.v[0] * Math.sin(g), f.u[1] * Math.cos(g) + f.v[1] * Math.sin(g), f.u[2] * Math.cos(g) + f.v[2] * Math.sin(g)], f.n, 0.12)), s = size * (0.8 + 0.4 * R());
+    const n = Math.min(4000, Math.max(3, Math.round(((f.l * f.h) / (size * size)) * [3.1, 4.8, 7.5][d]))), in1 = Math.min(f.l, size) * (d ? 0.3 : 0.36), in2 = Math.min(f.h, size) * (d ? 0.27 : 0.36), wide = f.l - 2 * in1, high = f.h - in2;
+    // Rows over the whole face, each card somewhere in its own cell and so far in from the edges that the leaves end there.
+    // (A spread that follows a sequence of numbers shows as slanting stripes on a face that is long and low.)
+    const rows = Math.max(high < size * 0.9 ? 1 : 2, Math.round(Math.sqrt((n * high) / Math.max(1, wide)))), cols = Math.max(wide < size * 0.9 ? 1 : 2, Math.round(n / rows)), place = (k: number, of: number) => Math.max(0, Math.min(1, of > 1 ? (k + (R() - 0.5) * 0.7) / (of - 1) : 0.5 + (R() - 0.5) * 0.5));
+    for (let i = 0; i < rows * cols; i++) {
+      const r = Math.floor(i / cols), a = place((i % cols) + (r % 2 ? 0.25 : -0.25), cols), b = place(r, rows), at = add(add(f.o, f.u, in1 + a * wide), f.v, b * high), g = R() * 6.28, j: V3 = [R() - 0.5, R() - 0.5, R() - 0.5], face = unit(add(f.n, j, 0.55)), up = unit(add([f.u[0] * Math.cos(g) + f.v[0] * Math.sin(g), f.u[1] * Math.cos(g) + f.v[1] * Math.sin(g), f.u[2] * Math.cos(g) + f.v[2] * Math.sin(g)], f.n, 0.12)), s = size * (0.8 + 0.4 * R());
       card(leaves, 'box', add(add(at, up, -s / 2), f.n, -15 + R() * 30), up, face, s, s, unit(add(f.n, [0, 0, 0.25])), shade(R, 0.72 + 0.28 * (f.n[2] > 0 ? 1 : b)), 6, 0, 0.25);
     }
   }

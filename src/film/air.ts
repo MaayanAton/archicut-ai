@@ -64,4 +64,4 @@ export function airOf(solids: BSolid[], sites: SiteModel[], ground: (x: number, 
 }
 
 /** The middle of what flies around: the outline and the height of a house, or of everything that stands on a site. */
-export interface Whole { c: Vec2; /** Half of the diagonal. */ r: number; ground: number; top: number; /** Where it is looked at from: the side of the entrance or of the street. */ front: Vec2 }
+export interface Whole { c: Vec2; /** Half of the diagonal. */ r: number; ground: number; top: number; /** Where it is looked at from: the side of the entrance or of the street. */ front: Vec2; /** What a picture of all of it has to hold: its outline on the ground, and the highest points over it. */ must?: Point3[] }

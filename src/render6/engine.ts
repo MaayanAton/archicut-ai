@@ -510,6 +510,8 @@ export class VizEngine {
 
   /** The building whose rooms are lit (null: none). Used at the levels that have this light. */
   setRooms(s: RoomsSource | null) { this.roomSource = s; this.openRooms(); }
+  /** Which view of the house its light is worked out for now (all of it, the open one, up to a storey). */
+  get litAs() { return this.roomSource?.as; }
 
   /** Makes, or takes away, the light of the rooms when the level or the building asks for it. */
   private openRooms() {

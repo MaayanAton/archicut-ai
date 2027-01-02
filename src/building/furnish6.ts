@@ -11,6 +11,7 @@ import type { BuildingData, CeilingDesign, Furniture, Opening } from './types';
 import type { BuildingModel } from './model';
 import { columnOutline, furnitureOutline, shownEl } from './model';
 import { furn } from './furniture';
+import { mat } from '../materials/catalog';
 import { newFurniture } from './factories';
 import { surfaceTop } from './place';
 import { ceilingDown } from './cove61';
@@ -279,7 +280,8 @@ class Furnisher {
       const t = Math.min(Math.max((s0 + s1) / 2, w / 2 + 20), e.len - w / 2 - 20);
       const c: Cand = { p: add(add(e.a, mul(e.u, t)), mul(e.n, it.d / 2 + 2)), rot: rotFacing(e.n), w, d: it.d, h, elev: 0 };
       if (!fits(this.ctx, c, { noZones: true })) continue;
-      this.put(this.s.curtain.kind, c);
+      // (Thick cloth is drawn to the sides: closed, it would leave the room dark by day.)
+      this.put(this.s.curtain.kind, c, mat(this.s.curtain.mat).opacity > 0.95 && !/tie|double/.test(this.s.curtain.kind) ? { opt: { open: 65 } } : {});
       done.push(mid);
     }
   }

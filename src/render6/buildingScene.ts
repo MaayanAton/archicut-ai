@@ -13,10 +13,11 @@ import { v2 } from '../geometry/vec';
 import { designOf } from '../library/designs';
 import { linenReady } from '../library/cloth';
 import { loadModels, viewLook } from '../library/store';
-import { detailGroup, GROWN } from './models';
+import { ALWAYS, detailGroup, GROWN } from './models';
 import { leavesHere } from './plants/leaves';
 import type { LampDef, WindowLight } from './engine';
 import type { SpaceLevel } from './light/spaces';
+import type { Hung } from './light/cloth';
 import type { RoomsSource } from './light/rooms';
 import { breathe } from './breath';
 import { holesOf } from './groundHoles';
@@ -71,7 +72,7 @@ export async function modelsReady(d: BuildingData, ms = 10_000, garden: Iterable
 /** How the pictures of sheets and previews draw plants and items that have a design (null: the item is drawn as it always was). */
 export const pictureSolid = (d: BuildingData) => (s: BSolid): THREE.Object3D | null => {
   const f = s.type === 'furniture' ? furnById(d, s.id) : undefined;
-  return f && (designOf(f) || GROWN.has(f.kind)) ? solidObject(d, s, { detail: true, wind: false, texKey: 'picture' }) : null;
+  return f && (designOf(f) || ALWAYS.has(f.kind)) ? solidObject(d, s, { detail: true, wind: false, texKey: 'picture' }) : null;
 };
 
 /** One 3D group per solid. Furniture gets its detailed model when asked and possible; designs and plants are always shown as they are. */
@@ -79,7 +80,7 @@ export function solidObject(d: BuildingData, s: BSolid, o: SceneOpts): THREE.Obj
   if (s.type === 'furniture') {
     const own = furnById(d, s.id), off = o.dark?.has(s.id), f = own && off ? unlit(own) : own;
     if (off) s = unlitSolid(s);
-    if (f && (o.detail || f.model || GROWN.has(f.kind))) {
+    if (f && (o.detail || f.model || ALWAYS.has(f.kind))) {
       const lz = d.levels.find((l) => l.id === f.levelId)?.elevation ?? 0;
       const g = o.cutZ !== undefined && lz + f.elev + f.h > o.cutZ + 1 ? null : detailGroup(f, s, lz, { ...o, simple: !o.detail });
       if (g) return g;
@@ -175,12 +176,12 @@ export function spaceLevels(m: BuildingModel, levels: Set<string> | null): Space
 
 /** 6.1: what the light in the rooms is worked out from: the solids that are shown, and the ground around them. as: what is shown of the building, in a few words. */
 export function roomsSource(d: BuildingData, m: BuildingModel, solids: BSolid[], levels: Set<string> | null, as?: string): RoomsSource {
-  const cloth = new Set(d.furniture.flatMap((f) => (f.kind.startsWith('curtain') ? [f.id] : []))), list = spaceLevels(m, levels);
+  const cloth = new Map(d.furniture.flatMap((f): [string, Hung][] => (f.kind.startsWith('curtain') ? [[f.id, { x: f.p.x, y: f.p.y, rot: f.rot, d: f.d }]] : []))), list = spaceLevels(m, levels);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of list) for (const w of l.walls) for (const p of w.poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
   if (!(x1 > x0)) x0 = y0 = x1 = y1 = 0;
   return {
-    of: m, as, solids, levels: list, lamps: new Set(m.lights.flatMap((l) => (l.shaded ? [] : [l.item ?? l.id]))), soft: (id) => cloth.has(id),
+    of: m, as, solids, levels: list, lamps: new Set(m.lights.flatMap((l) => (l.shaded ? [] : [l.item ?? l.id]))), soft: (id) => cloth.has(id), hung: (id) => cloth.get(id),
     ground: { z: d.groundLevel, x0, y0, x1, y1, below: list.some((l) => l.z < d.groundLevel - 500), holes: holesOf(d) },
   };
 }

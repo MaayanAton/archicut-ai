@@ -15,6 +15,7 @@ import type { RoomsSource } from '../../render6/light/rooms';
 import type { Live } from '../../render6/live';
 import type { SeatOrtho } from '../../render6/seatOrtho';
 import { AROUND } from '../../render6/wideShadow';
+import { usePro } from './proStore';
 import type { WalkControl } from './walkControl';
 
 /** The shape that the field of view of a saved angle is told for, whatever the shape of its picture. */
@@ -330,7 +331,8 @@ export class PhotoHost {
       await pause(wait);
       const v = this.view();
       if (stop() || !v || !this.on) return;
-      if (document.hidden || this.held || v.eng.busy || !v.live.calm || !this.hooks.calm() || (v.eng.lighting && performance.now() < dark) || this.meter()) continue;
+      // (A render that is being prepared reads the light of the house from the view: it is not taken away for a picture of the open house.)
+      if (document.hidden || this.held || usePro.getState().preparing || v.eng.busy || !v.live.calm || !this.hooks.calm() || (v.eng.lighting && performance.now() < dark) || this.meter()) continue;
       this.taking = this.series(v, todo, w, h, got, stop);
       await this.taking;
       this.taking = null;

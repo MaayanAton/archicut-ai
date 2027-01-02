@@ -6,7 +6,8 @@
 import { packPortals, PROBE, type TracePortal, type TraceScene } from '../../tracer/core';
 import type { BakeShape } from './bakeScene';
 import type { BakeAnswer, BakeLight, BakeOrder } from './bakeWorker';
-import { fillGaps, flatTops, floorOf, gridsOf, type Grid, type SpaceMap } from './spaces';
+import { before, behind, sheetGrid, SHEETS, type Sheet } from './cloth';
+import { fillGaps, flatTops, floorOf, gridsOf, spaceAt, type Grid, type SpaceMap } from './spaces';
 
 export interface BakePort { postMessage(o: BakeOrder, move?: Transferable[]): void; onmessage: ((e: MessageEvent<BakeAnswer>) => void) | null; onerror?: ((e: ErrorEvent) => void) | null; terminate(): void }
 
@@ -64,8 +65,8 @@ export class Baker {
 
   get busy() { return this.queue.length > 0 || this.jobs.size > 0 || !!this.waitingLight; }
 
-  /** A new building (or other things shown of it). near: the space to begin with. */
-  setBuilding(map: SpaceMap | null, shape: BakeShape, portals: TracePortal[], inside: TraceScene['inside'], light: BakeLight, near = 0, uneven?: Set<number>) {
+  /** A new building (or other things shown of it). near: the space to begin with; sheets: its curtains of thick cloth. */
+  setBuilding(map: SpaceMap | null, shape: BakeShape, portals: TracePortal[], inside: TraceScene['inside'], light: BakeLight, near = 0, uneven?: Set<number>, sheets: Sheet[] = []) {
     this.gen++; this.queue = []; this.waitingLight = null; this.jobs.clear();
     if (!map || !map.spaces.length) { this.light = null; this.stop(); return; }
     this.t0 = performance.now();
@@ -83,13 +84,13 @@ export class Baker {
       open++;
       this.ask(open - 1, (id) => ({ t: 'above', id, pts, none: -1e9 }), (out) => {
         some.forEach((i, k) => { if (out[2 * k] > -1e8) low[i] = out[2 * k] + 10; if (out[2 * k + 1] > -1e8) tops[i] = out[2 * k + 1] + 10; });
-        if (--open === 0 && gen === this.gen) this.begin(map, tops, low, near, uneven);
+        if (--open === 0 && gen === this.gen) this.begin(map, tops, low, near, uneven, sheets);
       });
     }
   }
 
   /** tops: up to where each cell belongs to its room; low: the lowered part of a ceiling, or a stair, that is in the way before that. */
-  private begin(map: SpaceMap, tops: Float32Array, low: Float32Array, near: number, uneven?: Set<number>) {
+  private begin(map: SpaceMap, tops: Float32Array, low: Float32Array, near: number, uneven: Set<number> | undefined, sheets: Sheet[]) {
     const N = map.w * map.h;
     // Seen up through the opening of a stair: from the floor above on, its own space counts. The slab between two rooms
     // belongs to the lower one, so that nothing at the edge of an opening counts as outside.
@@ -100,15 +101,36 @@ export class Baker {
     }
     // Cells in walls end where the free cell next to them does.
     for (let i = 0; i < tops.length; i++) { const j = i % N; if (map.from[i] !== j) tops[i] = tops[i - j + map.from[i]]; }
-    const { grids, pts, ok } = gridsOf(map, low, undefined, undefined, uneven);
+    const { grids, pts, ok } = this.hang(gridsOf(map, low, undefined, undefined, uneven), map, tops, sheets);
     this.pts = pts; this.place = ok;
     this.raw = new Float32Array((pts.length / 4) * PROBE);
     this.light = { map, tops, grids, sh: new Float32Array((pts.length / 4) * SH) };
     // Each room always goes to the same thread, which remembers the light of its surfaces.
     const load = this.ports.map(() => 0), size = (g: Grid) => g.n[0] * g.n[1] * g.n[2];
     this.owner = grids.map(() => 0);
-    grids.map((g, i) => ({ i, n: size(g) })).sort((a, b) => b.n - a.n).forEach(({ i, n }) => { const k = load.indexOf(Math.min(...load)); this.owner[i] = k; load[k] += n; });
+    grids.flatMap((g, i) => (g.sheet ? [] : [{ i, n: size(g) }])).sort((a, b) => b.n - a.n).forEach(({ i, n }) => { const k = load.indexOf(Math.min(...load)); this.owner[i] = k; load[k] += n; });
+    grids.forEach((g, i) => { if (g.sheet) this.owner[i] = this.owner[grids.findIndex((q) => q.space === g.space)]; });
     this.start(near);
+  }
+
+  /** Gives the curtains of thick cloth points of their own, and takes those of the rooms away that lie in or behind them. */
+  private hang(all: { grids: Grid[]; pts: Float32Array; ok: Uint8Array }, map: SpaceMap, tops: Float32Array, sheets: Sheet[]): typeof all {
+    const in_ = new Map<number, Sheet[]>();
+    for (const s of sheets) { const id = spaceAt(map, tops, ...before(s)), have = in_.get(id); if (!id) continue; if (have) have.push(s); else in_.set(id, [s]); }
+    if (!in_.size) return all;
+    const grids = all.grids.slice(), more: number[] = [], ok = all.ok.slice();
+    for (const g of all.grids) {
+      const mine = in_.get(g.space)?.sort((a, b) => b.w - a.w).slice(0, SHEETS);
+      if (!mine) continue;
+      const n = g.n[0] * g.n[1] * g.n[2], out: number[] = [];
+      let left = 0;
+      for (let i = g.at; i < g.at + n; i++) if (ok[i]) { if (behind(mine, all.pts[i * 4], all.pts[i * 4 + 1], all.pts[i * 4 + 2])) out.push(i); else left++; }
+      if (left > 3) for (const i of out) ok[i] = 0;
+      for (const s of mine) { const { grid, pts } = sheetGrid(s, g.space, ok.length + more.length / 4); grids.push(grid); more.push(...pts); }
+    }
+    const pts = new Float32Array(all.pts.length + more.length), good = new Uint8Array(pts.length / 4).fill(1);
+    pts.set(all.pts); pts.set(more, all.pts.length); good.set(ok);
+    return { grids, pts, ok: good };
   }
 
   /** Other light over the same building. Asked for again and again (a slider is moved), it takes the newest each time a quick pass is done. */

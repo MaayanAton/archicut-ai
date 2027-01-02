@@ -26,10 +26,11 @@ import { MField } from './fields';
 import { ScatterPanel } from './ScatterPanel';
 import { SiteAround } from './SiteAround';
 import { UrbanGenerators } from './UrbanPanels';
-import { HousePanel } from './HousePanel';
+import { DressPanel, HousePanel } from './HousePanel';
 import { isStreetKind, StreetPanel } from './StreetPanel';
 import { FencePanel } from './FencePanel';
 import { LightPanel } from './LightPanel';
+import { dressed, DRESSABLE } from '../../town/dress';
 import { houseStyle } from '../../town/house';
 import { canScatterIn } from '../../site/scatter';
 import { setAdvanced, useSiteUi } from './siteUi';
@@ -247,6 +248,7 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
         </div>
       )}
       {houseStyle(e.kind) && <HousePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
+      {DRESSABLE.has(e.kind) && <DressPanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} projectId={project.id} />}
       <StreetPanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
       <FencePanel e={e} upd={(fn, rec) => upd(e.id, fn, rec)} />
       <LightPanel els={els} all={d.elements} model={model} change={lights} onStart={onStart} />
@@ -274,7 +276,7 @@ export function PropertiesPanel({ project, model, setData, garden = false }: { p
         </div>
       )}
       {houseStyle(e.kind) && L.note && <div className="note-demo">{L.note}</div>}
-      {L.solid && !houseStyle(e.kind) && (
+      {L.solid && !houseStyle(e.kind) && !dressed(e) && (
         <>
           <div className="grid2">
             <label className="field"><span>{e.finish ? 'סוג החומר (לחתכים)' : 'חומר'}</span>

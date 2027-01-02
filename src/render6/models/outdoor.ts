@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { ball, cushion, cyl, lathe, leafGeom, rbox, rod, tube } from './kit';
-import { glowMat, leafMat, matteMat, metalMat } from './mats';
+import { fabricMat, glowMat, leafMat, matteMat, metalMat } from './mats';
 import { doubleSided } from './generic';
 import { rng } from '../noise';
 import type { Ctx, Model } from './living';
@@ -166,7 +166,48 @@ const lounger: Model = (c) => {
   b.add(pad, bk);
 };
 
+/** Garden sofa and armchair: a frame of square tubes, a back and sides of stretched rope, and loose cushions. */
+const gardenSeat = (seats: number): Model => (c) => {
+  const { w, d, h, m, b } = c, f = m.slot(2), pad = m.slot(1), rope = matteMat(tone(m.color(2), 0.16), 0.95);
+  const t = 40, seat = Math.min(420, h * 0.6), low = seat - 170, armH = h * 0.8, X = w / 2, Y = d / 2;
+  for (const s of [-1, 1]) {
+    const x0 = s < 0 ? -X : X - t, x1 = x0 + t;
+    b.add(f, rbox(x0, -Y, 0, x1, -Y + t, armH - 12, 4), rbox(x0, Y - t, 0, x1, Y, h - t, 4), rbox(x0, -Y + t, low, x1, Y - t, low + t, 4));
+    // The arm: a wide flat board.
+    b.add(f, rbox(s < 0 ? -X : X - 75, -Y, armH - 14, s < 0 ? -X + 75 : X, Y - t, armH + 8, 5));
+    for (let y = -Y + t + 24; y < Y - t - 10; y += 34) b.add(rope, rod(V(x0 + t / 2, y, low + t), V(x0 + t / 2, y, armH - 14), 6, 6));
+  }
+  b.add(f, rbox(-X, Y - t, h - t, X, Y, h, 4), rbox(-X + t, Y - t, low, X - t, Y, low + t, 4), rbox(-X + t, -Y, low, X - t, -Y + t, low + t, 4));
+  const n = Math.max(6, Math.round((w - 2 * t) / 34));
+  for (let i = 1; i < n; i++) { const x = -X + t + ((w - 2 * t) * i) / n; b.add(rope, rod(V(x, Y - t / 2, low + t), V(x, Y - t / 2, h - t), 6, 6)); }
+  // The seat rests on boards across the frame.
+  for (let y = -Y + t + 20; y < Y - t - 60; y += 95) b.add(f, rbox(-X + t, y, low + 8, X - t, y + 70, low + 28, 3, 1));
+  const inner = w - 2 * 78, sw = inner / seats, top = Math.min(h - 6, seat + 400) - seat;
+  for (let i = 0; i < seats; i++) {
+    const x0 = -X + 78 + i * sw + 3, x1 = x0 + sw - 6;
+    b.add(pad, cushion(x0, -Y + 12, low + 30, x1, Y - t - 30, seat, 0.18, 45));
+    const back = cushion(x0 + 4, -70, 0, x1 - 4, 70, top, 0.26, 55);
+    back.rotateX(-0.14); back.translate(0, Y - t - 92 - top * 0.07, seat - 6);
+    b.add(pad, back);
+  }
+  if (seats > 1) {
+    const second = fabricMat(tone(m.color(1), -0.16));
+    for (const s of [-1, 1]) { const p = cushion(-200, -50, 0, 200, 50, Math.min(380, h - seat - 8), 0.45, 80); p.rotateX(-0.3); p.rotateZ(s * 0.3); p.translate(s * (X - 78 - 190), Y - t - 235, seat - 4); b.add(second, p); }
+  }
+};
+
+/** Garden table: a top of boards with narrow gaps in a frame, and square legs under an apron. */
+const gardenTable: Model = (c) => {
+  const { w, d, h, m, b } = c, wood = m.slot(1), leg = m.slot(2), X = w / 2, Y = d / 2, e = 90, n = Math.max(3, Math.round((d - 8) / 100)), bw = d / n;
+  for (const s of [-1, 1]) b.add(wood, rbox(s < 0 ? -X : X - e, -Y, h - 34, s < 0 ? -X + e : X, Y, h, 4));
+  for (let i = 0; i < n; i++) b.add(wood, rbox(-X + e + 4, -Y + i * bw + (i ? 3 : 0), h - 32, X - e - 4, -Y + (i + 1) * bw - (i < n - 1 ? 3 : 0), h - 1, 3));
+  for (const s of [-1, 1]) b.add(leg, rbox(-X + 85, s < 0 ? -Y + 60 : Y - 85, h - 95, X - 85, s < 0 ? -Y + 85 : Y - 60, h - 34, 3), rbox(s < 0 ? -X + 60 : X - 85, -Y + 60, h - 95, s < 0 ? -X + 85 : X - 60, Y - 60, h - 34, 3));
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const x = sx * (X - 85), y = sy * (Y - 85); b.add(leg, rbox(x - 32, y - 32, 0, x + 32, y + 32, h - 34, 5)); }
+  b.add(leg, rbox(-35, -Y + 60, h - 70, 35, Y - 60, h - 34, 3));
+};
+
 export const OUTDOOR: Record<string, Model> = {
+  'garden-sofa': gardenSeat(3), 'garden-armchair': gardenSeat(1), 'garden-table': gardenTable,
   'sun-lounger': lounger,
   'pool-rect': pool(false), 'pool-lap': pool(false), 'pool-round': pool(true),
   'tree-olive': tree('olive'), 'tree-citrus': tree('citrus'), 'tree-palm': tree('palm'),

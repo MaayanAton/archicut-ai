@@ -823,6 +823,16 @@ INL void dirToUV(Vec d, float *u, float *v) {
   *u = atan2f_(d.y, d.x) * (0.5f / PI) + 0.5f;
   *v = atan2f_(fsqrt(fmax2(0.0f, d.x * d.x + d.y * d.y)), d.z) * (1.0f / PI);
 }
+/**
+ * Light that comes back from lawns and trees, as it shows on other things: calmer than it is. In a white room beside a
+ * garden the eye takes the green out; a picture keeps it, and the walls look painted. What is seen itself stays as it is.
+ */
+INL Vec calm(Vec c) {
+  float g = c.y - fmax2(c.x, c.z);
+  if (g <= 0.0f) return c;
+  float y = lum(c);
+  return lerp(c, V(y, y, y), 0.7f * sat(3.0f * g / c.y));
+}
 static Vec envAt(Vec d) {
   if (!S.env) return V(0, 0, 0);
   float u, v;
@@ -1372,7 +1382,7 @@ static Vec skyLight(const Surf *s, const Bsdf *b, const Aim *aim, float u, float
   if (f.x + f.y + f.z <= 0.0f) return V(0, 0, 0);
   pl = skyPdf(aim, s->p, d);
   if (pl <= 1e-9f || !openSky(offset(s, d), d, &T)) return V(0, 0, 0);
-  Vec e = envAt(d);
+  Vec e = calm(envAt(d));
   return scl(mul(mul(f, T), e), pl / (pl * pl + pb * pb) * terminator(s, d));
 }
 
@@ -1485,6 +1495,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       if (h.t >= FAR) {
         if (straight) { out->e[0] += thr.x; out->e[1] += thr.y; out->e[2] += thr.z; break; }
         Vec e = envAt(d);
+        if (!eye) e = calm(e);
         float w = 1.0f;
         if (haveAim) { float pl = skyPdf(&aim, from, d); w = pb * pb / (pb * pb + pl * pl); }
         addC(out, scl(mul(thr, e), w), eye ? FAR : C.clampI);
@@ -1497,6 +1508,7 @@ static void path(Vec o0, Vec d0, const Samp *sm, Out *out) {
       }
       Surf s;
       surface(&r, &h, &s);
+      if (!eye) s.col = calm(s.col);
       const Mat *m = s.m;
       if (inWater) thr = V(thr.x * expf_(-sig.x * h.t), thr.y * expf_(-sig.y * h.t), thr.z * expf_(-sig.z * h.t));
       if (++passes > 48) break;
@@ -1662,10 +1674,11 @@ static Vec learn(Vec o, Vec d, const Samp *sm, int probe, int *back) {
     prep(&r, o, d);
     closest(&r, S.root[0], &h, -1);
     if (h.t >= FAR) {
-      if (n || probe) { Vec e = envAt(d); float w = 1.0f; if (haveAim) { float pl = skyPdf(&aim, vt[n - 1].p, d); w = pb * pb / (pb * pb + pl * pl); } end = scl(e, w); }
+      if (n || probe) { Vec e = calm(envAt(d)); float w = 1.0f; if (haveAim) { float pl = skyPdf(&aim, vt[n - 1].p, d); w = pb * pb / (pb * pb + pl * pl); } end = scl(e, w); }
       break;
     }
     Surf s; surface(&r, &h, &s);
+    s.col = calm(s.col);
     const Mat *m = s.m;
     float u, v, w, q;
     if (++passes > 32) break;

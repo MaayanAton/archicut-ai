@@ -13,6 +13,7 @@ import type { SiteModel } from '../site/section';
 import { type Nearby, planSiteTour, sitePlaces, siteStand, START, siteStart, siteWorld } from '../site/tour';
 import { Air, airOf, type Point3, type Whole } from './air';
 import { roomUseOf, type RoomUse } from '../building/roomUse';
+import { convexHull } from '../site/poly';
 import { PAUSES, STAY, TITLE } from './data';
 import { Film, type Stop } from './plan';
 
@@ -26,14 +27,24 @@ export interface FilmSource {
 }
 
 const around = (pts: Vec2[]) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); return { c: v2((x0 + x1) / 2, (y0 + y1) / 2), r: Math.hypot(x1 - x0, y1 - y0) / 2 }; };
+/** The corners of what stands there: on the ground, and the highest one over every two square metres or so. */
+class Corners {
+  private low: Vec2[] = [];
+  private high = new Map<string, Point3>();
+  add(p: Vec2, z: number) { const k = `${Math.round(p.x / 1500)},${Math.round(p.y / 1500)}`, old = this.high.get(k); if (!old || z > old[2]) this.high.set(k, [p.x, p.y, z]); }
+  ground(pts: Vec2[]) { this.low.push(...pts); }
+  all(z: (p: Vec2) => number): Point3[] { return [...(this.low.length > 2 ? convexHull(this.low) : this.low).map((p): Point3 => [p.x, p.y, z(p)]), ...this.high.values()]; }
+}
 
 export function houseFilm(d: BuildingData, m: BuildingModel, out: Outside | null): FilmSource {
   const world = houseWorld(d, m, out), ground = d.groundLevel ?? 0, pts = m.levels.flatMap((l) => l.gross.flat());
+  const must = new Corners();
+  must.ground(pts);
   let top = ground + 2600;
-  for (const s of m.solids) if (s.type !== 'furniture') for (const p of s.prims) top = Math.max(top, p.t === 'prism' ? Math.max(...p.poly.map((q) => linAt(p.z1, q))) : p.z1);
+  for (const s of m.solids) if (s.type !== 'furniture') for (const p of s.prims) for (const q of p.t === 'prism' ? p.poly : [p.c]) { const z = p.t === 'prism' ? linAt(p.z1, q) : p.z1; top = Math.max(top, z); must.add(q, z); }
   return {
     world, air: airOf(m.solids, [out?.own, out?.around?.model].flatMap((x) => x ?? []), () => ground),
-    whole: pts.length ? { ...around(pts), ground, top, front: entrance(d, m)?.out ?? v2(0, -1) } : null,
+    whole: pts.length ? { ...around(pts), ground, top, front: entrance(d, m)?.out ?? v2(0, -1), must: must.all(() => ground) } : null,
     places: goals(d, m, out).map((g) => ({ name: g.name, list: g.list })),
     stand: (g, n) => standAt(d, m, world, g, n, out),
     tour: () => planTour(d, m, world, out),
@@ -41,19 +52,21 @@ export function houseFilm(d: BuildingData, m: BuildingModel, out: Outside | null
 }
 
 export function siteFilm(model: SiteModel, near: Nearby | null): FilmSource {
-  const world = siteWorld(model, near), z = (x: number, y: number) => model.terrain.z(v2(x, y)), dom = model.terrain.domain, high: Vec2[] = [];
+  const world = siteWorld(model, near), z = (x: number, y: number) => model.terrain.z(v2(x, y)), dom = model.terrain.domain, high: Vec2[] = [], must = new Corners();
   let top = -Infinity, ground = Infinity;
   for (const { s } of model.items) for (const p of s.prims) {
     if (p.role === 'void' || p.t === 'sheet') continue;
     const c = p.t === 'prism' ? p.poly[0] : p.c, g = model.terrain.z(c), h = primTop(p);
     if (h - g < 1200) continue;
     top = Math.max(top, h); ground = Math.min(ground, g);
-    if (p.t === 'prism') high.push(...p.poly); else high.push(v2(c.x - p.r, c.y - p.r), v2(c.x + p.r, c.y + p.r));
+    const own = p.t === 'prism' ? p.poly : [v2(c.x - p.r, c.y), v2(c.x + p.r, c.y), v2(c.x, c.y - p.r), v2(c.x, c.y + p.r)];
+    high.push(...own); must.ground(own);
+    for (const q of own) must.add(q, h);
   }
   const all = high.length > 2 ? around(high) : around([v2(dom.minX, dom.minY), v2(dom.maxX, dom.maxY)]), g = Number.isFinite(ground) ? ground : z(all.c.x, all.c.y), start = siteStart(model, siteWorld(model)), l = Math.hypot(start.place.x - all.c.x, start.place.y - all.c.y) || 1;
   return {
     world, air: airOf([], [model, near?.around.model].flatMap((x) => x ?? []), z),
-    whole: { ...all, r: Math.max(6000, all.r), ground: g, top: Math.max(g + 3000, top), front: v2((start.place.x - all.c.x) / l, (start.place.y - all.c.y) / l) },
+    whole: { ...all, r: Math.max(6000, all.r), ground: g, top: Math.max(g + 3000, top), front: v2((start.place.x - all.c.x) / l, (start.place.y - all.c.y) / l), ...(high.length > 2 ? { must: must.all((q) => model.terrain.z(q)) } : {}) },
     places: sitePlaces(model),
     stand: (q, n) => (q.id === START.id ? start : siteStand(model, q, n)),
     tour: () => planSiteTour(model),
@@ -65,19 +78,43 @@ export function siteFilm(model: SiteModel, near: Nearby | null): FilmSource {
  * see from a place (0 to 1), when that matters: then as low as enough of it is seen.
  */
 export function fromAbove(w: Whole, air: Air, fov = 45, turns = [0.55, -0.55, 0.15], close = 1, see?: (eye: Point3) => number): { eye: Point3; target: Point3; fov: number } {
-  const half = (Math.max(w.r, (w.top - w.ground) * 0.7) + 1500) * close, dist = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
-  let best: { eye: Point3; seen: number } | null = null;
+  const half = (Math.max(w.r, (w.top - w.ground) * 0.7) + 1500) * close, far = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
+  // (What is long and narrow is not seen from as far as its length asks for in every direction. Along the picture's width
+  // and its height every point leaves a range for the middle of the picture: where the ranges just meet, all of it is in
+  // the picture, and in the middle of it.)
+  const tall = Math.tan((fov * Math.PI) / 360) * (close < 1 ? 0.9 : 0.84), wide = tall * 1.45, must = w.must ?? [];
+  const from3 = (at: Point3, a: number, h: number, dist: number): Point3 => [at[0] + Math.cos(a) * Math.cos(h) * dist, at[1] + Math.sin(a) * Math.cos(h) * dist, at[2] + Math.sin(h) * dist];
+  const fit = (a: number, h: number): { eye: Point3; at: Point3; dist: number } => {
+    if (!must.length) return { eye: from3(target, a, h, far), at: target, dist: far };
+    const ca = Math.cos(a), sa = Math.sin(a), ch = Math.cos(h), sh = Math.sin(h);
+    let x0 = -Infinity, x1 = Infinity, y0 = -Infinity, y1 = Infinity;
+    const seen: Point3[] = [];
+    for (const p of must) {
+      const x = p[0] - target[0], y = p[1] - target[1], z = p[2] - target[2], out = x * ca + y * sa, near = out * ch + z * sh, right = y * ca - x * sa, up = z * ch - out * sh;
+      x0 = Math.max(x0, right + wide * near); x1 = Math.min(x1, right - wide * near); y0 = Math.max(y0, up + tall * near); y1 = Math.min(y1, up - tall * near);
+      seen.push([right, up, near]);
+    }
+    // Where there is room to spare it is the same on both sides, and a little more above than below.
+    const away = Math.max((x0 - x1) / (2 * wide), (y0 - y1) / (2 * tall), far * 0.45), even = (k: 0 | 1, lo: number, hi: number, more: number) => {
+      for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; let a = -Infinity, b = Infinity; for (const q of seen) { const v = (q[k] - m) / (away - q[2]); a = Math.max(a, v); b = Math.min(b, v); } if (a + b > more) lo = m; else hi = m; }
+      return (lo + hi) / 2;
+    }, dx = even(0, x0 - wide * away, x1 + wide * away, 0), dy = even(1, y0 - tall * away, y1 + tall * away, -tall * 0.12);
+    const eye = from3([target[0] - sa * dx - ca * sh * dy, target[1] + ca * dx - sa * sh * dy, target[2] + ch * dy], a, h, away), dist = (eye[2] - target[2]) / sh;
+    // (What is looked at lies at its usual height on the line of sight.)
+    return { eye, at: from3(eye, a, h, -dist), dist };
+  };
+  let best: { eye: Point3; at: Point3; seen: number } | null = null;
   for (const up of see ? [38, 46, 54, 62] : [30, 38, 46, 55]) for (const turn of turns) {
-    const a = from + turn, h = (up * Math.PI) / 180, eye: Point3 = [w.c.x + Math.cos(a) * Math.cos(h) * dist, w.c.y + Math.sin(a) * Math.cos(h) * dist, target[2] + Math.sin(h) * dist];
+    const a = from + turn, h = (up * Math.PI) / 180, { eye, at, dist } = fit(a, h);
     // How much of the way to the house is free (the last part of it is the house itself).
     let n = 0;
     const free = 1 - Math.min(0.9, half / dist);
     for (let i = 0; i < 24; i++) { const k = (i / 24) * free; if (air.free(eye[0] + (target[0] - eye[0]) * k, eye[1] + (target[1] - eye[1]) * k, eye[2] + (target[2] - eye[2]) * k, 300)) n++; }
     const much = see ? see(eye) : 1;
-    if (n === 24 && much >= ENOUGH) return { eye, target, fov };
-    if (!best || n + 24 * much > best.seen + 0.5) best = { eye, seen: n + 24 * much };
+    if (n === 24 && much >= ENOUGH) return { eye, target: at, fov };
+    if (!best || n + 24 * much > best.seen + 0.5) best = { eye, at, seen: n + 24 * much };
   }
-  return { eye: best!.eye, target, fov };
+  return { eye: best!.eye, target: best!.at, fov };
 }
 
 /** How much of the floors one wants to see of a house without its roof. */

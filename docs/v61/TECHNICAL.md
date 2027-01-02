@@ -1,0 +1,73 @@
+# ArchiCut AI 6.1 – technical notes
+
+History and decisions: `PROGRESS.md`. Base: 6.0, `docs/v6/TECHNICAL.md` (what is written there and not changed here still
+holds). User guide (Hebrew): `docs/guide-he.md`. Everything runs in the browser: no server, no account, no paid service.
+
+Target computer: Intel Core i3-1215U, Intel UHD Graphics, 8 GB RAM shared with the graphics, Windows, Google Chrome.
+
+## Two modes
+
+| | Working view | Professional render |
+|---|---|---|
+| Where | `src/render6/` on the graphics card (three.js r187, WebGL2) | `src/tracer/` on the processor, in Web Workers |
+| How | quick frames while something moves, a full frame when it stops, then the average of slightly moved frames (`live.ts`) | paths of light (C in `native/tracer.c`, compiled to WebAssembly SIMD), cleaned by the Open Image Denoise network |
+| Time | milliseconds; a finished picture costs nothing | minutes, by size and level |
+| Levels | נמוכה, בינונית, גבוהה, אולטרה, or automatic (`quality.ts`) | four levels of its own (`FINAL` in `ui/view3d/proStore.ts`) |
+
+The automatic level starts from the name of the card (Intel UHD: middle) and follows the measured time of the frames; it
+never goes above "high" by itself, and the answer is remembered for the computer (`localStorage`). The render does not use
+the card at all, so a long one cannot reset it, and the picture is the same on every computer.
+
+## Architecture (new or rebuilt in 6.1)
+
+| Area | Files | What it does |
+|---|---|---|
+| Working view | `render6/{engine,live,batch,programs,finish,breath}.ts` | What is drawn when; meshes of all elements joined by material; the card's programs prepared ahead; one last pass for tone, colours, enlarging and averaging; chunks of work that go on in a hidden tab. |
+| Professional render | `tracer/*`, `native/tracer.c`, `native/denoise.c` | Scene packer, workers, tiles, denoiser, files (PNG/JPEG with the print size). Look (exposure, white balance...) is applied after the render. |
+| Light in rooms | `render6/light/*` | Workers follow rays from a 3D grid of every room; materials read it (`roomShader.ts`). Up to 32 lamps a room with shadows; only rooms that an edit touches are computed again. `around.ts`: what shiny things mirror. |
+| Lamps outside | `site/lights.ts`, `render6/{siteLamps,light/field}.ts` | Up to 255 lamps at once at every level. |
+| Surfaces | `surface/*`, `native/surface.c`, `public/library/surfaces` | 42 photographic or computed sheets; a material is a recipe (sheet, dye, cut, joints, bevel, gloss); workers lay the pieces out and pack them to BC7 / BC5. Sizes of patterns are those of the catalogue. |
+| Drawn patterns | `materials/{texture,papers,ink}.ts` | Wallpapers and decorated tiles drawn from curves at the size that is needed. |
+| Furniture | `library/*`, `public/library/models`, `render6/models/*` | 202 designs made from open 3D models (three levels of detail, 100 KB each on average), brought only when needed; kitchens, baths, beds, tubs and lamps built by code. |
+| Sky, land, plants | `render6/{atmosphere,clouds,sky,sun}.ts`, `render6/land/*`, `native/land.c`, `render6/plants/*` | Computed atmosphere, 18 landscapes, a looked-after yard around the project, grass, grown trees. |
+| Roofs | `building/{roofs,roofShell,roofGlass}.ts`, `render6/roof/*` | Curved roofs of one thickness with smooth normals, glass parts, windows in a roof of any form, real tiles. |
+| Doors | `building/{doors61,openingSolids}.ts` | Pocket doors, how far every door stands open. |
+| Stairs, storeys | `building/{stairs,stairTools,wallTops}.ts` | Straight, with landings, curved, spiral, floating; railings; copying a storey; walls up to the roof. |
+| Measuring | `measure/*`, `building/{measures,measureEdit,yardMeasures}.ts`, `site/measures.ts`, `ui/measure/*` | Kinds, snapping, points that stay with the edge they sit on, typing a size, chains of dimensions. |
+| Walk | `building/{walk,walker,tour,walkOut}.ts`, `site/{walk,tour}.ts`, `ui/view3d/walkControl.ts` | Where one can stand, the way through all rooms, doors that open by themselves. |
+| Neighbourhood, garden | `town/*`, `site/{around,streets,townLib,gardenLib}.ts`, `building/{outside,around61,yard}.ts` | Houses, cars, streets, gardens; made again the same from a few numbers. |
+| Photo | `photo/*`, `building/{viewpoints,framing}.ts`, `render6/{lens,meter}.ts`, `ui/view3d/PhotoPanel.tsx` | Angles that are judged before they are offered, a lens in mm with upright walls, light meter, depth of field, series in a ZIP. |
+| Video | `film/*`, `ui/view3d/Film*.tsx` | Stops joined by a walk, a flight or a melt; every frame drawn by itself, encoded by the browser (WebCodecs, H.264) and written by `film/mp4.ts`. |
+
+The engine and the render never change the model: no size, shape or position is changed for the look.
+
+## Native parts
+
+`native/*.c` are compiled by `native/build.sh` (clang, wasm-ld) into `*.wasm.ts` (base64 inside TypeScript), so the site
+and the offline file need nothing at run time. They are in the repository ready-made; the compiler is needed only after a
+change of the C code. Parts: `tracer` (paths of light), `denoise` (the network), `surface` (laying out and packing
+pictures), `land` (ground, grass colours, views over the landscape).
+
+## Data (all optional, no change of the file version)
+
+- `BuildingData`: `measures`, `measureView`, `units`, `film`, `around`, `yard`; `viz` has more fields (sun by hand,
+  lamps inside and outside); `cameras` keep lens, exposure, depth of field.
+- `SiteData`: `measures`, `units`, `around`, `film`.
+- `Opening`: `pocket`, `open`, `leafGlass`; `Roof`: `profile`, `sides`, `openBelow`, `under`,
+  `windows`, `walls`, `glass`; `Room.ceiling.cove`.
+- `Furniture`: `model` (a design), `flip`, `opt` (choices of an item), `light` (on, dim, tone).
+- New behaviour is never a new value of an old field, because older versions drop values they do not know. 6.0 shows a
+  pocket door as a sliding door, a design as the basic shape of its item, and keeps the fields it does not know.
+- `migrate.ts` (building and site) checks every field on load. What the building is not made of is listed in `NOT_BUILT`
+  (`building/model.ts`), so a change of it keeps the built model.
+
+## Offline file
+
+`npm run build:single` makes one HTML file with everything inside (library of models, surfaces, workers, WebAssembly).
+Opened from a disk it makes no request to any network.
+
+## Licences
+
+Sources, licences and credits are in `src/credits/credits.ts`; the app shows them ("קרדיטים ורישיונות"), and
+`THIRD_PARTY.md` is made from them by `node scripts/licences.mjs`.
+

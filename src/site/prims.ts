@@ -11,6 +11,7 @@ import { type FinishLike, richFinish } from '../materials/finish';
 import type { SPart, Slot } from './library';
 import { type Car, carOf, carParts } from '../town/cars';
 import { type House, houseOf } from '../town/house';
+import { dressed } from '../town/dress';
 import { houseForm } from '../town/form';
 import { houseParts } from '../town/parts';
 import { KERB, type Ramp, sidewalkAt, type Street, streetsOf } from './streets';
@@ -172,6 +173,9 @@ export function elementSolids(e: SiteElement, t: TerrainModel): ElementSolids {
   if (g.type === 'area') {
     const poly = elementOutline(e);
     if (poly.length < 3) return out;
+    // 6.1: a simple building that is shown as a detailed one.
+    const fine = dressed(e);
+    if (fine) { houseSolids(fine, houseOf(fine)!, base, t, out); return out; }
     if (e.kind === 'deck' || e.kind === 'bed') {
       P(poly, base, base + prm(e, 'h'));
     } else if (e.kind === 'massing') {

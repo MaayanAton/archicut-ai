@@ -9,6 +9,10 @@ import { elementOutline, elementPath } from './outline';
 import { closestOnSegment, offsetPath, pointInPoly, polyArea, ribbon } from './poly';
 import { freeToStand, streetsOf } from './streets';
 import { CAR_COLORS, type CarBody, CARS, carKind } from '../town/cars';
+import { dressed, inDress, usualDress } from '../town/dress';
+import { houseForm } from '../town/form';
+import { houseOf } from '../town/house';
+import { made, Yard } from '../town/plots';
 import { ZONING_USES, USE_OF, isZoning } from './urbanLib';
 
 export const URBAN_DISCLAIMER = 'תכנון רעיוני להמחשה בלבד. אינו תוכנית מאושרת, אינו בדיקת התאמה לתקנות, לתב״ע או לתקן חניה, ואינו אישור הנדסי.';
@@ -201,9 +205,11 @@ export interface NeighbourhoodOpts {
   /** Every n-th block is a public garden (0 = none). */
   parkEvery: number;
   trees: boolean;
+  /** 6.1: buildings with windows, balconies and roofs instead of plain volumes, on lawns with a path to every door. */
+  detailed?: boolean;
 }
 
-export const DEFAULT_NEIGHBOURHOOD: NeighbourhoodOpts = { blockW: 70000, blockD: 50000, carriage: 7000, sidewalk: 3000, bDepth: 14000, floors: 5, setback: 5000, parkEvery: 4, trees: true };
+export const DEFAULT_NEIGHBOURHOOD: NeighbourhoodOpts = { blockW: 70000, blockD: 50000, carriage: 7000, sidewalk: 3000, bDepth: 14000, floors: 5, setback: 5000, parkEvery: 4, trees: true, detailed: true };
 
 /**
  * A grid of streets over an area, along its longest edge: street axes on the block lines, each block a residential
@@ -261,13 +267,36 @@ export function neighbourhood(area: SiteElement, o: NeighbourhoodOpts, newId: ()
     const len = bx1 - bx0 - 2 * sb;
     const nB = Math.max(1, Math.round(len / 32000));
     const gap = nB > 1 ? 6000 : 0, bl = (len - gap * (nB - 1)) / nB;
+    if (o.detailed) add('lawn', plot);
     for (let b = 0; b < nB; b++) {
       const ax = bx0 + sb + b * (bl + gap);
-      add('massing', rect(ax, by0 + sb, ax + bl, by0 + sb + dep), { floors: o.floors });
-      add('massing', rect(ax, by1 - sb - dep, ax + bl, by1 - sb), { floors: o.floors });
+      const mid = ax + bl / 2;
+      for (const [pts, face, edge] of [[rect(ax, by0 + sb, ax + bl, by0 + sb + dep), 0, by0], [rect(ax, by1 - sb - dep, ax + bl, by1 - sb), 2, by1]] as [Vec2[], number, number][]) {
+        add('massing', pts, { floors: o.floors, ...(o.detailed ? { face } : {}) });
+        if (!o.detailed) continue;
+        const e = out[out.length - 1], style = usualDress(e, k + b), look = (k * 7 + b * 3 + face) % 24;
+        out[out.length - 1] = style ? inDress(e, style, { look, mirror: (k + b + face / 2) % 2 }) : e;
+        frontGarden(out[out.length - 1], new Yard(toWorld(mid, edge), (ang * 180) / Math.PI + (face ? 180 : 0), dice(k * 97 + b * 11 + face), newId), bl, sb, o.trees, out);
+      }
     }
+    // Trees in the courtyard.
+    const court = by1 - by0 - 2 * (sb + dep);
+    if (o.detailed && o.trees && court > 5500) for (const [i2, kind] of ['tree-round', 'tree-jacaranda', 'tree-round'].entries()) out.push(makeElement(kind, { type: 'point', p: toWorld(bx0 + ((bx1 - bx0) * (i2 + 1)) / 4, (by0 + by1) / 2 + (i2 % 2 ? 900 : -900)), rot: 0 }, newId()));
   }
   return out;
+}
+
+/** A path from the street to every door of a building, and trees between them. The yard starts in the middle of its front, sb before it. */
+function frontGarden(e: SiteElement, Y: Yard, w: number, sb: number, trees: boolean, out: SiteElement[]) {
+  const fine = dressed(e), h = fine && houseOf(fine);
+  if (!h || sb < 1000) return;
+  const f = houseForm(h.style, h.size), at = sb + h.size.d / 2, own = f.blocks.flatMap((b) => b.holes.s.filter((q) => q.kind === 'door').map((q) => ({ x: (q.a + q.b) / 2, y: at + b.y0 })));
+  // (A building with flats has entrances of glass: a lamp hangs over each of them.)
+  const doors = own.length ? own : f.lamps.map(([x, y]) => ({ x, y: at + y + 450 }));
+  const wide = doors.length > 1 ? 1200 : 2000;
+  for (const q of doors) { Y.line('path', [[q.x, 0], [q.x, q.y + 60]], { params: { width: wide }, ...made('paving-stone') }); Y.keep([q.x - wide / 2, 0, q.x + wide / 2, q.y]); }
+  if (trees && sb > 3500) for (const x of [-0.36, 0.36]) Y.tree(x < 0 ? 'tree-citrus' : 'tree-jacaranda', x * w, sb * 0.5, Math.min(4200, sb * 0.85), 900);
+  out.push(...Y.out);
 }
 
 /** Labels of the zone kinds (for the generators' summary). */

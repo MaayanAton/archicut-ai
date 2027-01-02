@@ -18,6 +18,7 @@ import { lookout, thingsOf } from './lookout';
 import { EMPTY, FAR_IN, HEAD, LEVELS, PER_LAMP, ROOM } from './roomShader';
 import { LampShades, ROW, type ShadeLamp } from './shades';
 import { pause } from '../breath';
+import { type Hung, PER_SHEET, SHEETS, sheetsOf } from './cloth';
 import { findSpaces, flatTops, floorOf, spaceAt, type SpaceLevel, type SpaceMap } from './spaces';
 
 /** What the view shows of the building. */
@@ -27,8 +28,9 @@ export interface RoomsSource {
   ground: Omit<Ground, 'color'>;
   /** Items that are lamps, lit or not. */
   lamps: Set<string>;
-  /** Is it a curtain (cloth that lets some light through)? */
+  /** Is it a curtain (cloth that lets some light through)? And where it hangs. */
   soft: (id: string) => boolean;
+  hung?: (id: string) => Hung | undefined;
   /** The building this is a view of, and what of it is shown: the light of a view that was shown before is there at once. */
   of?: object; as?: string;
 }
@@ -44,7 +46,7 @@ const threads = () => Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 
 /** Most lamps that light one room; width of the picture of the sky, px; pause after an edit and between two moves of the sun, ms. */
 const MOST = 32, SKY = 128, REST = 350, STEP = 150;
 /** Width of the table of the lamps (roomShader.ts): a row for what is outside, one for each room, then the lamps outside and their squares. */
-const WIDE = HEAD + MOST * PER_LAMP;
+const SHEET_AT = HEAD + MOST * PER_LAMP, WIDE = SHEET_AT + SHEETS * PER_SHEET;
 const table = (rows: number) => new THREE.DataTexture(new Float32Array(WIDE * rows * 4), WIDE, rows, THREE.RGBAFormat, THREE.FloatType);
 /** A room with less light than this at night is dark. */
 const DARK = 0.03;
@@ -174,7 +176,7 @@ export class Rooms {
     this.closeUp(shape);
     // Where the light changes quickly from the floor to the ceiling: rooms with a lowered part of the ceiling.
     const own = this.map, plain = flatTops(own), uneven = new Set(s.solids.flatMap((x) => { const p = x.hang && x.prims[0]; return p && p.t === 'prism' ? [spaceAt(own, plain, p.poly[0].x, p.poly[0].y, linAt(p.z0, p.poly[0]))] : []; }));
-    this.baker.setBuilding(own, shape, portalsOf(this.eng), insideOf(this.eng), this.lightNow(), this.near, uneven);
+    this.baker.setBuilding(own, shape, portalsOf(this.eng), insideOf(this.eng), this.lightNow(), this.near, uneven, s.hung ? sheetsOf(s.solids, s.hung) : []);
   }
 
   private closeUp({ pos, tobj, objFlag }: BakeShape) {
@@ -228,10 +230,10 @@ export class Rooms {
   get known() { return !!this.light; }
   private lightIn(id: number): [number, number, number] { const c = (k: number) => this.mean[id * 3 + k] + this.direct[id * 3 + k]; return [c(0), c(1), c(2)]; }
 
-  /** The same for any point, without going there (undefined: the light is not worked out yet). */
+  /** The same for any point, without going there (undefined: the light is not worked out yet, or what there is belongs to what was shown before). */
   lightAt(p: THREE.Vector3): [number, number, number] | null | undefined {
     const l = this.light, id = l ? spaceAt(l.map, l.tops, p.x, p.y, p.z) : 0;
-    return !l ? undefined : id ? this.lightIn(id) : null;
+    return !l || this.due === 'all' || l.map !== this.map ? undefined : id ? this.lightIn(id) : null;
   }
 
   // ------------------------------------------------------------ pictures for the graphics card
@@ -240,7 +242,7 @@ export class Rooms {
     const fresh = l !== this.light;
     this.light = l;
     this.mean = new Float32Array(l.map.spaces.length * 3 + 3);
-    for (const g of l.grids) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const f = (g.at + i) * SH + k * 6; this.mean[g.space * 3 + k] += (l.sh[f] + l.sh[f + 1] + l.sh[f + 2]) / 3 / n; } }
+    for (const g of l.grids) if (!g.sheet) { const n = g.n[0] * g.n[1] * g.n[2]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const f = (g.at + i) * SH + k * 6; this.mean[g.space * 3 + k] += (l.sh[f] + l.sh[f + 1] + l.sh[f + 2]) / 3 / n; } }
     if (fresh) { this.arrange(l); this.picture?.renumber(([x, y, z]) => spaceAt(l.map, l.tops, x, y, z)); }
     this.picture?.stale();
     this.writeLight(l);
@@ -271,7 +273,13 @@ export class Rooms {
     s.format = THREE.RGBAFormat; s.type = THREE.HalfFloatType; s.minFilter = s.magFilter = THREE.LinearFilter; s.unpackAlignment = 1;
     const w = WIDE, tab = this.texTab = table(m.spaces.length + 1);
     const d = tab.image.data as unknown as Float32Array;
-    grids.forEach((g, i) => d.set([...g.o, 0, 1 / g.step[0], 1 / g.step[1], 1 / g.step[2], 0, this.place[i].x, this.place[i].y, g.n[0], g.n[1], g.n[2], this.deep, 0, 0], g.space * w * 4));
+    grids.forEach((g, i) => { if (!g.sheet) d.set([...g.o, 0, 1 / g.step[0], 1 / g.step[1], 1 / g.step[2], 0, this.place[i].x, this.place[i].y, g.n[0], g.n[1], g.n[2], this.deep, 0, 0], g.space * w * 4); });
+    // (The curtains of a room stand behind its lamps: roomShader.ts, roomCloth.)
+    grids.forEach((g, i) => {
+      if (!g.sheet) return;
+      const s = g.sheet, o = g.space * w * 4, k = d[o + 15]++;
+      d.set([s.x, s.y, s.ux, s.uy, s.z, s.w, s.h, s.deep, this.place[i].x, this.place[i].y, g.n[0], g.n[1]], o + (SHEET_AT + k * PER_SHEET) * 4);
+    });
     this.lampKey = '';
     this.writeLamps();
   }

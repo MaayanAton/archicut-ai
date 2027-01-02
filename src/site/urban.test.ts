@@ -1,5 +1,6 @@
 // 6.0 urban concept tools: streets (footprint with sidewalks, raised sidewalks, lane lines), building masses (exact
 // height), the land-use table, parking spaces, street trees and the neighbourhood generator.
+import { dressed } from '../town/dress';
 import { describe, expect, it } from 'vitest';
 import { v2 } from '../geometry/vec';
 import { emptySite, migrateSite } from './migrate';
@@ -150,6 +151,9 @@ describe('6.0 generators', () => {
     expect(roads.length).toBeGreaterThan(4);
     expect(plots.length).toBeGreaterThan(3);
     expect(masses.length).toBeGreaterThan(3);
+    // Each of them is shown as a detailed building with a path to its door.
+    for (const m of masses) expect(dressed(m), JSON.stringify(m.params)).not.toBeNull();
+    expect(els.filter((e) => e.kind === 'path').length).toBeGreaterThanOrEqual(masses.length);
     const lotPoly = elementOutline(lot);
     for (const p of plots) for (const c of elementOutline(p)) expect(pointInPoly(c, lotPoly)).toBe(true);
     for (const m of masses) {
