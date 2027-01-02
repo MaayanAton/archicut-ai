@@ -42,14 +42,17 @@ import { siteLamps } from '../../render6/siteLamps';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { LensCamera } from '../../render6/lens';
+import { SeatOrtho } from '../../render6/seatOrtho';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { setGroundHoles } from '../../render6/groundHoles';
 import { fmtHour } from '../../render6/sun';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, nightHour, useQualityChoice, useVizState } from '../view3d/viz';
 import { siteFilm } from '../../film/source';
+import { siteAngles } from '../../photo/angles';
 import { halfHeight, standOff } from '../view3d/frame';
 import { useFilmHost } from '../view3d/filmHost';
+import { type Pose, usePhotoHost } from '../view3d/photoHost';
 import { Studio } from '../view3d/Studio';
 import { moveArrow, SiteMap, WalkCard, type WalkSettings, type WalkWords } from '../view3d/WalkCard';
 import { WalkControl, type WalkNews } from '../view3d/walkControl';
@@ -63,7 +66,7 @@ interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: T
 interface St {
   eng: VizEngine;
   persp: LensCamera;
-  ortho: THREE.OrthographicCamera;
+  ortho: SeatOrtho;
   camera: THREE.Camera;
   controls: OrbitControls;
   content: THREE.Group;
@@ -136,7 +139,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   aroundRef.current = around;
   const [hood, setHood] = useState(false);
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks (all: for a picture of everything around the camera). */
-  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || film.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, s.eng.shine, all); };
+  const aside = (all = false) => { const s = st.current; s?.outside.open((photo.small ? photo.small === 'foot' : s.walk.on) || film.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, s.ground, s.eng.shine, all); };
   /** Where the ground of the landscape is cut out: under the site, and for the streets around it. */
   const groundNow = () => { const s = st.current, m = modelRef.current; s?.eng.setGroundCuts([...landCuts(m), ...groundCuts(m), ...(s.outside.now?.cuts ?? [])]); };
   const lampsNow = () => { const s = st.current; s?.eng.setLamps(vizRef.current.lampsOut ? [...siteLamps(modelRef.current), ...(s.outside.now?.lamps ?? [])] : []); };
@@ -144,6 +147,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const snapRef = useRef<{ of: SiteModel; geo: SnapGeo } | null>(null);
   /** 6.1: the view plays or records a film of the project. */
   const [filming, setFilming] = useState(false);
+  /** 6.1: the photo tab is open. */
+  const [shooting, setShooting] = useState(false);
   const film = useFilmHost(() => st.current, {
     source: () => siteFilm(modelRef.current, aroundRef.current),
     filming: (on) => { if (on && walk) { stopWalk(); applyPreset('iso', 'persp', false); } setFilming(on); },
@@ -152,6 +157,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     roots: () => { const s = st.current; return s ? [s.content, s.batcher.group, s.outside.group, ...(s.terrain ? [s.terrain] : [])] : []; },
     env: () => envOf(viz, d.north, night),
   });
+  /** 6.1: what the pictures of the project need of this view. */
+  const photo = usePhotoHost(() => st.current, {
+    angles: () => siteAngles(siteFilm(model, around)),
+    stand: (p) => stand(p),
+    shooting: (on) => { setShooting(on); if (!on) walkHow(st.current?.walk, how); },
+    fade: (fn) => fadeOver(fadeRef.current, fn),
+    calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending); },
+    lid: () => [],
+    ground: () => { const s = st.current; return s ? modelRef.current.terrain.z(v2(s.persp.position.x, s.persp.position.y)) : 0; },
+  });
+  /** Another field of view for the view (in the photo tab: the lens that shows as much). */
+  const lens = (fov: number) => { const s = st.current; if (!s) return; if (photo.on) photo.seen(fov); else if (s.persp.fov !== fov) { s.persp.fov = fov; s.persp.updateProjectionMatrix(); } };
   const setFilm = (f: SiteData['film'], record = false) => setData((dd) => { const { film: _, ...rest } = dd; return f ? { ...rest, film: f } : rest; }, record);
   /** The film gives the view back before something else moves its camera. */
   const leaveFilm = () => { if (film.on) { film.end(); setPanel(null); } };
@@ -172,7 +189,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     el.appendChild(canvas);
     const persp = new LensCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
-    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
+    const ortho = new SeatOrtho(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group(), batcher = new Batcher(content), outside = new OutsideView();
     eng.scene.add(content, batcher.group, batcher.first, outside.group);
@@ -195,7 +212,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const reach = Math.max(R * 2.5 + 12000, eng.groundR * 1.05 + R);
       const dist = s.camera.position.distanceTo(c);
       if (s.camera === persp) {
-        persp.near = walker.on || film.feet ? 40 : film.on ? 250 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
+        persp.near = (photo.small ? photo.small === 'foot' : walker.on || film.feet) ? 40 : film.on || photo.small ? 250 : Math.max(30, Math.min(Math.max(0, dist - R) * 0.5, 2000));
         persp.far = Math.max(persp.near * 10, dist + reach);
         persp.updateProjectionMatrix();
       } else {
@@ -328,6 +345,8 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
       const wasDrag = down.drag?.moved;
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
       s.controls.enabled = !walker.on;
+      // 6.1: in the photo tab a click says what is sharp.
+      if (click && ev.type === 'pointerup' && ev.button === 0 && !wasDrag && photo.click(ev)) { down = null; turned = null; return; }
       if (walker.on) {
         // A click on the ground: one walks there.
         if (!turned && click && ev.type === 'pointerup' && ev.button === 0) {
@@ -546,6 +565,18 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.render();
   }, [sel, model]);
 
+  /** 6.1: the camera of the photo tab stands there, at once. */
+  const stand = (p: Pose) => {
+    const s = st.current;
+    if (!s) return;
+    const pos = new THREE.Vector3(...p.eye), target = new THREE.Vector3(...p.target);
+    if (p.foot) { startWalk({ pos, target }); setPreset('cam'); return; }
+    if (s.walk.on) stopWalk();
+    setProj(p.flat ? 'ortho' : 'persp'); setPreset('cam');
+    s.camera = p.flat ? s.ortho : s.persp;
+    s.controls.object = s.camera as THREE.PerspectiveCamera;
+    moveTo(pos, target, false);
+  };
   const moveTo = (pos: THREE.Vector3, target: THREE.Vector3, smooth: boolean) => {
     const s = st.current;
     if (!s) return;
@@ -557,7 +588,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
-    leaveFilm();
+    leaveFilm(); photo.leave();
     setPreset(v);
     const { c, R, pts } = s.bounds;
     const dir = presetDir(v);
@@ -567,7 +598,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     s.controls.object = cam;
     const el = host.current!;
     if (which === 'persp') {
-      if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+      lens(45);
       // The site is whole in the picture, on a phone held upright too.
       const { eye, target } = standOff(pts, c, dir, 45, (el.clientWidth || 1) / (el.clientHeight || 1));
       moveTo(eye, target, smooth && !switched);
@@ -586,7 +617,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s || walk || s.camera !== s.persp) return;
     const a = THREE.MathUtils.degToRad(side - 41), dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.57).normalize(), { c, R } = s.bounds;
-    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    lens(45);
     moveTo(c.clone().addScaledVector(dir, R * 2.2 + 30000), c, true);
     setPreset('cam');
   };
@@ -596,13 +627,14 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     const s = st.current;
     if (!s) return;
     leaveFilm();
+    if (!at) photo.leave();
     if (walk && !at) { stopWalk(); applyPreset(preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
     s.camera = s.persp;
     s.controls.object = s.persp;
     s.controls.enabled = false;
-    if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
+    lens(60);
     if (panel === 'ruler') setPanel(null);
     s.walk.begin(at ?? [START]);
     setWalk(true);
@@ -660,20 +692,21 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
     setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), cam] }));
     toast(`המבט נשמר בשם "${cam.name}"`);
   };
+  const setCams = (fn: (c: SavedCamera[]) => SavedCamera[], record = true) => setData((dd) => ({ ...dd, cameras: fn(dd.cameras ?? []) }), record);
+  /** The light that a view was saved in. */
+  const goLight = (c: SavedCamera) => { const light = lightFrom(c, viz); if (Object.keys(light).length) setViz(light); setNight(!!c.night); };
   const goCam = (c: SavedCamera) => {
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
-    const light = lightFrom(c, viz);
-    if ('hour' in light) setViz(light);
-    setNight(!!c.night);
-    if (c.eye) { startWalk({ pos, target }); setPreset('cam'); return; }
+    goLight(c);
+    if (c.eye) { startWalk({ pos, target }); lens(c.fov); setPreset('cam'); return; }
     if (walk) stopWalk();
     setProj('persp');
     const switched = s.camera !== s.persp;
     s.camera = s.persp;
     s.controls.object = s.persp;
-    if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); }
+    lens(c.fov);
     moveTo(pos, target, !switched);
     setPreset('cam');
   };
@@ -709,9 +742,9 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
         <svg className="ruler3d" ref={rulerSvg} data-testid="ruler-3d" aria-hidden />
         {(waiting || hood) && <Preparing hood={hood} />}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
-        {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
+        {walk && !shooting && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
         {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
-        {walk && !compact && (
+        {walk && !compact && !shooting && (
           <WalkCard
             words={WORDS} place={{ title: news.name ?? 'בשטח', sub: news.z === undefined ? '' : `מפלס ${fmtLevel(news.z)}` }}
             goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
@@ -746,10 +779,10 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} scene={finalScene} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio onClose={() => setPanel(null)} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} photo={{ eng: st.current.eng, name: project.name, viz, setViz, redraw: () => st.current?.render(), scene: finalScene, host: photo, cams, setCams, light: () => lightOf(viz, night), goLight, stamp, onToSheet: async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: sheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...itemSize(dd, modelRef.current, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); } }} />
         )}
-        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הקרקע: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב · גובה העיניים {(how.eye / 1000).toFixed(2)} מ׳{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
-        {(compact || !walk) && (
+        {!compact && walk && !shooting && <div className="three-hint small top walk-tip" key="tip">לחיצה על הקרקע: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב · גובה העיניים {(how.eye / 1000).toFixed(2)} מ׳{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
+        {(compact || (!walk && !filming && !shooting)) && (
           <div className={`three-hint small ${compact ? '' : 'top'}`} key="hint">
             {`גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת אלמנט נבחר: הזזה${compact ? '' : ' · M: מדידה · T: מבט על · F: התקרבות לנבחר'}`}
             {selEl && <> · נבחר: {selEl.name || lib(selEl.kind).label} ({fmtLevel(baseLevel(selEl, model.terrain))})</>}

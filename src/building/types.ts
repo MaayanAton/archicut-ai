@@ -758,6 +758,10 @@ export interface SavedCamera {
   contrast?: number;
   warmth?: number;
   aspect?: string;
+  /** 6.1: taken of the house without its ceilings, or also without its roof (missing: the whole house). */
+  open?: 'open' | 'bare';
+  /** 6.1: a small picture of it (a data address). */
+  pic?: string;
 }
 
 /** 6.1: a stop of the project's film. goal: a place of the walk (a room, the garden…); cam: a saved view; air: everything from above; round: a flight around it. */

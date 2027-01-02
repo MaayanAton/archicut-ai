@@ -35,6 +35,7 @@ import { type LampDef, VizEngine } from '../../render6/engine';
 import { QUALITY, autoStep } from '../../render6/quality';
 import { Batcher } from '../../render6/batch';
 import { LensCamera } from '../../render6/lens';
+import { SeatOrtho } from '../../render6/seatOrtho';
 import { Live } from '../../render6/live';
 import { finalOutside, OutsideView } from '../../render6/outside';
 import { siteLamps } from '../../render6/siteLamps';
@@ -45,8 +46,10 @@ import { holesOf, setGroundHoles } from '../../render6/groundHoles';
 import { darkLamps, finalObjects, interiorAt, lampDefs, modelsIn, roomLabels, roomsSource, solidObject, windowLights, type SceneOpts } from '../../render6/buildingScene';
 import { EnvPanel, Preparing, QualityPick, ViewMenu, VizHud, envOf, lightFrom, lightOf, nightHour, useQualityChoice, useVizState } from '../view3d/viz';
 import { houseFilm } from '../../film/source';
+import { houseAngles } from '../../photo/angles';
 import type { ProRequest } from '../view3d/proStore';
 import { useFilmHost } from '../view3d/filmHost';
+import { type Pose, usePhotoHost } from '../view3d/photoHost';
 import { Studio } from '../view3d/Studio';
 import { dropFinal, tidyDesigns } from '../../render6/models/design';
 import { modelsLeft, onModel, retryModels, setViewLook } from '../../library/store';
@@ -70,7 +73,7 @@ interface Tween { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: T
 interface St {
   eng: VizEngine;
   persp: LensCamera;
-  ortho: THREE.OrthographicCamera;
+  ortho: SeatOrtho;
   camera: THREE.Camera;
   controls: OrbitControls;
   content: THREE.Group;
@@ -125,6 +128,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const [walk, setWalk] = useState(false);
   /** 6.1: the view plays or records a film of the project. */
   const [filming, setFilming] = useState(false);
+  /** 6.1: the photo tab is open; and how the house stands for the angle that was chosen there: all of it, without its ceilings, or also without its roof (null: as the view shows it). */
+  const [shooting, setShooting] = useState(false);
+  const [posed, setPosed] = useState<null | 'whole' | 'open' | 'bare'>(null);
   const [levelShow, setLevelShow] = useState<LevelShow>('all');
   const [roofs, setRoofs] = useState(true);
   const [ceilings, setCeilings] = useState(false);
@@ -197,19 +203,37 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     env: () => envOf(viz, d.north ?? 0, night),
   });
 
+  /** 6.1: what the pictures of the project need of this view. */
+  const photo = usePhotoHost(() => st.current, {
+    angles: () => houseAngles(d, model, houseFilm(d, model, around)),
+    stand: (p) => stand(p),
+    shooting: (on) => { setShooting(on); if (!on) { setPosed(null); walkHow(st.current?.walk, how); } },
+    fade,
+    calm: () => { const s = st.current; return !s || (joinedFor.current === qKey && !s.batcher.pending && !s.outside.pending && !left.coming); },
+    lid: () => {
+      const s = st.current;
+      if (!s || cutNow) return null;
+      const here = new Set<THREE.Object3D>(s.content.children);
+      return visibleSolids(model, { levels: null, roofs: true, ceilings: true, furniture: true }).map((x) => solidObject(d, x, madeRef.current)).filter((o) => !here.has(o));
+    },
+    ground: () => dataRef.current.groundLevel,
+  });
+  /** Another field of view for the view (in the photo tab: the lens that shows as much). */
+  const lens = (fov: number) => { const s = st.current; if (!s) return; if (photo.on) photo.seen(fov); else if (s.persp.fov !== fov) { s.persp.fov = fov; s.persp.updateProjectionMatrix(); } };
+
   const setFilm = (f: BuildingData['film'], record = false) => setData((dd) => { const { film: _, ...rest } = dd; return f ? { ...rest, film: f } : rest; }, record);
   /** The film gives the view back before something else moves its camera. */
   const leaveFilm = () => { if (film.on) { film.end(); setPanel(null); } };
 
   const level = levelOf(d, levelId);
   const sorted = sortedLevels(d);
-  const closed = walk || filming;
-  const shownLevels = levelShow === 'all' || closed ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
+  const closed = walk || filming || posed === 'whole';
+  const shownLevels = levelShow === 'all' || closed || posed ? null : new Set(sorted.filter((l) => (levelShow === 'only' ? l.id === levelId : l.elevation <= level.elevation + 1)).map((l) => l.id));
   // With a horizontal cut, the levels above the active one are hidden (their floors would cover the cut).
-  const cutNow = cut && !closed;
+  const cutNow = cut && !closed && !posed;
   const levelsForView = cutNow ? new Set(sorted.filter((l) => l.elevation <= level.elevation + 1 && (levelShow !== 'only' || l.id === levelId)).map((l) => l.id)) : shownLevels;
   // 6.0: at eye level the rooms are closed (ceilings and roofs on), as they are in reality. 6.1: and all floors are there.
-  const opts = { levels: levelsForView, roofs: (roofs || closed) && !cutNow, ceilings: (ceilings || closed) && !cutNow, furniture: furniture || filming, cutZ: cutNow ? level.elevation + 1200 : undefined };
+  const opts = { levels: levelsForView, roofs: (roofs || closed || posed === 'open') && !cutNow && posed !== 'bare', ceilings: (ceilings || closed) && !cutNow && posed !== 'bare' && posed !== 'open', furniture: furniture || filming, cutZ: cutNow ? level.elevation + 1200 : undefined };
 
   // ---------- 6.1: what the engine knows of the house and of what lies outside ----------
   /** The size of the project; the garden has clear shadows too. */
@@ -221,7 +245,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   };
   /** Where the ground is cut out: for streets and for what is sunk into the garden. */
   /** Neighbours that stand in the way of the camera step aside, except for someone who walks there (all: for a picture of everything around the camera). */
-  const aside = (all = false) => { const s = st.current; s?.outside.open(s.walk.on || film.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, s.eng.shine, all); };
+  const aside = (all = false) => { const s = st.current; s?.outside.open((photo.small ? photo.small === 'foot' : s.walk.on) || film.on || dataRef.current.around?.hide === false ? null : s.camera, s.box, dataRef.current.groundLevel, s.eng.shine, all); };
   const groundNow = () => { const s = st.current, own = aroundRef.current?.own; s?.eng.setGroundCuts([...(s.outside.now?.cuts ?? []), ...(own ? landCuts(own) : [])]); };
   const lampsNow = () => {
     const s = st.current, own = aroundRef.current?.own;
@@ -242,7 +266,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     el.appendChild(canvas);
     const persp = new LensCamera(45, 1, 10, 1e7);
     persp.up.set(0, 0, 1);
-    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
+    const ortho = new SeatOrtho(-1, 1, 1, -1, -1e7, 1e7);
     ortho.up.set(0, 0, 1);
     const content = new THREE.Group(), batcher = new Batcher(content), doors = new WalkDoors(batcher, content);
     const outside = new OutsideView();
@@ -260,7 +284,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         const groundZ = (dataRef.current.groundLevel ?? 0) - 30;
         const dn = Math.min(Math.max(0, dist - R), Math.abs(cam.position.z - groundZ));
         const dT = s.walk.on ? 0 : cam.position.distanceTo(s.controls.target);
-        persp.near = s.walk.on || film.feet ? 25 : film.on ? 250 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
+        persp.near = (photo.small ? photo.small === 'foot' : s.walk.on || film.feet) ? 25 : film.on || photo.small ? 250 : dn > 0 ? Math.max(10, dn * 0.7) : Math.max(10, Math.min(dT / 60, 150));
         persp.far = Math.max(persp.near * 10, dist + reach);
         persp.updateProjectionMatrix();
       } else {
@@ -452,6 +476,8 @@ export function Building3D({ project, model, setData, levelId, compact = false }
       const wasDrag = down.drag?.moved;
       const click = Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 5;
       s.controls.enabled = !walker.on;
+      // 6.1: in the photo tab a click says what is sharp.
+      if (click && ev.type === 'pointerup' && ev.button === 0 && !down.drag?.moved && photo.click(ev)) { down = null; turned = null; return; }
       if (ruler.on) { if (click && ev.type === 'pointerup' && ev.button === 0) { ruler.move(measureAt(ev), ev.shiftKey); ruler.click(); } down = null; return; }
       if (walker.on) {
         if (!turned && click && ev.type === 'pointerup' && ev.button === 0) {
@@ -693,6 +719,21 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const tags = useMemo(() => (labels && !closed ? roomLabels(model, opts.levels) : []), [model, labels, closed, optsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { tagList.current = tags; st.current?.render(); }, [tags]);
 
+  /** 6.1: the view is moved by its own buttons: it no longer stands at an angle of the photo tab. */
+  const freely = () => { photo.leave(); setPosed(null); };
+  /** 6.1: the camera of the photo tab stands there, at once. */
+  const stand = (p: Pose) => {
+    const s = st.current;
+    if (!s) return;
+    const pos = new THREE.Vector3(...p.eye), target = new THREE.Vector3(...p.target);
+    setPosed(p.foot || p.open === 'view' ? null : p.open ?? 'whole');
+    if (p.foot) { startWalk({ pos, target }); setPreset('cam'); return; }
+    if (s.walk.on) stopWalk();
+    setProj(p.flat ? 'ortho' : 'persp'); setPreset('cam');
+    s.camera = p.flat ? s.ortho : s.persp;
+    s.controls.object = s.camera as THREE.PerspectiveCamera;
+    moveTo(pos, target, false);
+  };
   /** Moves the camera smoothly (or at once) to a position looking at a target. */
   const moveTo = (pos: THREE.Vector3, target: THREE.Vector3, smooth: boolean) => {
     const s = st.current;
@@ -711,7 +752,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const applyPreset = (v: ViewPreset, which = proj, smooth = true) => {
     const s = st.current;
     if (!s) return;
-    leaveFilm();
+    leaveFilm(); freely();
     setPreset(v);
     const { c, R } = s.bounds;
     const dir = presetDir(v);
@@ -721,7 +762,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     s.controls.object = cam;
     const el = host.current!;
     if (which === 'persp') {
-      if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+      lens(45);
       const aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
       const half = Math.min(THREE.MathUtils.degToRad(22.5), Math.atan(Math.tan(THREE.MathUtils.degToRad(22.5)) * aspect));
       moveTo(c.clone().addScaledVector(dir, (R * 0.85) / Math.sin(half)), c, smooth && !switched);
@@ -740,7 +781,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s || walk || s.camera !== s.persp) return;
     const a = THREE.MathUtils.degToRad(side - 41), dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.57).normalize(), { c, R } = s.bounds;
-    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    lens(45);
     moveTo(c.clone().addScaledVector(dir, R * 2.2 + 30000), c, true);
     setPreset('cam');
   };
@@ -754,7 +795,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const side = THREE.MathUtils.degToRad((dataRef.current.around?.side ?? -90) + 180), a = side + 0.62, dir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.6).normalize();
     // (A little towards the garden from the middle of the plot.)
     const at = new THREE.Vector3((x0 + x1) / 2 + Math.cos(side) * r * 0.16, (y0 + y1) / 2 + Math.sin(side) * r * 0.16, dataRef.current.groundLevel);
-    if (s.persp.fov !== 45) { s.persp.fov = 45; s.persp.updateProjectionMatrix(); }
+    lens(45);
     moveTo(at.clone().addScaledVector(dir, r * 2.05), at, true);
     setPreset('cam');
   };
@@ -763,7 +804,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
   const dollhouse = () => {
     const s = st.current;
     if (!s) return;
-    leaveFilm();
+    leaveFilm(); freely();
     if (walk) stopWalk();
     setRoofs(false); setCeilings(false); setCut(false); setLabels(true);
     setProj('persp');
@@ -789,13 +830,14 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     const s = st.current;
     if (!s) return;
     leaveFilm();
+    if (!at) freely();
     if (walk && !at) { stopWalk(); applyPreset(preset === 'doll' || preset === 'cam' ? 'iso' : preset, 'persp'); return; }
     setProj('persp');
     s.tween = null;
     s.camera = s.persp;
     s.controls.object = s.persp;
     s.controls.enabled = false;
-    if (s.persp.fov !== 60) { s.persp.fov = 60; s.persp.updateProjectionMatrix(); }
+    lens(60);
     if (panel === 'ruler') setPanel(null);
     // Start in the largest room of the active level, where it is seen best; without rooms, in front of the house.
     const all = goals(d, model, around);
@@ -803,7 +845,7 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setWalk(true);
     // The keys are the walk's now, not those of the button that began it.
     (document.activeElement as HTMLElement | null)?.blur();
-    setLabels(false);
+    if (!photo.on) setLabels(false);
   };
   // 6.1: the map is there now: its arrow too.
   useEffect(() => { if (walk) st.current?.walk.show(); }, [walk, model]);
@@ -845,22 +887,23 @@ export function Building3D({ project, model, setData, levelId, compact = false }
     setData((dd) => ({ ...dd, cameras: [...(dd.cameras ?? []), { id: uid(), name: `מבט ${n}`, ...v }] }));
     toast(`המבט נשמר בשם "מבט ${n}"`);
   };
+  const setCams = (fn: (c: SavedCamera[]) => SavedCamera[], record = true) => setData((dd) => ({ ...dd, cameras: fn(dd.cameras ?? []) }), record);
+  /** The light that a view was saved in. */
+  const goLight = (c: SavedCamera) => { const light = lightFrom(c, viz); if (Object.keys(light).length) setViz(light); setNight(!!c.night); };
   const goCam = (c: SavedCamera) => {
     const s = st.current;
     if (!s) return;
     const pos = new THREE.Vector3(...c.pos), target = new THREE.Vector3(...c.target);
-    const light = lightFrom(c, viz);
-    if ('hour' in light) setViz(light);
-    setNight(!!c.night);
-    if (c.eye) { startWalk({ pos, target }); if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); } setPreset('cam'); return; }
+    goLight(c);
+    if (c.eye) { startWalk({ pos, target }); lens(c.fov); setPreset('cam'); return; }
     if (walk) stopWalk();
     // A view without the roof is kept as it was saved (dollhouse).
-    if (/ללא גג/.test(c.name)) { setRoofs(false); setCeilings(false); }
+    if (c.open === 'bare' || /ללא גג/.test(c.name)) { setRoofs(false); setCeilings(false); }
     setProj('persp');
     const switched = s.camera !== s.persp;
     s.camera = s.persp;
     s.controls.object = s.persp;
-    if (s.persp.fov !== c.fov) { s.persp.fov = c.fov; s.persp.updateProjectionMatrix(); }
+    lens(c.fov);
     moveTo(pos, target, !switched);
     setPreset('cam');
   };
@@ -918,9 +961,9 @@ export function Building3D({ project, model, setData, levelId, compact = false }
         {!waiting && !hood && left.coming > 0 && <div className="models-wait" role="status"><i aria-hidden="true" />מביא את הרהיטים המפורטים…</div>}
         {!waiting && !hood && !left.coming && left.failed > 0 && <div className="models-wait" role="status">אין חיבור לרשת: חלק מהרהיטים מוצגים בצורה פשוטה.</div>}
         {error && <div className="notice warn" style={{ margin: 16, position: 'relative' }}>{Icons.warn}<span>{error}</span></div>}
-        {walk && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
+        {walk && !shooting && <WalkPad walk={() => st.current?.walk} fly={how.fly} />}
         {walk && <svg className="walk-mark" ref={markRef} aria-hidden="true" style={{ display: 'none' }}><polygon /></svg>}
-        {walk && !compact && (
+        {walk && !compact && !shooting && (
           <WalkCard
             place={{ title: placeName, sub: news.roomId && news.levelId ? levelOf(d, news.levelId).name : '' }}
             goals={places} task={news.task} settings={how} set={(x) => setHow((h) => ({ ...h, ...x }))}
@@ -955,10 +998,10 @@ export function Building3D({ project, model, setData, levelId, compact = false }
           </div>
         )}
         {!compact && panel === 'studio' && st.current && (
-          <Studio eng={st.current.eng} name={project.name} viz={viz} setViz={setViz} onClose={() => setPanel(null)} redraw={() => st.current?.render()} scene={finalScene} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} onToSheet={async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); }} />
+          <Studio onClose={() => setPanel(null)} film={{ host: film, name: project.name, film: d.film, cams, setFilm, stamp, eye: how.eye, night: nightHour(viz) }} photo={{ eng: st.current.eng, name: project.name, viz, setViz, redraw: () => st.current?.render(), scene: finalScene, host: photo, cams, setCams, light: () => lightOf(viz, night), goLight, open: closed ? undefined : posed === 'open' || posed === 'bare' ? posed : ceilings ? undefined : roofs ? 'open' : 'bare', stamp, onToSheet: async (url) => { const img = await stillForSheet(url); let to = ''; setData((dd) => { const r = addStillToSheets(dd.sheets, img, 'הדמיה', uid, (s) => ({ area: bSheetArea(s), taken: s.items.map((it) => ({ x: it.x, y: it.y, ...bItemSizeFor(dd, it) })) })); to = r.sheet.name; return { ...dd, sheets: r.sheets }; }); toast(`התמונה נוספה לגיליון "${to}". אפשר להזיז ולשנות את גודלה בלשונית הגיליונות.`); } }} />
         )}
-        {!compact && walk && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
-        {!compact && !closed && (
+        {!compact && walk && !shooting && <div className="three-hint small top walk-tip" key="tip">לחיצה על הרצפה: הולכים לשם<span className="keys"> · חיצים או W/A/S/D: הליכה</span> · גרירה: מבט מסביב{how.fly ? ' · R/F: למעלה ולמטה' : ''}<span className="keys"> · Esc: סיום</span></div>}
+        {!compact && !closed && !shooting && (
           <div className="three-hint small top" key="hint">
             גרירה: סיבוב · גלגלת/צביטה: זום · קליק ימני או שתי אצבעות: הזזה · לחיצה: בחירה · גרירת רהיט נבחר: הזזה · T: מבט על
             {selEl && <> · נבחר: {EL_LABELS[selEl.type]}</>}

@@ -3,6 +3,7 @@
 
 import { type Box, fontsReady, type Over, paintOver } from '../../film/paint';
 import type { Film } from '../../film/plan';
+import { frameBox } from './box';
 import type { FilmHost } from './filmHost';
 
 export class FilmPlayer {
@@ -67,12 +68,8 @@ export class FilmPlayer {
 
   /** The film's frame in the view: as large as it fits beside the panel, or above it. */
   get box(): Box {
-    const { clientWidth: W, clientHeight: H } = this.sheet, { panel, bar } = this.beside, a = this.host.aspect, edge = 12;
-    const s = this.sheet.getBoundingClientRect(), p = panel?.getBoundingClientRect(), low = bar ? H - (bar.getBoundingClientRect().top - s.top) : 0;
-    const fit = (x: number, y: number, w: number, h: number): Box => { const fw = Math.max(40, Math.min(w, h * a)), fh = fw / a; return { x: x + (w - fw) / 2, y: y + (h - fh) / 2, w: fw, h: fh }; };
-    if (!p?.width) return fit(0, 0, W, H);
-    const right = fit(p.right - s.left + edge, edge, W - (p.right - s.left) - 2 * edge, H - low - 2 * edge), above = fit(edge, edge, W - 2 * edge, p.top - s.top - 2 * edge);
-    return right.w > above.w ? right : above;
+    const s = this.sheet.getBoundingClientRect(), { panel, bar } = this.beside;
+    return frameBox(s, panel?.getBoundingClientRect(), bar ? s.bottom - bar.getBoundingClientRect().top : 0, this.host.aspect);
   }
 
   /** Names, title and the melting picture over the view. */

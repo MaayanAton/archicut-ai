@@ -1,0 +1,344 @@
+// 6.1: what a 3D view lends to the photo tab of the studio: its camera as the camera of a picture (a lens, upright
+// lines, the frame beside the panel), the angles to take pictures from, small pictures of them, and the distance that is
+// sharp. Afterwards the view is given back as it was.
+
+import { useRef, useState } from 'react';
+import * as THREE from 'three';
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Point3 } from '../../film/air';
+import type { Box } from '../../film/paint';
+import type { Angles } from '../../photo/angles';
+import type { VizEngine } from '../../render6/engine';
+import { fovOfLens, lensMm, type LensCamera } from '../../render6/lens';
+import type { Live } from '../../render6/live';
+import type { SeatOrtho } from '../../render6/seatOrtho';
+import { AROUND } from '../../render6/wideShadow';
+import type { WalkControl } from './walkControl';
+
+/** The shape that the field of view of a saved angle is told for, whatever the shape of its picture. */
+export const WIDE = 16 / 9;
+/** The shortest and the longest lens, mm. */
+export const MM: [number, number] = [12, 120];
+
+/** Where a picture is taken from. */
+export interface Pose {
+  eye: Point3; target: Point3; mm: number; upright: boolean;
+  /** Someone stands there (otherwise the camera goes around what it looks at). */
+  foot: boolean;
+  /** The house as the view shows it, without its ceilings, or also without its roof; missing: all of it. */
+  open?: 'view' | 'open' | 'bare';
+  /** A parallel projection. */
+  flat?: boolean;
+}
+
+/** The parts of a view's state that the photo tab uses. */
+export interface PhotoView { eng: VizEngine; persp: LensCamera; ortho: SeatOrtho; camera: THREE.Camera; controls: OrbitControls; tween: unknown; live: Live; walk: WalkControl; content: THREE.Group; outside: { group: THREE.Group }; render(): void; before(): void }
+export interface PhotoHooks {
+  angles(): Angles;
+  /** Puts the camera there, and shows the building as it is in reality (unless the pose says otherwise). */
+  stand(p: Pose): void;
+  /** The tab is open, or closed: the view makes room for it. */
+  shooting(on: boolean): void;
+  /** Darkens the picture, calls fn, and lights it again. */
+  fade(fn: () => void): void;
+  /** Is anything still on its way: models, neighbours, joined parts? */
+  calm(): boolean;
+  /** What belongs to the closed house and is not in the view now (for small pictures of it); null: these cannot be made now. */
+  lid(): THREE.Object3D[] | null;
+  /** The height of the ground around. */
+  ground(): number;
+}
+
+interface Old { fov: number }
+/** The view before the first angle was chosen. */
+interface Home { flat: boolean; pos: THREE.Vector3; target: THREE.Vector3; fov: number; zoom: number; walk: boolean; mm: number; upright: boolean }
+
+const pause = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
+const round = (v: THREE.Vector3): Point3 => [Math.round(v.x), Math.round(v.y), Math.round(v.z)];
+
+export class PhotoHost {
+  on = false;
+  /** The lens, mm (of a camera with film 36 mm wide). */
+  mm = 30;
+  aspect = WIDE;
+  /** A small picture is being taken: someone stands there (the camera comes near to walls), or not. */
+  small: null | 'foot' | 'air' = null;
+  /** The next click on the picture says what is sharp. */
+  focusing: ((m: number) => void) | null = null;
+  private box: Box | null = null; private size = { w: 1, h: 1 };
+  private zoom = 1;
+  private old: Old | null = null;
+  /** A picture is being made with the view's own camera. */
+  private held = false;
+  private home: Home | null = null;
+  private readonly view: () => PhotoView | null;
+  private readonly hooks: PhotoHooks;
+
+  constructor(view: () => PhotoView | null, hooks: PhotoHooks) { this.view = view; this.hooks = hooks; }
+
+  get eng(): VizEngine { return this.view()!.eng; }
+  angles(): Angles { return this.hooks.angles(); }
+  /** The view shows a parallel projection: there is no lens, and no place of the camera. */
+  get flat(): boolean { const v = this.view(); return !!v && v.camera === v.ortho; }
+  /** Someone stands at the camera. */
+  get foot(): boolean { return !!this.view()?.walk.on; }
+  get upright(): boolean { return !!this.view()?.persp.upright; }
+  set upright(on: boolean) { const v = this.view(); if (v) { v.persp.upright = on; this.fit(); } }
+
+  // ---------------------------------------------------------------- coming and going
+
+  begin() {
+    const v = this.view();
+    if (!v || this.on) return;
+    this.on = true;
+    this.old = { fov: v.persp.fov };
+    this.seen(v.persp.fov);
+    this.hooks.shooting(true);
+  }
+
+  /** The view gets its own camera back; if an angle was chosen, the view is the one it was before. */
+  end() {
+    const v = this.view(), { old } = this;
+    if (!this.on) return;
+    this.on = false; this.old = null; this.box = null; this.focusing = null; this.small = null;
+    this.hooks.shooting(false);
+    if (!v || !old) { this.home = null; return; }
+    const { persp: p, ortho: o } = v;
+    p.upright = false; p.seat.x = p.seat.y = 0; p.fov = old.fov; p.updateProjectionMatrix();
+    o.seat.x = o.seat.y = 0; o.zoom /= this.zoom; this.zoom = 1; o.updateProjectionMatrix();
+    this.back();
+    v.render();
+  }
+  /** To the view as it was before the first angle was chosen. */
+  back() {
+    const v = this.view(), { home: h } = this;
+    this.home = null;
+    if (!v || !h) return;
+    v.tween = null;
+    this.hooks.stand({ eye: [h.pos.x, h.pos.y, h.pos.z], target: [h.target.x, h.target.y, h.target.z], mm: h.mm, upright: h.upright, foot: h.walk, open: 'view', flat: h.flat });
+    if (h.flat) { v.ortho.zoom = h.zoom * this.zoom; v.ortho.updateProjectionMatrix(); }
+    if (this.on) { if (this.old) this.old.fov = h.fov; this.mm = h.mm; v.persp.upright = h.upright; this.fit(); } else { v.persp.fov = h.fov; v.persp.updateProjectionMatrix(); }
+    v.eng.arrive();
+    v.render();
+  }
+  /** The view is moved by something else (a button for the directions, a saved camera): it is this one that stays. */
+  leave() { this.home = null; }
+
+  // ---------------------------------------------------------------- the lens and the frame
+
+  /** The lens that shows in the picture what a whole view with this field of view (degrees, upright) shows. */
+  seen(fov: number) {
+    const v = this.view();
+    if (!v) return;
+    const { clientWidth: W, clientHeight: H } = v.eng.canvas, a = W && H ? W / H : WIDE, k = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.min(1, a / WIDE);
+    this.mm = lensMm(THREE.MathUtils.radToDeg(2 * Math.atan(k)), WIDE);
+    if (this.old) this.old.fov = fov;
+    this.fit();
+  }
+
+  /** The frame lies there in the view (px), for a picture of this shape. */
+  frame(box: Box, w: number, h: number, aspect: number) { this.box = box; this.size = { w, h }; this.aspect = aspect; this.fit(); }
+
+  /** The camera of the view, so that the frame shows what the lens sees. */
+  fit() {
+    const v = this.view(), { box: b, size: { w, h } } = this;
+    if (!v || !this.on || !b || v.eng.busy || this.held) return;
+    const { persp: p, ortho: o } = v, x = (2 * (b.x + b.w / 2)) / w - 1, y = 1 - (2 * (b.y + b.h / 2)) / h;
+    p.fov = THREE.MathUtils.radToDeg(2 * Math.atan((Math.tan(THREE.MathUtils.degToRad(fovOfLens(this.mm, this.aspect) / 2)) * h) / b.h));
+    p.seat.x = o.seat.x = x; p.seat.y = o.seat.y = y;
+    p.updateProjectionMatrix();
+    // (A parallel view: what the whole view showed is in the frame.)
+    const k = Math.min(b.h / h, b.w / w);
+    o.zoom *= k / this.zoom; this.zoom = k;
+    o.updateProjectionMatrix();
+    v.render();
+  }
+
+  /** Calls fn with the camera of the picture itself: without the view around it. */
+  async framed<T>(fn: (cam: THREE.PerspectiveCamera | THREE.OrthographicCamera) => Promise<T>): Promise<T> {
+    this.held = true;
+    try { return await this.bare(fn); } finally { this.held = false; this.fit(); }
+  }
+  private async bare<T>(fn: (cam: THREE.PerspectiveCamera | THREE.OrthographicCamera) => Promise<T>): Promise<T> {
+    const v = this.view()!, { persp: p, ortho: o } = v, A = this.aspect;
+    if (v.camera !== o) {
+      const keep = { fov: p.fov, x: p.seat.x, y: p.seat.y };
+      p.fov = fovOfLens(this.mm, A); p.seat.x = p.seat.y = 0; p.updateProjectionMatrix();
+      try { return await fn(p); } finally { p.fov = keep.fov; p.seat.x = keep.x; p.seat.y = keep.y; p.updateProjectionMatrix(); }
+    }
+    const keep = [o.left, o.right, o.top, o.bottom, o.seat.x, o.seat.y], b = this.box, part = b ? b.h / this.size.h : 1, half = ((o.top - o.bottom) / 2) * part;
+    o.top = half; o.bottom = -half; o.right = half * A; o.left = -half * A; o.seat.x = o.seat.y = 0; o.updateProjectionMatrix();
+    try { return await fn(o); } finally { [o.left, o.right, o.top, o.bottom, o.seat.x, o.seat.y] = keep; o.updateProjectionMatrix(); }
+  }
+
+  // ---------------------------------------------------------------- where the camera is
+
+  /** To an angle. */
+  choose(a: Pose, then?: () => void) {
+    const v = this.view();
+    if (!v || !this.on) return;
+    this.home ??= { flat: v.camera === v.ortho, pos: v.camera.position.clone(), target: v.walk.on ? this.ahead(v, 3000) : v.controls.target.clone(), fov: this.old!.fov, zoom: v.ortho.zoom / this.zoom, walk: v.walk.on, mm: this.mm, upright: v.persp.upright };
+    this.hooks.fade(() => {
+      if (!this.on) return;
+      v.tween = null;
+      this.hooks.stand(a);
+      const { who } = v.walk;
+      // One who takes pictures stands between the furniture, and keeps the camera at its height.
+      if (v.walk.on) { who.things = false; who.eye = Math.max(200, Math.min(6000, a.eye[2] - who.feet.z)); }
+      this.mm = Math.max(MM[0], Math.min(MM[1], a.mm));
+      v.persp.upright = a.upright;
+      this.fit();
+      v.eng.arrive();
+      v.render();
+      then?.();
+    });
+  }
+  /** An angle was chosen: there is another view to go back to. */
+  get away(): boolean { return !!this.home; }
+
+  private ahead(v: PhotoView, by: number) { return v.persp.position.clone().addScaledVector(v.persp.getWorldDirection(new THREE.Vector3()), by); }
+
+  /** The camera as it is now. */
+  pose(): Pose | null {
+    const v = this.view();
+    if (!v || v.camera === v.ortho) return null;
+    const foot = v.walk.on;
+    return { eye: round(v.persp.position), target: round(foot ? this.ahead(v, 3000) : v.controls.target), mm: this.mm, upright: v.persp.upright, foot };
+  }
+
+  /** A step of the camera, mm: to its right, ahead, and up. */
+  step(right: number, ahead: number, up: number) {
+    const v = this.view();
+    if (!v || !this.on) return;
+    v.tween = null;
+    const { who } = v.walk, cam = v.camera;
+    if (v.walk.on) {
+      v.walk.stop();
+      const c = Math.cos(who.yaw), s = Math.sin(who.yaw), q = who.world && (right || ahead) ? who.world.step(who.feet, c * ahead + s * right, s * ahead - c * right, false) : who.feet;
+      const eye = Math.max(150, Math.min(8000, who.eye + up));
+      who.place({ x: q.x, y: q.y, z: q.z + eye }, who.yaw, who.pitch);
+      who.feet = { ...q }; who.eye = eye;
+      v.walk.show();
+      return;
+    }
+    const f = cam.getWorldDirection(new THREE.Vector3()).setZ(0);
+    if (f.lengthSq() < 1e-6) f.set(0, 1, 0).applyQuaternion(cam.quaternion).setZ(0);
+    f.normalize();
+    const by = new THREE.Vector3(f.y * right + f.x * ahead, -f.x * right + f.y * ahead, up);
+    cam.position.add(by);
+    // (Up and down the camera keeps looking at the same place.)
+    v.controls.target.add(by.setZ(0));
+    v.controls.update();
+    v.render();
+  }
+  /** Height of the camera over the floor or the ground below it, mm. */
+  get height(): number {
+    const v = this.view();
+    if (!v) return 0;
+    return v.walk.on ? v.walk.who.eyes - v.walk.who.feet.z : v.persp.position.z - this.hooks.ground();
+  }
+
+  // ---------------------------------------------------------------- what is sharp
+
+  /** How far in front of the camera the thing is that is seen there (x, y: parts of the view), m; null: the sky. */
+  sharpAt(x: number, y: number): number | null {
+    const v = this.view();
+    if (!v) return null;
+    const ray = new THREE.Raycaster(), cam = v.camera;
+    ray.layers.enable(AROUND);
+    cam.updateMatrixWorld();
+    ray.setFromCamera(new THREE.Vector2(2 * x - 1, 1 - 2 * y), cam);
+    const hit = ray.intersectObjects([v.content, v.outside.group], true).find((h) => !h.object.userData.mark)?.point;
+    const { origin: o, direction: d } = ray.ray, down = d.z < -1e-3 ? (this.hooks.ground() - o.z) / d.z : Infinity, p = hit && hit.distanceTo(o) < down ? hit : Number.isFinite(down) && down > 0 ? o.clone().addScaledVector(d, down) : null;
+    return p && -p.applyMatrix4(cam.matrixWorldInverse).z / 1000;
+  }
+  /** A click on the view (px of the page). True: it was meant for the picture. */
+  click(ev: { clientX: number; clientY: number }): boolean {
+    const v = this.view(), f = this.focusing;
+    if (!v || !this.on || !f) return false;
+    const r = v.eng.canvas.getBoundingClientRect(), m = this.sharpAt((ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height);
+    if (m !== null) f(Math.max(0.3, Math.round(m * 100) / 100));
+    return true;
+  }
+
+  // ---------------------------------------------------------------- small pictures
+
+  /**
+   * Small pictures of angles (w × h), one after the other while the view rests; each is handed over when it is there.
+   * The picture of the view lies over it meanwhile. Ends when stop() says so, or when someone moves the view.
+   */
+  async pictures(list: { key: string; pose: Pose }[], w: number, h: number, got: (key: string, c: HTMLCanvasElement) => void, stop: () => boolean): Promise<void> {
+    const todo = [...list];
+    // (The light of the rooms first, but nobody waits for it forever.)
+    const dark = performance.now() + 25_000;
+    for (let wait = 60; todo.length && !stop(); wait = 120) {
+      await pause(wait);
+      const v = this.view();
+      if (stop() || !v || !this.on) return;
+      if (document.hidden || v.eng.busy || !v.live.calm || !this.hooks.calm() || (v.eng.lighting && performance.now() < dark)) continue;
+      const lid = this.hooks.lid();
+      if (!lid) continue;
+      await this.series(v, lid, todo, w, h, got, stop);
+    }
+  }
+
+  private async series(v: PhotoView, lid: THREE.Object3D[], todo: { key: string; pose: Pose }[], w: number, h: number, got: (key: string, c: HTMLCanvasElement) => void, stop: () => boolean) {
+    const { eng, persp: p, live } = v, { canvas } = eng, more = new THREE.Group();
+    more.add(...lid);
+    // (Its programs are made beside the work, as for everything that is new in a view.)
+    if (lid.length) for (let i = 0; i < 100 && !eng.ahead(more); i++) { await pause(50); if (stop() || this.view() !== v) return; }
+    if (!live.calm || eng.busy) return;
+    const cover = document.createElement('canvas');
+    cover.className = 'photo-cover'; cover.width = canvas.width; cover.height = canvas.height;
+    cover.getContext('2d')!.drawImage(canvas, 0, 0);
+    canvas.parentElement!.appendChild(cover);
+    const old = { cam: v.camera, pos: p.position.clone(), q: p.quaternion.clone(), fov: p.fov, up: p.upright, x: p.seat.x, y: p.seat.y }, { asked } = live;
+    const back = () => { v.camera = old.cam; p.position.copy(old.pos); p.quaternion.copy(old.q); p.fov = old.fov; p.upright = old.up; p.seat.x = old.x; p.seat.y = old.y; p.updateProjectionMatrix(); this.small = null; if (more.parent) { more.removeFromParent(); eng.touchShadows(); } eng.busy = false; eng.arrive(); };
+    try {
+      while (todo.length && !stop() && this.on && live.asked === asked && this.view() === v) {
+        const { key, pose: a } = todo[0], W = canvas.clientWidth, H = canvas.clientHeight, A = w / h, part = Math.min(1, (A * H) / W);
+        if (!a.open && lid.length && !more.parent) { eng.scene.add(more); eng.touchShadows(); }
+        if (a.open && more.parent) { more.removeFromParent(); eng.touchShadows(); }
+        eng.busy = true;
+        this.small = a.foot ? 'foot' : 'air';
+        v.camera = p; p.up.set(0, 0, 1);
+        p.position.set(...a.eye); p.lookAt(...a.target); p.upright = a.upright; p.seat.x = p.seat.y = 0;
+        // The picture is the middle of the view, all of its width or all of its height.
+        const fov = fovOfLens(a.mm, A), fh = part < 1 ? 1 : W / H / A;
+        p.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) / fh));
+        p.updateProjectionMatrix();
+        eng.arrive();
+        v.before();
+        eng.renderQuick(Math.min(1, Math.max(0.3, (1.5 * h) / (canvas.height * fh))));
+        const c = document.createElement('canvas'), sh = canvas.height * fh, sw = sh * A;
+        c.width = w; c.height = h;
+        const g = c.getContext('2d')!;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 0, 0, w, h);
+        todo.shift();
+        got(key, c);
+        back();
+        eng.busy = true;
+        await pause(0);
+      }
+    } finally {
+      back();
+      this.fit();
+      live.request();
+      // (Until the view has drawn itself again.)
+      for (let i = 0; i < 60 && !live.shown; i++) await pause(16);
+      cover.remove();
+    }
+  }
+}
+
+/** The photo host of a view, for as long as the view is there. */
+export function usePhotoHost(view: () => PhotoView | null, hooks: PhotoHooks): PhotoHost {
+  const now = useRef(hooks);
+  now.current = hooks;
+  const [host] = useState(() => new PhotoHost(view, {
+    angles: () => now.current.angles(), stand: (p) => now.current.stand(p), shooting: (on) => now.current.shooting(on), fade: (fn) => now.current.fade(fn),
+    calm: () => now.current.calm(), lid: () => now.current.lid(), ground: () => now.current.ground(),
+  }));
+  return host;
+}

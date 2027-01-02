@@ -182,9 +182,13 @@ export class Live {
     listen();
   }
 
+  /** How often the view was asked to be drawn again: someone moves it, or something in it is another. */
+  asked = 0;
+
   /** The view changed: draw it again. */
   request() {
     const now = performance.now();
+    this.asked++;
     // One click often changes two or three things in a row: that is not yet a movement.
     if (!this.wanted) { this.run = now - this.changed < Math.max(STREAM, this.lag * 1.5) ? this.run + 1 : 0; if (this.run >= 3) this.moving = true; }
     this.changed = this.touched = now;
@@ -197,6 +201,9 @@ export class Live {
 
   /** The picture that was asked for is there, with everything the level has. */
   get calm() { return !this.wanted && !this.moving && this.sharp && !this.held; }
+
+  /** What was asked for last is on the screen, perhaps not yet with everything. */
+  get shown() { return !this.wanted; }
 
   /** Someone is at the view (the pointer moves over it). */
   touch() { this.touched = performance.now(); }

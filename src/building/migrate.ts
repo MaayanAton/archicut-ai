@@ -315,6 +315,8 @@ export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']>
     for (const [k, lo, hi] of [['focus', 0.1, 500], ['blur', 0, 2], ['exposure', -3, 3], ['contrast', -1, 1], ['warmth', -1, 1]] as const) if (k in cam) { if (isNum(cam[k])) cam[k] = Math.max(lo, Math.min(hi, cam[k])); else delete cam[k]; }
     if ('upright' in cam && cam.upright !== true) delete cam.upright;
     if ('aspect' in cam && !(isStr(cam.aspect) && cam.aspect.length <= 12)) delete cam.aspect;
+    if ('open' in cam && cam.open !== 'open' && cam.open !== 'bare') delete cam.open;
+    if ('pic' in cam && !(isStr(cam.pic) && cam.pic.length <= 40_000 && /^data:image\/(webp|jpeg|png);base64,[\w+/=]+$/.test(cam.pic))) delete cam.pic;
     out.push(cam as unknown as NonNullable<BuildingData['cameras']>[number]);
   }
   return out;

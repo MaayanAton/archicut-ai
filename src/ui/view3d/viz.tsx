@@ -81,9 +81,11 @@ export const BY_HOUR = { sunAz: undefined, sunAlt: undefined };
 /** The light of a view, kept with a saved camera, and back. */
 export const lightOf = (s: VizState, night: boolean): Pick<SavedCamera, 'hour' | 'landscape' | 'night' | 'sunAz' | 'sunAlt'> => ({ hour: s.hour, landscape: s.landscape, ...(night ? { night } : {}), ...(sunByHand(s) ? { sunAz: s.sunAz, sunAlt: s.sunAlt } : {}) });
 export function lightFrom(c: SavedCamera, now: VizState): Partial<VizState> {
-  if (c.hour === undefined && !c.landscape && c.sunAz === undefined) return {};
+  // 6.1: the exposure and the colours that the photo tab keeps with an angle.
+  const own = Object.fromEntries((['exposure', 'contrast', 'warmth'] as const).flatMap((k) => (c[k] === undefined ? [] : [[k, c[k]]]))) as Partial<VizState>;
+  if (c.hour === undefined && !c.landscape && c.sunAz === undefined) return own;
   const v = vizFrom({ hour: c.hour ?? now.hour, landscape: c.landscape ?? now.landscape, sunAz: c.sunAz, sunAlt: c.sunAlt }, now.landscape);
-  return { hour: v.hour, landscape: v.landscape, sunAz: v.sunAz, sunAlt: v.sunAlt };
+  return { hour: v.hour, landscape: v.landscape, sunAz: v.sunAz, sunAlt: v.sunAlt, ...own };
 }
 
 /** Night: two and a half hours after sunset. */
