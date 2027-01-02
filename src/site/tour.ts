@@ -153,6 +153,13 @@ function buried(model: SiteModel, a: Place, b: Place): boolean {
 
 /** Streets and paths a walk can begin on. */
 const WALKWAYS = new Set(['road', 'street-shared', 'path', 'path-stepping']);
+/** The place where a walk through a site begins. */
+export const START: Goal = { id: 'start', kind: 'place', levelId: null, name: 'תחילת הסיור' };
+/** All places one can go to in a site, in groups, with its beginning. */
+export function sitePlaces(model: SiteModel): { levelId: string | null; name: string; list: Goal[] }[] {
+  const l = siteGoals(model);
+  return l.length ? [{ ...l[0], list: [START, ...l[0].list] }, ...l.slice(1)] : [{ levelId: 'places', name: 'באתר', list: [START] }];
+}
 /** Where a walk begins: on the street or path nearest to the middle of the south edge, looking along it into the site; else at that edge, looking north. */
 export function siteStart(model: SiteModel, w = siteWorld(model)): Stand {
   const dom = model.terrain.domain, from = v2((dom.minX + dom.maxX) / 2, dom.minY + 1500), mid = v2((dom.minX + dom.maxX) / 2, (dom.minY + dom.maxY) / 2), net = model.terrain.streets;

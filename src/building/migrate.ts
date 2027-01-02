@@ -4,6 +4,7 @@
 import { cleanLight } from './light';
 import { v2, type Vec2 } from '../geometry/vec';
 import { repairSinks } from './place';
+import { cleanFilm } from '../film/data';
 import { cleanMeasures } from '../measure/model';
 
 const ROOF_FORM_IDS = new Set(['flat', 'shed', 'gable', 'hip', 'pyramid', 'spire', 'cone', 'dome', 'vault', 'multi', 'butterfly', 'free']);
@@ -265,6 +266,7 @@ export function migrateBuilding(raw: unknown, newId: () => string): { data: Buil
   // 6.0: view settings, saved cameras, the plan image under the drawing and design alternatives (all optional).
   if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
   if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
+  if ('film' in raw) { const f = cleanFilm(raw.film); if (f) data.film = f; else delete data.film; }
   if ('underlay' in raw) {
     const u = raw.underlay;
     if (isObj(u) && isStr(u.imageId) && isStr(u.levelId) && isNum(u.x) && isNum(u.y) && isNum(u.scale) && u.scale > 0)
@@ -308,7 +310,12 @@ export function cleanCameras(raw: unknown): NonNullable<BuildingData['cameras']>
   const out: NonNullable<BuildingData['cameras']> = [];
   for (const x of Array.isArray(raw) ? raw : []) {
     if (!isObj(x) || typeof x.id !== 'string' || !tri(x.pos) || !tri(x.target)) continue;
-    out.push({ ...(x as object), id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 } as NonNullable<BuildingData['cameras']>[number]);
+    const cam: Record<string, unknown> = { ...x, id: String(x.id), name: isStr(x.name) ? x.name : 'מבט', fov: isNum(x.fov) ? Math.max(10, Math.min(120, x.fov)) : 50 };
+    // 6.1: what the photo mode keeps with a view.
+    for (const [k, lo, hi] of [['focus', 0.1, 500], ['blur', 0, 2], ['exposure', -3, 3], ['contrast', -1, 1], ['warmth', -1, 1]] as const) if (k in cam) { if (isNum(cam[k])) cam[k] = Math.max(lo, Math.min(hi, cam[k])); else delete cam[k]; }
+    if ('upright' in cam && cam.upright !== true) delete cam.upright;
+    if ('aspect' in cam && !(isStr(cam.aspect) && cam.aspect.length <= 12)) delete cam.aspect;
+    out.push(cam as unknown as NonNullable<BuildingData['cameras']>[number]);
   }
   return out;
 }

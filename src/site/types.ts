@@ -156,6 +156,8 @@ export interface SiteData {
   viz?: import('../building/types').VizData;
   /** 6.0: saved cameras of the 3D view (optional). */
   cameras?: import('../building/types').SavedCamera[];
+  /** 6.1: the film of the project (film/). */
+  film?: import('../building/types').FilmData;
   /** 6.1: the unit of lengths (metres when absent), the measurements in the plan and the sections, and whether they are drawn. */
   units?: 'cm';
   measures?: import('../measure/model').Measure[];

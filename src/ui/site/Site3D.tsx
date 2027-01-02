@@ -30,7 +30,7 @@ import { useSiteUi } from './siteUi';
 import { SiteAround } from './SiteAround';
 import { useSiteOutside } from './useSiteOutside';
 import type { ProRequest } from '../view3d/proStore';
-import { planSiteTour, siteGoals, siteStand, siteStart, siteWhere, siteWorld } from '../../site/tour';
+import { planSiteTour, siteGoals, sitePlaces, siteStand, siteStart, siteWhere, siteWorld, START } from '../../site/tour';
 import type { Goal } from '../../building/tour';
 import { setBuildingLook } from '../../building/three';
 import { onTextureLoaded, setTextureQuality } from '../../materials/three';
@@ -91,7 +91,6 @@ const PRESETS: { v: ViewPreset; label: string }[] = [
 
 const WORDS: WalkWords = { go: 'מעבר אל מקום', tour: 'סיור מודרך בין המקומות המעניינים', things: 'עצירה ליד ספסלים ומתקנים', speeds: [{ v: 1.4, label: 'הליכה' }, { v: 3.5, label: 'ריצה' }, { v: 8, label: 'אופניים' }] };
 type PrismPrim = Extract<Prim, { t: 'prism' }>;
-const START: Goal = { id: 'start', kind: 'place', levelId: null, name: 'תחילת הסיור' };
 const NOWHERE: WalkNews = { levelId: null, roomId: null, task: null };
 
 type Panel = null | 'env' | 'cams' | 'studio' | 'ruler';
@@ -688,7 +687,7 @@ export function Site3D({ project, model, setData, compact = false }: { project: 
   };
 
   // 6.1: where one can walk to, and the map of the site.
-  const places = useMemo(() => { if (!walk) return []; const l = siteGoals(model); return l.length ? [{ ...l[0], list: [START, ...l[0].list] }, ...l.slice(1)] : [{ levelId: 'places', name: 'באתר', list: [START] }]; }, [walk, model]);
+  const places = useMemo(() => (walk ? sitePlaces(model) : []), [walk, model]);
   const spots = useMemo(() => (walk ? siteGoals(model).flatMap((l) => l.list) : []), [walk, model]);
   const lots = useMemo(() => d.elements.flatMap((e) => (e.kind === 'lot' && e.geom.type === 'area' ? [e.geom.pts] : [])), [d.elements]);
   const goTo = (g: Goal) => { if (!st.current?.walk.go(g)) toast('אין כרגע מקום לעמוד בו שם.'); };

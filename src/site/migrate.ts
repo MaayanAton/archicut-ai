@@ -7,6 +7,7 @@ import { v2 } from '../geometry/vec';
 import { DEFAULT_LAYERS, isKnownKind, lib } from './library';
 import { SITE_SCHEMA, type SheetInfo, type SiteData, type SiteElement, type SiteLayer, type TerrainData } from './types';
 import { cleanCameras, cleanViz } from '../building/migrate';
+import { cleanFilm } from '../film/data';
 import { cleanMeasures } from '../measure/model';
 
 export const emptyInfo = (): SheetInfo => ({ projectTitle: '', student: '', course: '', lecturer: '', institution: '', date: '', sheetNo: '' });
@@ -107,6 +108,7 @@ export function migrateSite(raw: unknown): { data: SiteData; dropped: number } {
   // 6.0: view settings and saved cameras of the 3D view (optional).
   if ('viz' in raw) { const v = cleanViz(raw.viz); if (v) data.viz = v; else delete data.viz; }
   if ('cameras' in raw) { const cs = cleanCameras(raw.cameras); if (cs.length) data.cameras = cs; else delete data.cameras; }
+  if ('film' in raw) { const f = cleanFilm(raw.film); if (f) data.film = f; else delete data.film; }
   // 6.1: the unit of lengths, and measurements.
   if ('units' in raw && raw.units !== 'cm') delete data.units;
   if ('measures' in raw) {

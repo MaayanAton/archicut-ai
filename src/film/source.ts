@@ -1,0 +1,129 @@
+// 6.1: what there is to film in a project: its places, its saved views, and the air around it; and how the stops that
+// someone chose (or that an automatic tour proposes) become places for the camera.
+
+import { type Vec2, v2 } from '../geometry/vec';
+import type { BuildingModel } from '../building/model';
+import type { Outside } from '../building/outside';
+import { entrance, type Goal, goals, planTour, type Stand, standAt, type TourPart } from '../building/tour';
+import type { BuildingData, FilmStop, SavedCamera } from '../building/types';
+import type { WalkWorld } from '../building/walk';
+import { houseWorld } from '../building/walkOut';
+import { linAt, primTop } from '../site/prims';
+import type { SiteModel } from '../site/section';
+import { type Nearby, planSiteTour, sitePlaces, siteStand, START, siteStart, siteWorld } from '../site/tour';
+import { Air, airOf, type Point3, type Whole } from './air';
+import { roomUseOf, type RoomUse } from '../building/roomUse';
+import { STAY } from './data';
+import type { Stop } from './plan';
+
+export interface FilmSource {
+  world: WalkWorld; air: Air; whole: Whole | null;
+  /** Places to choose from, in groups. */
+  places: { name: string; list: Goal[] }[];
+  stand(g: Goal, n: number): Stand | null;
+  /** The guided tour (made when it is asked for). */
+  tour(): TourPart[];
+}
+
+const around = (pts: Vec2[]) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); return { c: v2((x0 + x1) / 2, (y0 + y1) / 2), r: Math.hypot(x1 - x0, y1 - y0) / 2 }; };
+
+export function houseFilm(d: BuildingData, m: BuildingModel, out: Outside | null): FilmSource {
+  const world = houseWorld(d, m, out), ground = d.groundLevel ?? 0, pts = m.levels.flatMap((l) => l.gross.flat());
+  let top = ground + 2600;
+  for (const s of m.solids) if (s.type !== 'furniture') for (const p of s.prims) top = Math.max(top, p.t === 'prism' ? Math.max(...p.poly.map((q) => linAt(p.z1, q))) : p.z1);
+  return {
+    world, air: airOf(m.solids, [out?.own, out?.around?.model].flatMap((x) => x ?? []), () => ground),
+    whole: pts.length ? { ...around(pts), ground, top, front: entrance(d, m)?.out ?? v2(0, -1) } : null,
+    places: goals(d, m, out).map((g) => ({ name: g.name, list: g.list })),
+    stand: (g, n) => standAt(d, m, world, g, n, out),
+    tour: () => planTour(d, m, world, out),
+  };
+}
+
+export function siteFilm(model: SiteModel, near: Nearby | null): FilmSource {
+  const world = siteWorld(model, near), z = (x: number, y: number) => model.terrain.z(v2(x, y)), dom = model.terrain.domain, high: Vec2[] = [];
+  let top = -Infinity, ground = Infinity;
+  for (const { s } of model.items) for (const p of s.prims) {
+    if (p.role === 'void' || p.t === 'sheet') continue;
+    const c = p.t === 'prism' ? p.poly[0] : p.c, g = model.terrain.z(c), h = primTop(p);
+    if (h - g < 1200) continue;
+    top = Math.max(top, h); ground = Math.min(ground, g);
+    if (p.t === 'prism') high.push(...p.poly); else high.push(v2(c.x - p.r, c.y - p.r), v2(c.x + p.r, c.y + p.r));
+  }
+  const all = high.length > 2 ? around(high) : around([v2(dom.minX, dom.minY), v2(dom.maxX, dom.maxY)]), g = Number.isFinite(ground) ? ground : z(all.c.x, all.c.y), start = siteStart(model, siteWorld(model)), l = Math.hypot(start.place.x - all.c.x, start.place.y - all.c.y) || 1;
+  return {
+    world, air: airOf([], [model, near?.around.model].flatMap((x) => x ?? []), z),
+    whole: { ...all, r: Math.max(6000, all.r), ground: g, top: Math.max(g + 3000, top), front: v2((start.place.x - all.c.x) / l, (start.place.y - all.c.y) / l) },
+    places: sitePlaces(model),
+    stand: (q, n) => (q.id === START.id ? start : siteStand(model, q, n)),
+    tour: () => planSiteTour(model),
+  };
+}
+
+/** The whole project from above: as low as it can still be seen over what stands around it. */
+export function fromAbove(w: Whole, air: Air, fov = 45): { eye: Point3; target: Point3; fov: number } {
+  const half = Math.max(w.r, (w.top - w.ground) * 0.7) + 1500, dist = half / Math.sin((fov * Math.PI) / 360), target: Point3 = [w.c.x, w.c.y, w.ground + (w.top - w.ground) * 0.35], from = Math.atan2(w.front.y, w.front.x);
+  let best: { eye: Point3; seen: number } | null = null;
+  for (const up of [30, 38, 46, 55]) for (const turn of [0.55, -0.55, 0.15]) {
+    const a = from + turn, h = (up * Math.PI) / 180, eye: Point3 = [w.c.x + Math.cos(a) * Math.cos(h) * dist, w.c.y + Math.sin(a) * Math.cos(h) * dist, target[2] + Math.sin(h) * dist];
+    // How much of the way to the house is free (the last part of it is the house itself).
+    let n = 0;
+    const free = 1 - Math.min(0.9, half / dist);
+    for (let i = 0; i < 24; i++) { const k = (i / 24) * free; if (air.free(eye[0] + (target[0] - eye[0]) * k, eye[1] + (target[1] - eye[1]) * k, eye[2] + (target[2] - eye[2]) * k, 300)) n++; }
+    if (n === 24) return { eye, target, fov };
+    if (!best || n > best.seen) best = { eye, seen: n };
+  }
+  return { eye: best!.eye, target, fov };
+}
+
+/** What a short film shows first of all. */
+const WORTH: Partial<Record<RoomUse, number>> = { living: 10, kitchen: 8, dining: 7, bedroom: 6, balcony: 5, bath: 4, kids: 3.5, office: 3, hall: 1.5, other: 1, wc: 0 };
+const MOST = 6;
+
+/**
+ * The stops of an automatic film. full: from above, then the whole guided tour on foot. Otherwise a short one: from
+ * above to the front, then the main places one after the other, each melting into the next, and the garden.
+ */
+export function autoStops(src: FilmSource, full = false): FilmStop[] {
+  const above: FilmStop[] = src.whole ? [{ k: 'air', stay: 2.5 }] : [], tour = src.tour().flatMap((p) => p.stops), times = new Map<string, number>();
+  if (full) return [...above, ...tour.map((s): FilmStop => { const n = times.get(s.id) ?? 0; times.set(s.id, n + 1); return { k: 'goal', id: s.id, ...(n ? { n } : {}), stay: Math.round(s.stay * 2) / 2 }; })];
+  const once = tour.filter((s, i) => tour.findIndex((q) => q.id === s.id) === i), site = once.some((s) => s.kind === 'place');
+  const worth = (s: (typeof once)[number]) => (site ? s.stay : s.kind === 'balcony' ? WORTH.balcony! : (WORTH[roomUseOf(s.name)] ?? 1) + s.stay / 10), within = once.filter((s) => s.kind === 'room' || s.kind === 'balcony' || (s.kind === 'place' && s.id !== START.id));
+  const main = new Set([...within].sort((a, b) => worth(b) - worth(a)).filter((s, i, all) => worth(s) > 0.6 && (roomUseOf(s.name) !== 'bath' || all.findIndex((q) => roomUseOf(q.name) === 'bath') === i)).slice(0, MOST).map((s) => s.id));
+  // (First from the street or the front, whichever the tour begins with; then the others that were chosen, in its order.)
+  const goes = once.filter((s) => main.has(s.id) || s.kind === 'front' || s.kind === 'street' || s.kind === 'garden' || s.id === START.id);
+  return [...above, ...goes.map((s, i): FilmStop => (main.has(s.id) || s.kind === 'garden' ? { k: 'goal', id: s.id, stay: 4.5, join: 'melt' } : i ? { k: 'goal', id: s.id, stay: 3.5, join: 'melt' } : { k: 'goal', id: s.id, stay: 2 }))];
+}
+/** A film through the saved views, in their order. (Views into the open house are not part of a film.) */
+export const camStops = (cams: SavedCamera[]): FilmStop[] => cams.filter((c) => !/ללא גג/.test(c.name)).map((c) => ({ k: 'cam', id: c.id, stay: 2.5 }));
+
+/** The name of a stop in the list. '': it is no longer there. */
+export function stopName(s: FilmStop, src: FilmSource, cams: SavedCamera[]): string {
+  if (s.k === 'air') return 'מבט מלמעלה';
+  if (s.k === 'round') return 'הקפה מסביב';
+  if (s.k === 'cam') return cams.find((c) => c.id === s.id)?.name ?? '';
+  const g = src.places.flatMap((p) => p.list).find((x) => x.id === s.id);
+  return g ? g.name + (s.n ? ' (מצד שני)' : '') : '';
+}
+
+/** The stops as places for the camera. What is no longer in the project is left out. */
+export function toStops(list: FilmStop[], src: FilmSource, cams: SavedCamera[], o: { names?: boolean; pause?: number; hours?: boolean } = {}): Stop[] {
+  const all = src.places.flatMap((p) => p.list);
+  return list.flatMap((s, i): Stop[] => {
+    // (A place that only melts in and out again would not be seen at all without a stay.)
+    const k = o.pause ?? 1, stay = s.k === 'round' ? s.stay ?? STAY.round : (s.stay ?? STAY[s.k]) * (s.join === 'melt' && s.k === 'goal' ? Math.max(0.6, k) : k), id = `${i}`, by = s.join === 'melt' ? { melt: true as const } : {};
+    if (s.k === 'air') return src.whole ? [{ id, name: '', stay, view: fromAbove(src.whole, src.air), ...by }] : [];
+    if (s.k === 'round') return src.whole ? [{ id, name: '', stay, round: true, ...by }] : [];
+    if (s.k === 'goal') {
+      const g = all.find((x) => x.id === s.id), stand = g && src.stand(g, s.n ?? 0);
+      return g && stand ? [{ id, name: o.names === false || s.n || g.id === START.id ? '' : g.name, stay, stand, ...by }] : [];
+    }
+    const c = cams.find((x) => x.id === s.id);
+    if (!c) return [];
+    // Views of someone who stands somewhere are walked to; names that nobody gave are not shown.
+    const name = o.names === false || /^מבט \d+$/.test(c.name) ? '' : c.name, hour = o.hours === false || c.hour === undefined ? {} : { hour: c.hour }, [x, y, z] = c.pos;
+    const foot = src.world.below(x, y, z), on = c.eye && Math.abs(z - foot - 1600) < 450 ? src.world.near(x, y, foot, 500) : null;
+    if (on && Math.hypot(on.x - x, on.y - y) < 350) return [{ id, name, stay, stand: { place: on, look: c.target }, ...hour, ...by }];
+    return [{ id, name, stay, view: { eye: c.pos, target: c.target, fov: c.fov, ...(c.upright ? { upright: true } : {}) }, ...hour, ...by }];
+  });
+}

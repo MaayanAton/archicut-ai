@@ -651,6 +651,8 @@ export interface BuildingData {
   viz?: VizData;
   /** 6.0: saved camera views. */
   cameras?: SavedCamera[];
+  /** 6.1: the film of the project: where it goes and how (film/). */
+  film?: FilmData;
   /** 6.0: a plan image under the drawing (imported plan, scaled by a known dimension). */
   underlay?: Underlay | null;
   /** 6.0: design alternatives (copies of the finishes and furniture, compared and restored). */
@@ -748,6 +750,32 @@ export interface SavedCamera {
   sunAlt?: number;
   /** Eye-level (walk) view. */
   eye?: boolean;
+  /** 6.1: the photo mode: upright lines stay upright; how far away it is sharp (m) and how blurred the rest is (0: not); light and colour of this picture; the shape of the picture ('16:9', 'a4', …). */
+  upright?: boolean;
+  focus?: number;
+  blur?: number;
+  exposure?: number;
+  contrast?: number;
+  warmth?: number;
+  aspect?: string;
+}
+
+/** 6.1: a stop of the project's film. goal: a place of the walk (a room, the garden…); cam: a saved view; air: everything from above; round: a flight around it. */
+export interface FilmStop { k: 'goal' | 'cam' | 'air' | 'round'; id?: string; /** Another view of the same place. */ n?: number; /** Seconds. */ stay?: number; /** The picture before melts into this one, even if a way leads here. */ join?: 'melt' }
+/** 6.1: the film of a project: only what was chosen; the way from stop to stop is worked out anew (film/plan.ts). */
+export interface FilmData {
+  /** Chosen by hand. Missing: an automatic film. */
+  stops?: FilmStop[];
+  /** Which automatic one: missing = a short one of the main places, full = the whole tour on foot. */
+  plan?: 'full';
+  /** Walking, m a second (usual: 1.2). */
+  speed?: number;
+  /** Shorter or longer stays than usual; none: flights through saved views do not stop on their way. */
+  pause?: 'none' | 'short' | 'long';
+  /** Names of the places are not shown; the time of day does not follow the saved views. */
+  names?: false; hours?: false;
+  /** A title at the beginning. */
+  title?: string;
 }
 
 /** 6.0: an imported plan image under the drawing. x, y = world position of the image's bottom-left corner (mm). */
