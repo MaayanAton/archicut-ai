@@ -24,7 +24,7 @@ the card at all, so a long one cannot reset it, and the picture is the same on e
 |---|---|---|
 | Working view | `render6/{engine,live,batch,programs,finish,breath}.ts` | What is drawn when; meshes of all elements joined by material; the card's programs prepared ahead; one last pass for tone, colours, enlarging and averaging; chunks of work that go on in a hidden tab. |
 | Professional render | `tracer/*`, `native/tracer.c`, `native/denoise.c` | Scene packer, workers, tiles, denoiser, files (PNG/JPEG with the print size). Look (exposure, white balance...) is applied after the render. |
-| Light in rooms | `render6/light/*` | Workers follow rays from a 3D grid of every room; materials read it (`roomShader.ts`). Up to 32 lamps a room with shadows; only rooms that an edit touches are computed again. `around.ts`: what shiny things mirror. |
+| Light in rooms | `render6/light/*` | Workers follow rays from a 3D grid of every room; materials read it (`roomShader.ts`). Up to 32 lamps a room with shadows; only rooms that an edit touches are computed again. `around.ts`: what shiny things mirror; `cloth.ts`: light through curtains. A house that is closed from above has one light for the view from outside and from inside (`underRoof` in `render6/buildingScene.ts`). |
 | Lamps outside | `site/lights.ts`, `render6/{siteLamps,light/field}.ts` | Up to 255 lamps at once at every level. |
 | Surfaces | `surface/*`, `native/surface.c`, `public/library/surfaces` | 42 photographic or computed sheets; a material is a recipe (sheet, dye, cut, joints, bevel, gloss); workers lay the pieces out and pack them to BC7 / BC5. Sizes of patterns are those of the catalogue. |
 | Drawn patterns | `materials/{texture,papers,ink}.ts` | Wallpapers and decorated tiles drawn from curves at the size that is needed. |
@@ -34,8 +34,8 @@ the card at all, so a long one cannot reset it, and the picture is the same on e
 | Doors | `building/{doors61,openingSolids}.ts` | Pocket doors, how far every door stands open. |
 | Stairs, storeys | `building/{stairs,stairTools,wallTops}.ts` | Straight, with landings, curved, spiral, floating; railings; copying a storey; walls up to the roof. |
 | Measuring | `measure/*`, `building/{measures,measureEdit,yardMeasures}.ts`, `site/measures.ts`, `ui/measure/*` | Kinds, snapping, points that stay with the edge they sit on, typing a size, chains of dimensions. |
-| Walk | `building/{walk,walker,tour,walkOut}.ts`, `site/{walk,tour}.ts`, `ui/view3d/walkControl.ts` | Where one can stand, the way through all rooms, doors that open by themselves. |
-| Neighbourhood, garden | `town/*`, `site/{around,streets,townLib,gardenLib}.ts`, `building/{outside,around61,yard}.ts` | Houses, cars, streets, gardens; made again the same from a few numbers. |
+| Walk | `building/{walk,walker,tour,walkOut}.ts`, `site/{walk,tour}.ts`, `ui/view3d/walkControl.ts` | Where one can stand, the way through all rooms, doors that open by themselves. Turning the view by hand stays above the ground: `ui/view3d/orbit.ts`. |
+| Neighbourhood, garden | `town/*`, `site/{around,streets,townLib,gardenLib}.ts`, `building/{outside,around61,yard}.ts` | Houses, cars, streets, gardens; made again the same from a few numbers. `town/dress.ts`: the plain buildings of a site as houses in detail, only for the look and only when asked. |
 | Photo | `photo/*`, `building/{viewpoints,framing}.ts`, `render6/{lens,meter}.ts`, `ui/view3d/PhotoPanel.tsx` | Angles that are judged before they are offered, a lens in mm with upright walls, light meter, depth of field, series in a ZIP. |
 | Video | `film/*`, `ui/view3d/Film*.tsx` | Stops joined by a walk, a flight or a melt; every frame drawn by itself, encoded by the browser (WebCodecs, H.264) and written by `film/mp4.ts`. |
 
@@ -51,6 +51,10 @@ The engine and the render never change the model: no size, shape or position is 
 - **Shared things** (materials, textures, groups that are kept for the next view) must not hold on to a closed view:
   `render6/release.ts`. A renderer is opened with `viewOpened()`, a group that is kept is marked with `stays()`.
 - **Long work** pauses only with `render6/breath.ts`: timers of a tab that is not seen run once a second or once a minute.
+- **The place of a point in the rooms** (`roomOf` in `render6/light/roomShader.ts`): with several samples in a pixel its
+  middle can lie beyond the edge of a wall, so upright faces belong to their room a little beyond its height.
+- **Passes that draw the scene with materials of their own** (contact shadows, depth of field) know nothing of pictures that
+  cut a shape out: what goes through `plainly()` in `render6/engine.ts` must say whether leaves take part.
 - **Green light** beside lawns is calmed in the tracer (`calm()` in `native/tracer.c`) and in the light of rooms, so white
   walls stay white.
 

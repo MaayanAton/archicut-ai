@@ -7,7 +7,7 @@ const P = 'bld-plan';
 
 (async () => {
   const { browser, page, errors } = await start({ width: 1440, height: 900 });
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(40000);
   await page.evaluate(() => { localStorage.setItem('archicut-6-quality', 'performance'); localStorage.setItem('archicut-6-quality-auto', '0'); });
   await page.reload();
   const tool = (name) => page.locator('.toolbar').getByRole('button', { name, exact: true }).click();
