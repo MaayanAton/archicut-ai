@@ -105,6 +105,32 @@ pictures), `land` (ground, grass colours, views over the landscape).
 - Development pages `lab.html` and `lab2.html` (only under `vite dev`, not in the build) draw one scene at any level,
   compare with the professional render and measure parts.
 
+Last full run, on the final build: 1,047 unit tests, 1,076 browser checks in 54 suites (562 of them new), ruler
+99.991 mm of 100, upgrade and rollback 83 (6.0) and 80 (5.0) checks, offline file without a single request.
+
+## Metrics (same machine, headless Chromium, software WebGL)
+
+Software is far slower than any graphics card; the numbers compare builds, they are not speeds of a real computer. The
+working view of 6.1 draws more (light in the rooms, detailed furniture) and is compared at its own levels. Project:
+"בית פרטי דו־קומתי" (a demo of 3.0 that all versions have). Script: `verification-6.0/metrics.cjs` in the project files.
+
+| | 5.0 | 6.0 low | 6.0 middle | 6.1 low | 6.1 middle | 6.1 high |
+|---|---|---|---|---|---|---|
+| Home screen ready after reload (median of 3) | 0.3 s | 0.4 s | 0.4 s | 0.5 s | 0.5 s | 0.5 s |
+| 3D tab to its first picture | 0.7 s | 3.5 s | 5.9 s | 7.0 s | 12 s | 24 s |
+| Pictures per second while a hand turns the view without a pause | 16 | 4.8 | 2.1 | 4.5 | 1.5 | 1.1 |
+| JS heap on the home screen | 24 MB | 27 MB | 16 MB | 27 MB | 38 MB | 60 MB |
+| JS heap with the 3D view open | 27 MB | 28 MB | 30 MB | 77 MB | 106 MB | 140 MB |
+| Main script (gzip) | 541 KB | 811 KB | | 1,511 KB | | |
+| Library of models and surfaces, brought when needed | – | – | | 30 MB in 486 files | | |
+| Offline single file | 5.7 MB | 6.4 MB | | 50.2 MB | | |
+
+In software every triangle and every pixel is paid for by the processor, and the first picture also waits for the programs
+of the card to be compiled there. In motion the working view lowers the number of pixels by itself (`Pace` in
+`render6/live.ts`), and the automatic choice takes a lower level when that is not enough. The rest is done for a real card:
+at most some 150 draw calls and 0.6 million triangles for this house at the middle level. The memory of the 3D view comes
+back when it is closed (`t_v61_memory`). `orbit.cjs` and the results are in `verification-6.1/` in the project files.
+
 ## Known limits
 
 - Not tried on the target computer, on a real graphics card, on Safari, or on a real phone, tablet or touch screen. The

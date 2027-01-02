@@ -217,6 +217,10 @@ Nothing here is merged or published without the owner's explicit approval.
       height, and parallel views are free. Guarded by `orbit.test.ts` and `t_v61_live`.
 - [x] A window that closes gives the keyboard back to the button that opened it (`useWayBack` in `ui/common.tsx`), and the
       windows over the whole app (render, series, film) take it while they are open. Guarded by `t_v61_access`, `t_v61_render`.
+- [x] Final round on the final build: all unit tests, all 54 browser suites, upgrade and rollback against 6.0 and 5.0, the
+      offline file without a network, and a clean clone built exactly as the publisher does it (`npm ci`, `npx vitest run`,
+      `npm run build`), which gives the very same files. Numbers: `docs/v61/TECHNICAL.md`.
+- [ ] Waiting for the approval of the person who asked for this version. Nothing is merged and nothing is published.
 
 ## Development page
 `npx vite --port 5199` then `/lab2.html`: renders a building or a site to an image from a script (`src/render6/lab2.ts`).
