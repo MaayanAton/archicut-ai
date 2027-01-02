@@ -55,6 +55,9 @@ The engine and the render never change the model: no size, shape or position is 
   middle can lie beyond the edge of a wall, so upright faces belong to their room a little beyond its height.
 - **Passes that draw the scene with materials of their own** (contact shadows, depth of field) know nothing of pictures that
   cut a shape out: what goes through `plainly()` in `render6/engine.ts` must say whether leaves take part.
+- **The shader of the contact shadows** is the one of three.js with four places changed by their text (`render6/contact.ts`):
+  surfaces count less with their distance instead of ending at a line, and every frame of an averaged picture looks in
+  other directions. With a new version of three.js `contact.test.ts` says whether these places are still there.
 - **Green light** beside lawns is calmed in the tracer (`calm()` in `native/tracer.c`) and in the light of rooms, so white
   walls stay white.
 
@@ -105,7 +108,7 @@ pictures), `land` (ground, grass colours, views over the landscape).
 - Development pages `lab.html` and `lab2.html` (only under `vite dev`, not in the build) draw one scene at any level,
   compare with the professional render and measure parts.
 
-Last full run, on the final build: 1,047 unit tests, 1,076 browser checks in 54 suites (562 of them new), ruler
+Last full run, on the final build: 1,051 unit tests, 1,076 browser checks in 54 suites (562 of them new), ruler
 99.991 mm of 100, upgrade and rollback 83 (6.0) and 80 (5.0) checks, offline file without a single request.
 
 ## Metrics (same machine, headless Chromium, software WebGL)

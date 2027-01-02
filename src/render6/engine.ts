@@ -22,6 +22,7 @@ import { cloudsReady, type CloudKind } from './clouds';
 import type { Vec2 } from '../geometry/vec';
 import { cutSheet } from './land/cut';
 import { buildLandscape, nearRadius, type Landscape, type LandscapeId } from './landscape';
+import { softContact, turnContact } from './contact';
 import { grassFor, Meadow } from './land/meadow';
 import { NIGHT, WIND_TIME } from './wind';
 import { setGlow, toneTint } from './light/glow';
@@ -321,6 +322,7 @@ export class VizEngine {
     this.sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.q.msaa, resolveDepthBuffer: false });
     if (this.q.ao || this.q.restAo) {
       const g = new GTAOPass(this.scene, this.camera, 1, 1);
+      softContact(g.gtaoMaterial);
       g.updateGtaoMaterial({ radius: 650, distanceExponent: 1.6, thickness: 900, scale: 1.15, samples: this.q.aoSamples, distanceFallOff: 1, screenSpaceRadius: false });
       g.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
       g.blendIntensity = 0.9;
@@ -1053,6 +1055,7 @@ export class VizEngine {
   private moved(k: number, W: number, H: number, x: number, y: number, w: number, h: number, fn: () => void) {
     const cam = this.camera as THREE.PerspectiveCamera, { c, R } = this.shade ?? this.bounds, at = this.sun.position.clone();
     this.wide.light.shadow.intensity = halton(k, 11);
+    if (this.gtao) turnContact(this.gtao.gtaoMaterial, k, halton(k, 13));
     cam.setViewOffset(W, H, x + halton(k, 2) - 0.5, y + halton(k, 3) - 0.5, w, h);
     cam.updateProjectionMatrix();
     if (this.sun.castShadow) {
@@ -1067,6 +1070,7 @@ export class VizEngine {
       cam.updateProjectionMatrix();
       this.sun.position.copy(at);
       this.wide.light.shadow.intensity = 0;
+      if (this.gtao) turnContact(this.gtao.gtaoMaterial, 0);
       if (this.sun.castShadow) this.touchShadows();
     }
   }

@@ -209,6 +209,11 @@ Nothing here is merged or published without the owner's explicit approval.
       limit, so that it does not veil half a room from a window.
 - [x] Contact shadows (`plainly()` in `render6/engine.ts`) leave out what is cut out by its picture: their pass knows nothing
       of the picture, drew every leaf of a plant as a whole card, and a jagged frame stood on the wall behind it.
+- [x] A dark patch with sharp sides at the foot of a dome that covers a whole house, seen from the side at the height of the
+      roof, and dots around chair legs and cupboards: both came from the shader of three.js for contact shadows. It took a
+      surface whole up to 90 cm in front of a point and not at all beyond that, and it looked in the same directions in every
+      frame of an averaged picture. Now a surface fades out with its distance, and every frame has its own directions
+      (`render6/contact.ts`, guarded by `contact.test.ts`).
 - [x] Single bright dots along the line between ceiling and wall, in quick frames and far away: with several samples in a
       pixel its middle can lie above the ceiling, and such a point of the wall had the light of outside. Upright faces now
       belong to their room a little beyond its height (`roomGive` in `render6/light/roomShader.ts`).
