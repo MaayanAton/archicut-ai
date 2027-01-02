@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TEMPLATES6, TEMPLATE_GROUPS, projectFromTemplate } from './templates6';
 import { makeProjectFile, parseProjectFile } from '../storage/storage';
+import { upgradable } from '../building/designItem';
 
 describe('6.0 template library', () => {
   it('has the 14 templates of the 6.0 list and the house of 6.1, each in a known group', () => {
@@ -23,6 +24,8 @@ describe('6.0 template library', () => {
       if (a.type === 'building' && b.type === 'building') {
         expect(a.data.walls.length).toBeGreaterThan(3);
         expect(a.data.walls[0].id).not.toBe(b.data.walls[0].id);
+        // 6.1: what has a detailed design comes with it; nothing is left to offer.
+        expect(upgradable(a.data).map((u) => u.f.kind), t.id).toEqual([]);
       }
       if (a.type === 'site' && b.type === 'site') {
         expect(a.data.elements.length).toBeGreaterThan(10);

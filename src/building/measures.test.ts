@@ -7,7 +7,7 @@ import { dist } from '../site/poly';
 import { deleteIds, duplicateIds, hitTestAll, moveWallEnd, rectWalls, rotateIds, translateIds } from './edit';
 import { newFurniture, newOpening, newRoom, newStair, newWall } from './factories';
 import { sectionPlace, setDistance } from './measureEdit';
-import { autoDims, bakeMeasures, buildingLook, chainDims, levelMeasures, planLines, planSnap, roomDims, sectionMeasures } from './measures';
+import { autoDims, autoDimSides, bakeMeasures, buildingLook, chainDims, levelMeasures, planLines, planSnap, roomDims, sectionMeasures } from './measures';
 import { sectionLines, sectionSnap } from '../measure/shapes';
 import { emptyBuilding, migrateBuilding } from './migrate';
 import { buildModel } from './model';
@@ -121,6 +121,9 @@ describe('automatic dimensions', () => {
     expect(south.filter((x) => x.row === -12).map((x) => dist(x.a, x.b))).toEqual([10000]);
     // The three sides without openings have their length only.
     expect(c.length - south.length).toBe(3);
+    // What the chains take on paper beside the house: two rows below it, one on each other side, nothing when there are none.
+    expect(autoDimSides(c)).toEqual({ l: 11, r: 11, t: 11, b: 17 });
+    expect(autoDimSides(roomDims(m.levels[0]))).toEqual({ l: 0, r: 0, t: 0, b: 0 });
   });
   it('an L-shaped house: recessed walls are in the chain, once', () => {
     const base = emptyBuilding('L'), pts = [[0, 0], [8000, 0], [8000, 4000], [3000, 4000], [3000, 9000], [0, 9000]].map(([x, y]) => v2(x, y));

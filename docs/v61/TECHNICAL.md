@@ -74,6 +74,49 @@ pictures), `land` (ground, grass colours, views over the landscape).
 - `migrate.ts` (building and site) checks every field on load. What the building is not made of is listed in `NOT_BUILT`
   (`building/model.ts`), so a change of it keeps the built model.
 
+## Compatibility and rollback
+
+- 6.1 adds one demo once (meta `seeded-v61-demos`). Opening a project of an older version, in the plan or in 3D, writes
+  nothing. Measures, areas and positions are what they were; the look is better, because the engine is.
+- After a return to 5.0 or 6.0 the 6.1 projects open there: a pocket door is shown as a sliding door, a detailed design as
+  the basic shape of its item, and fields that the older version does not know stay in the file, also after it saves.
+- Checked in one browser profile, old → 6.1 → old → 6.1, with a project made in the real 5.0 interface and with a house
+  and a site that use every new field (measures of every kind, an open pocket door, a film, lamps in the garden, a
+  neighbourhood): `verification-6.1/upgrade_rollback.cjs` in the project files. Projects are compared byte for byte, and
+  field by field after every save.
+- Rollback after a merge: revert the merge commit on `main` (the "Publish site" workflow then publishes the version
+  before). Data needs no change either way. Code backups: branches `backup/v5.0.0`, `backup/v5.0.0-site` and the archive
+  of 6.0 in the project files. Projects themselves live in the browser: "גיבוי כל הפרויקטים".
+
+## Tests
+
+- Unit: `npx vitest run`. Types: `npx tsc -b`. Lint: `npx oxlint src e2e`.
+- Browser: `npx vite preview --port 4173 --strictPort`, then `bash e2e/run-all.sh` (one after the other), or single suites
+  with `BASE=<address> node e2e/<suite>.cjs`. They click like a person does, look at the pixels of the pictures, and open
+  the files that the app saves (PNG sizes and DPI, pages of a PDF, frames and length of an MP4).
+- The 3D view in the tests is drawn by SwiftShader (software). `e2e/view_lib.cjs`: `atLevel` chooses a level, `lit` waits
+  until the light of the rooms is there, `calm` until the picture rests.
+- SwiftShader places corners on 1/16 of a pixel (`SUBPIXEL_BITS` 4; graphics cards have 8), so a strip that is long and
+  thinner than a pixel can get a wrong depth and show as a row of dots through a wall. It is not in the model.
+- Development pages `lab.html` and `lab2.html` (only under `vite dev`, not in the build) draw one scene at any level,
+  compare with the professional render and measure parts.
+
+## Known limits
+
+- Not tried on the target computer, on a real graphics card, on Safari, or on a real phone, tablet or touch screen. The
+  budget of every level comes from counted work (triangles, draw calls, memory) and from runs in software.
+- The professional render takes minutes, by size and level, and leaves two threads of the processor to the page and the
+  system (`threadsFor` in `ui/view3d/proRun.ts`). Light that is bent through curved glass or water onto other things
+  (caustics) is not followed.
+- The working view comes close to the render but is not it: walls in the shade beside a sunny terrace are darker, because
+  light that comes back from the ground outside is followed only in the render.
+- Walls are straight. Curved roofs, like the sloped ones, are made over the rectangle around their outline.
+- No import of DWG, DXF, GLB or SketchUp files, and no sound in the video.
+- Without an H.264 encoder (browsers other than Chrome and Edge) the video is recorded as WebM or as the MP4 that the
+  browser offers, in real time.
+- Neighbours, streets and landscapes are an illustration, not a map. The sun goes by solar time. The app does not check
+  building rules, statics or safety.
+
 ## Offline file
 
 `npm run build:single` makes one HTML file with everything inside (library of models, surfaces, workers, WebAssembly).

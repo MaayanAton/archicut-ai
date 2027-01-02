@@ -81,11 +81,14 @@ export function searchDesigns(q: string): Design[] {
 /** Two sizes are alike enough for a design to fill the item without looking stretched. */
 const near = (a: number, b: number, k: number) => a / b < k && b / a < k;
 
+/** What the app itself draws in detail since 6.1 (plants that are grown, pictures on walls, garden seats): a design would only be another one, and is not offered. */
+const DETAILED = new Set(['plant', 'plant-small', 'plant-large', 'plant-snake', 'wall-art', 'poster', 'garden-sofa', 'garden-armchair', 'garden-table']);
+
 /** Items whose basic shape can be replaced by a design of about the same proportions (kinds, places and sizes stay). */
 export function upgradable(d: BuildingData, only?: Set<string>): { f: Furniture; x: Design }[] {
   const out: { f: Furniture; x: Design }[] = [], chosen = new Map<string, Design>();
   for (const f of d.furniture) {
-    if (f.model || (only && !only.has(f.id)) || f.locked) continue;
+    if (f.model || DETAILED.has(f.kind) || (only && !only.has(f.id)) || f.locked) continue;
     const key = `${f.kind}|${f.w}|${f.d}|${f.h}|${f.color}|${f.mats?.[0] ?? f.material}`, x = chosen.get(key) ?? designFor(f.kind, { size: f, like: f });
     if (!x) continue;
     chosen.set(key, x);
@@ -107,3 +110,5 @@ export function upgradeItems(d: BuildingData, list: { f: Furniture; x: Design }[
     return g as unknown as Furniture;
   }) };
 }
+/** A project in which everything that has a design of its size has one: new demos and templates. */
+export const inDetail = (d: BuildingData): BuildingData => upgradeItems(d, upgradable(d));

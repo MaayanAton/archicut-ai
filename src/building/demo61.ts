@@ -7,6 +7,7 @@ import { type Vec2, v2 } from '../geometry/vec';
 import { richFinish } from '../materials/finish';
 import { AROUND_USUAL } from './around61';
 import { B4 } from './demo4';
+import { inDetail } from './designItem';
 import { newBeam, newRoof, newSlab, newStair, richFloor, richWall } from './factories';
 import { furnishRoom } from './furnish6';
 import { newLevel } from './migrate';
@@ -188,6 +189,7 @@ export function demoFamilyHouse(id: Id): BuildingData {
   for (const name of ['סלון', 'פינת אוכל', 'מטבח']) room(name).ceiling = { finish: plain, drop: 0, beams: 0, beamW: 150, beamH: 200, beamDir: 0, beamColor: '#7a5233' };
   room('סלון').ceiling = { ...room('סלון').ceiling!, drop: 60, cove: { kind: 'border', band: 550, depth: 140, on: true, dim: 0.8, temp: 'warm' } };
   for (const f of d.furniture) if (/^bed-(king|queen|double)$/.test(f.kind)) f.opt = { ...f.opt, led: 'under' };
+  d = inDetail(d); // what was placed by hand, like what the app furnished
 
   // ---- view, surroundings, drawings ----
   d.viz = { landscape: 'hills', viewDir: -90, hour: 16.6, day: 130, lat: 32, clouds: 0.3 };

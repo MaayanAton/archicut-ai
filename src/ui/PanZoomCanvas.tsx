@@ -13,6 +13,8 @@ export interface PointerApi {
   hover?: (w: Vec2 | null) => void;
 }
 
+export interface Sides { l: number; r: number; t: number; b: number }
+
 interface Props {
   box: Box;
   /** A larger box: pressed again, the fit button shows this one (and then the first one again). */
@@ -22,14 +24,14 @@ interface Props {
   pointer?: PointerApi;
   label?: ReactNode;
   cursor?: string;
-  /** Distance in px that the content should keep from the edges when fitting. */
-  margin?: number;
+  /** Distance in px that the content should keep from the edges when fitting, or from every edge of its own. */
+  margin?: number | Sides;
   testId?: string;
   /** Refit when the content leaves the view or becomes very small, unless the user has zoomed or panned. */
   keepInView?: boolean;
 }
 
-export function PanZoomCanvas({ box, wide, fitKey, render, pointer, label, cursor, margin = 36, testId, keepInView }: Props) {
+export function PanZoomCanvas({ box, wide, fitKey, render, pointer, label, cursor, margin: room = 36, testId, keepInView }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<{ k: number; cx: number; cy: number } | null>(null);
@@ -48,16 +50,17 @@ export function PanZoomCanvas({ box, wide, fitKey, render, pointer, label, curso
     return () => ro.disconnect();
   }, []);
 
+  const { l: mL, r: mR, t: mT, b: mB } = typeof room === 'number' ? { l: room, r: room, t: room, b: room } : room, margin = Math.min(mL, mR, mT, mB);
   const fitted = useRef<'box' | 'wide'>('box');
   const fit = useCallback((to: 'box' | 'wide' = 'box') => {
     if (!size.w || !size.h) return;
     const c = to === 'wide' && wide ? wide : box, b = boxValid(c) ? c : { minX: -50, minY: -50, maxX: 50, maxY: 50 };
     fitted.current = to;
     const bw = Math.max(boxW(b), 1), bh = Math.max(boxH(b), 1);
-    const k = Math.min((size.w - 2 * margin) / bw, (size.h - 2 * margin) / bh);
+    const k = Math.max(Math.min((size.w - mL - mR) / bw, (size.h - mT - mB) / bh), 1e-4);
     userMoved.current = false;
-    setView({ k: Math.max(k, 1e-4), cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 });
-  }, [box, wide, size.w, size.h, margin]);
+    setView({ k, cx: (b.minX + b.maxX) / 2 - (mL - mR) / 2 / k, cy: (b.minY + b.maxY) / 2 + (mT - mB) / 2 / k });
+  }, [box, wide, size.w, size.h, mL, mR, mT, mB]);
 
   // Fit when the canvas first gets a size or when the caller asks for a refit.
   const lastFit = useRef<string | number | undefined>(undefined);

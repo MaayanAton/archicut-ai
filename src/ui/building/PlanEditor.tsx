@@ -27,7 +27,7 @@ import { nextBSectionLabel } from '../../building/section';
 import { furn } from '../../building/furniture';
 import { designById, designPatch } from '../../library/designs';
 import { type DrawnMeasure, measureHandles, measureKind } from '../../measure/model';
-import { autoDimRoom, autoDims, bakeMeasures, levelMeasures, shownMeasurePts } from '../../building/measures';
+import { autoDims, autoDimSides, bakeMeasures, levelMeasures, shownMeasurePts } from '../../building/measures';
 import { renderPlanDims, renderYardDims } from '../../building/render/measures';
 import { groundFloor, renderOutsidePlan } from '../../building/render/outside';
 import { yardPlan } from '../../building/yardMeasures';
@@ -102,18 +102,21 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
   const ghost = ui.ghost && below ? model.levels.find((l) => l.level.id === below.id) ?? null : null;
   const phase = d.renovation ? d.drawPhase : 'new';
 
+  // What the chains of dimensions take beside the house, px; without them the house keeps a margin of its own.
+  const chains = useMemo(() => (noM ? null : autoDimSides(autoDims(d, model, levelId))), [d, model, levelId, noM]);
+  const margin = useMemo(() => { const at = (k: number) => (k ? 14 + k * SCREEN_PU : 36); return chains ? { l: at(chains.l), r: at(chains.r), t: at(chains.t), b: at(chains.b) } : 44; }, [chains]);
   const [box, wide] = useMemo(() => {
     const of = (lines: boolean) => {
       let b = levelBox(d, model, levelId, lines);
       if (level.background) { const { w, h } = bgWorldSize(level.background); b = addPt(addPt(b, level.bgOrigin), add(level.bgOrigin, v2(w, h))); }
       for (const p of noM ? [] : shownMeasurePts(levelMeasures(d, model, levelId))) b = addPt(b, p);
       if (!boxValid(b)) b = { minX: -1000, minY: -1000, maxX: 12000, maxY: 9000 };
-      return padBox(b, 1500);
+      return padBox(b, lines || !chains || !(chains.l || chains.r || chains.t || chains.b) ? 1500 : 300);
     };
     // 6.1: the lines of elevations may lie far out. The house does not become small for them: they are one press away.
     const all = of(true), house = of(false);
     return whole || Math.max(boxW(all) / boxW(house), boxH(all) / boxH(house)) < 1.2 ? [all] : [house, all];
-  }, [d, model, levelId, level.background, level.bgOrigin, noM, whole]);
+  }, [d, model, levelId, level.background, level.bgOrigin, noM, whole, chains]);
 
   const tolPx = 9;
   const snap = (w: Vec2, opts: { from?: Vec2 | null; free?: boolean } = {}) => {
@@ -479,7 +482,7 @@ export function PlanEditor({ project, model, setData, levelId, plain = false, wh
         {drafting && (LENGTH_TOOLS.has(tool.t) || ms.typed) && <LengthEntry inputRef={lenRef} onEnter={typedLength} />}
         {tool.t === 'furniture' && <span style={{ marginInlineStart: 'auto' }}>{designById(tool.model)?.label ?? furn(tool.kind).label} · סיבוב {ui.presets.furnRot}°</span>}
       </div>
-      <PanZoomCanvas box={box} wide={wide} fitKey={`${project.id}-${levelId}`} margin={noM ? 44 : 36 + autoDimRoom(autoDims(d, model, levelId)) * SCREEN_PU} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
+      <PanZoomCanvas box={box} wide={wide} fitKey={`${project.id}-${levelId}`} margin={margin} render={render} pointer={pointer} testId="bld-plan" cursor={tool.t === 'select' ? 'default' : 'crosshair'}
         label={<span>{level.name} · {d.renovation ? ({ existing: 'מצב קיים', demolition: 'תוכנית הריסה', proposed: 'מצב מוצע', compare: 'השוואה' } as const)[ui.state] : 'תוכנית'}</span>} />
       {calib && <CalibrateDialog meas={dist(calib[0], calib[1])} onClose={() => setCalib(null)} onSave={(mm) => {
         const bg = level.background;

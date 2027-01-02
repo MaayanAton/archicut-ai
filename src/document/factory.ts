@@ -8,6 +8,7 @@ import { DEMO4_APARTMENT_NAME, DEMO4_HOUSE_NAME, DEMO4_SHOWROOM_NAME, demoLuxury
 import { DEMO4_PARK_NAME, demoGrandParkData } from '../site/demo4';
 import { DEMO6_SEASIDE_NAME, demoSeasideHouse } from '../building/demo6';
 import { DEMO61_FAMILY_NAME, demoFamilyHouse } from '../building/demo61';
+import { inDetail } from '../building/designItem';
 import type { BuildingData } from '../building/types';
 import type { DrawingData, DrawingElement, PrintSettings, Project, ProjectType, TitleBlock } from './types';
 
@@ -176,8 +177,8 @@ export function demoV4Projects(): Project[] {
 }
 
 /** The demonstrations of version 6.0 (realistic visualisation): each one a real, editable project with its saved
- *  cameras, landscape and time of day. Sample values only, clearly labelled as demos. */
-export const demoV6Projects = (): Project[] => [houseDemo(DEMO6_SEASIDE_NAME, demoSeasideHouse, 190)];
+ *  cameras, landscape and time of day. Sample values only, clearly labelled as demos. Since 6.1 with detailed furniture. */
+export const demoV6Projects = (): Project[] => [houseDemo(DEMO6_SEASIDE_NAME, (id) => inDetail(demoSeasideHouse(id)), 190)];
 
 /** The demonstration of version 6.1: a family house in its street, with what 6.1 added. */
 export const demoV61Projects = (): Project[] => [houseDemo(DEMO61_FAMILY_NAME, demoFamilyHouse, 220)];

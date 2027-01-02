@@ -71,6 +71,8 @@ describe('6.1 designs for projects that were made before', () => {
     const d = old(), l = upgradable(d);
     expect(l.map((u) => u.f.id).sort()).toEqual(['a', 'b']);
     expect(upgradable(d, new Set(['b'])).map((u) => u.f.id)).toEqual(['b']);
+    // Plants, pictures and garden seats are drawn in detail by the app itself.
+    for (const kind of ['plant-large', 'wall-art', 'garden-sofa'] as const) { const e = emptyBuilding('L1'); e.furniture.push({ ...item(kind), id: 'x' }); expect(upgradable(e)).toEqual([]); expect(designFor(kind)).not.toBeNull(); }
   });
 
   it('keep place, direction and size; everything else in the project is the same', () => {

@@ -291,3 +291,13 @@ export function autoDims(d: BuildingData, m: BuildingModel, levelId: string): Au
 
 /** Paper mm that the automatic dimensions need around the building. */
 export const autoDimRoom = (dims: AutoDim[]) => { const r = dims.reduce((k, x) => Math.max(k, -x.row), 0); return r ? r + 5 : 0; };
+/** The same for every side of the drawing: a side without a chain needs nothing. */
+export function autoDimSides(dims: AutoDim[]): { l: number; r: number; t: number; b: number } {
+  const out = { l: 0, r: 0, t: 0, b: 0 };
+  for (const { a: p, b: q, row } of dims) {
+    if (row >= 0) continue;
+    const u = norm(sub(q, p)), x = u.y * (5 - row), y = -u.x * (5 - row); // outwards
+    out.l = Math.max(out.l, -x); out.r = Math.max(out.r, x); out.b = Math.max(out.b, -y); out.t = Math.max(out.t, y);
+  }
+  return out;
+}
